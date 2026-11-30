@@ -50,6 +50,17 @@
   script again keeps an existing one, so an install that never replaced it
   gets the time by dropping it first:
   `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
+- A snapshot still in flight when the user signed out, and in as someone
+  else, is ignored: it could mark the new pair `rejected` or show the
+  previous account's notifications.
+- `realtime_push_send` takes a null body, data or silent as its default
+  instead of raising, so a trigger passing a null column no longer rolls
+  back the write it runs in. Run the script again to get it.
+- New `PushStatus.unregistered`: this install has no device pair (never
+  started, restored from a backup, or `stop(forgetDevice: true)`).
+  `stopped` now means only "turned off by `stop()`", so an app that restarts
+  the service on launch no longer undoes a user's off switch. A `switch` over
+  `PushStatus` needs the new case.
 - A failed snapshot or reply logs PostgREST's error code next to the HTTP
   status (`snapshot failed: HTTP 404 (42P01)`), never its message; the
   README's Troubleshooting table says what each code means. The snapshot and

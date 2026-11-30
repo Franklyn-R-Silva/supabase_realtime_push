@@ -352,6 +352,14 @@ begin
   assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
          'only bob''s device is signalled';
 
+  -- A trigger passing null columns must not fail the write it runs in.
+  perform test.act_as('service_role');
+  v_id := public.realtime_push_send(md5('alice')::uuid, 'nulls', 't', null, null, null);
+  perform test.act_as('postgres');
+  assert (select (body, data, silent) = ('', '{}'::jsonb, false) from public.realtime_push_notifications where id = v_id),
+         'a null body, data and silent take their defaults';
+  delete from public.realtime_push_notifications where id = v_id;
+
   perform test.act_as('service_role');
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't', '', '[]')$q$, '23514');
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, '', 't')$q$, '23514');
