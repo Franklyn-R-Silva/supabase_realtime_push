@@ -193,10 +193,10 @@ internal class ReconcileTest {
     }
 
     @Test
-    fun aNewChannelOrLargeIconAtTheSameRevisionIsAQuietUpdate() {
+    fun aNewChannelLargeIconOrTimeAtTheSameRevisionIsAQuietUpdate() {
         val first = planFor(snapshot(n("a", 1)), shown = emptySet())
 
-        for (changed in listOf(n("a", 1).copy(channel = "offers"), n("a", 1).copy(largeIcon = "https://x/a.png"))) {
+        for (changed in listOf(n("a", 1).copy(channel = "offers"), n("a", 1).copy(largeIcon = "https://x/a.png"), n("a", 1).copy(time = 1))) {
             val plan = next(first, snapshot(changed))
             assertEquals(listOf("a"), plan.posts())
             assertTrue(plan.alerts().isEmpty())

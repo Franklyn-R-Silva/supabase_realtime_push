@@ -214,7 +214,7 @@ begin
     set search_path = ''
     as $fn$
       with unread as (
-        select n.id, n.key, n.title, n.body, n.data, n.silent
+        select n.id, n.key, n.title, n.body, n.data, n.silent, n.created_at
           from public.realtime_push_notifications n
          where n.user_id = p_user
            and n.read_at is null
@@ -236,7 +236,8 @@ begin
                     'title', s.title,
                     'body', s.body,
                     'silent', s.silent,
-                    'data', s.data
+                    'data', s.data,
+                    'time', (extract(epoch from s.created_at) * 1000)::bigint
                   ) order by s.id desc)
              from shown s),
           '[]'::jsonb

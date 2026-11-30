@@ -66,6 +66,21 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsTheTimeOnlyFromANumber() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "time": 1796050800000},
+              {"id": "b", "revision": 1, "title": "T", "time": "1796050800000"},
+              {"id": "c", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf(1796050800000L, null, null), snapshot.notifications.map { it.time })
+    }
+
+    @Test
     fun optionalFieldsHaveDefaults() {
         val snapshot = parseSnapshot("""{"notifications":[{"id":"a","revision":1,"title":"T","body":null,"data":null}]}""")!!
 

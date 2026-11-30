@@ -44,6 +44,12 @@
 - A tap that arrives while nothing listens to `taps` (the app subscribes after
   a sign-in screen, or the listening widget was disposed) is no longer lost:
   the next `launchTap()` returns it.
+- A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
+  when the notification arrived, next to its title. The default
+  `realtime_push_snapshot_for` sends each row's `created_at`; running the
+  script again keeps an existing one, so an install that never replaced it
+  gets the time by dropping it first:
+  `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
 
 ## 0.0.1 - 2026-11-28
 
