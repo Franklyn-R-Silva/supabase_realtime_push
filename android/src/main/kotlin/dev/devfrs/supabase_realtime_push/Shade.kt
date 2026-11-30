@@ -17,7 +17,7 @@ import androidx.core.app.PendingIntentCompat
 import androidx.core.app.RemoteInput
 
 /** The package's notifications in the system shade: the snapshot ones and the "connected" one. */
-internal class Shade(private val context: Context) {
+internal open class Shade(private val context: Context) {
     companion object {
         const val MESSAGES_CHANNEL = "supabase_realtime_push_messages"
         const val CONNECTION_CHANNEL = "supabase_realtime_push_connection"
@@ -164,6 +164,23 @@ internal class Shade(private val context: Context) {
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag != null }.map { it.tag }.toSet()
 
     private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null) {
+        try {
+            // Built in the try, intents included: one entry that threw out of apply skipped saveMemory, and the rest re-alerted on every snapshot.
+            val notification = build(post, config, `when`, unsent)
+            // Only background threads post (the snapshot's and a reply's), so the wait never blocks the main thread.
+            val wait = lastPostAt + POST_GAP_MS - SystemClock.elapsedRealtime()
+            if (wait > 0) Thread.sleep(wait)
+            manager.notify(post.notification.id, NOTIFICATION_ID, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "notification not posted: no permission")
+        } catch (e: RuntimeException) {
+            // An intent or the notification too big for the binder, say. Never which one: its id or title can name a person.
+            Log.w(TAG, "notification not posted: ${e.javaClass.simpleName}")
+        }
+        lastPostAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?): Notification {
         val n = post.notification
         val channel = n.channel?.takeIf { it in config.channels }?.let(::channelId) ?: MESSAGES_CHANNEL
         val builder = NotificationCompat.Builder(context, channel)
@@ -192,25 +209,15 @@ internal class Shade(private val context: Context) {
         if (unsent != null) {
             builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed)).setRemoteInputHistory(arrayOf(unsent))
         }
-        // Only background threads post (the snapshot's and a reply's), so the wait never blocks the main thread.
-        val wait = lastPostAt + POST_GAP_MS - SystemClock.elapsedRealtime()
-        if (wait > 0) Thread.sleep(wait)
-        try {
-            manager.notify(n.id, NOTIFICATION_ID, builder.build())
-        } catch (e: SecurityException) {
-            Log.w(TAG, "notification not posted: no permission")
-        } catch (e: RuntimeException) {
-            // Too big for the binder, say. Thrown out of apply, it skipped saveMemory and the rest re-alerted on every snapshot.
-            Log.w(TAG, "notification not posted: ${e.javaClass.simpleName}")
-        }
-        lastPostAt = SystemClock.elapsedRealtime()
+        return builder.build()
     }
 
     /**
      * Opens the launch activity; with [n], as a tap the plugin hands to Dart. No intent data:
-     * Flutter's deep linking would read it as a route.
+     * Flutter's deep linking would read it as a route. Open for a test that makes one entry's
+     * intent fail, as the binder does on a device for one too big.
      */
-    private fun openApp(n: SnapshotNotification?): PendingIntent? {
+    protected open fun openApp(n: SnapshotNotification?): PendingIntent? {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component ?: return null
         val intent = Intent().setComponent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (n != null) {
