@@ -266,7 +266,7 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key, which signals every device |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_notifications` | the user reads own rows (RLS); writes go through the two functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
-| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id. Same `p_key` = same notification |
+| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default. Same `p_key` = same notification |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
 
 The default snapshot has one notification per `key`: its newest unread row,

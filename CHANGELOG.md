@@ -50,6 +50,12 @@
   script again keeps an existing one, so an install that never replaced it
   gets the time by dropping it first:
   `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
+- A snapshot still in flight when the user signed out, and in as someone
+  else, is ignored: it could mark the new pair `rejected` or show the
+  previous account's notifications.
+- `realtime_push_send` takes a null body, data or silent as its default
+  instead of raising, so a trigger passing a null column no longer rolls
+  back the write it runs in. Run the script again to get it.
 - "Mark as read" on the notification: a snapshot entry with
   `"markRead": true` gets the action, which removes it at once, like a swipe,
   and calls the new `realtime_push_read`, which hands the id to your
