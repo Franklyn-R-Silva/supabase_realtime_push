@@ -50,6 +50,12 @@
   script again keeps an existing one, so an install that never replaced it
   gets the time by dropping it first:
   `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
+- A snapshot still in flight when the user signed out, and in as someone
+  else, is ignored: it could mark the new pair `rejected` or show the
+  previous account's notifications.
+- `realtime_push_send` takes a null body, data or silent as its default
+  instead of raising, so a trigger passing a null column no longer rolls
+  back the write it runs in. Run the script again to get it.
 - `start` with an `http://` URL whose host Android blocks cleartext traffic to
   (the default for apps targeting Android 9+) throws `bad_arguments` with how
   to allow it, instead of starting a service that never connects.
