@@ -242,7 +242,9 @@ MethodChannel `supabase_realtime_push`.
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps
-a notification while the app is running.
+a notification while the app is running. Dart answers with an error while
+nothing listens to `taps` (and `notImplemented` before it sets its handler);
+Android then keeps the tap, and the next `launchTap` returns it.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 
@@ -260,7 +262,7 @@ a notification while the app is running.
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the reply to `realtime_push_reply_for(user, p_id, p_text)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty `p_id` or a blank or null `p_text` is error `22023` |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
-| `realtime_push_notifications` | the user reads own rows (RLS); writes go through the two functions below | A ready-made inbox. Any insert, update or delete signals the owners, once per statement |
+| `realtime_push_notifications` | the user reads own rows (RLS); writes go through the two functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
 | `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id. Same `p_key` = same notification |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
 
