@@ -104,6 +104,18 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aLateDismissalOfAnOlderRevisionLeavesTheNewerOneShown() {
+        val shade = Shade(context)
+        shade.apply(n("a", revision = 2))
+
+        shade.dismissed("a", 1)
+        assertEquals(setOf("a"), shown().keys)
+
+        shade.dismissed("a", 2)
+        assertTrue(shown().isEmpty())
+    }
+
+    @Test
     fun clearRemovesWhatItPosted() {
         val shade = Shade(context)
         shade.apply(n("a"), n("b"))

@@ -45,7 +45,7 @@ internal class ReconcileTest {
 
         assertEquals(setOf("a"), plan.cancel)
         assertTrue(plan.post.isEmpty())
-        assertEquals(Memory(), plan.memory)
+        assertTrue(plan.memory.posted.isEmpty())
     }
 
     @Test
@@ -106,7 +106,7 @@ internal class ReconcileTest {
     }
 
     @Test
-    fun prunesTheMemoryToTheSnapshot() {
+    fun remembersIdsThatLeftTheSnapshot() {
         val plan = planFor(
             snapshot(n("a", 2), n("b", 9)),
             shown = emptySet(),
@@ -114,9 +114,37 @@ internal class ReconcileTest {
             dismissed = mapOf("b" to 9, "gone" to 4),
         )
 
-        assertEquals(mapOf("a" to 2L, "b" to 9L), plan.memory.alerted)
-        assertEquals(mapOf("b" to 9L), plan.memory.dismissed)
+        assertEquals(mapOf("a" to 2L, "b" to 9L, "gone" to 4L), plan.memory.alerted)
+        assertEquals(mapOf("b" to 9L, "gone" to 4L), plan.memory.dismissed)
         assertEquals(setOf("a"), plan.memory.posted.keys)
+    }
+
+    @Test
+    fun anIdBackAtTheSameRevisionDoesNotAlertAgain() {
+        val first = planFor(snapshot(n("a", 5)), shown = emptySet())
+        // A newer key pushed it out of the snapshot, then it came back.
+        val back = next(next(first, snapshot()), snapshot(n("a", 5)))
+
+        assertEquals(listOf("a"), back.posts())
+        assertTrue(back.alerts().isEmpty())
+    }
+
+    @Test
+    fun aDismissedIdBackAtTheSameRevisionStaysAway() {
+        val first = planFor(snapshot(n("a", 5)), shown = emptySet(), alerted = mapOf("a" to 5), dismissed = mapOf("a" to 5))
+        val back = next(next(first, snapshot()), snapshot(n("a", 5)))
+
+        assertTrue(back.post.isEmpty())
+    }
+
+    @Test
+    fun theCapForgetsTheLowestRevisionsThatLeftButNeverAListedId() {
+        val gone = (1..MEMORY_CAP + 2).associate { "gone$it" to it.toLong() }
+        val plan = planFor(snapshot(n("a", 0)), shown = emptySet(), alerted = gone, dismissed = gone + ("a" to 0L))
+
+        val kept = gone - "gone1" - "gone2" + ("a" to 0L)
+        assertEquals(kept, plan.memory.alerted)
+        assertEquals(kept, plan.memory.dismissed)
     }
 
     @Test

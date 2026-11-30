@@ -146,8 +146,12 @@ For each fetched snapshot, in order:
      otherwise update it silently (`setOnlyAlertOnce`). Every listed `id`
      remembers its revision as alerted, silent or not, so a repost after a
      reboot or a later `silent: false` does not ring for the same revision.
-3. Alerted revisions are pruned to the ids in the snapshot; a dismissed
-   revision is kept only while it still hides something (`revision <= r`).
+3. Alerted and dismissed revisions outlive the snapshot: an `id` pushed out
+   (the default inbox lists the newest 20) may come back at the same
+   revision, and must neither ring again nor undo the swipe. A dismissed
+   revision ends once its `id` is listed with a higher one. Besides the listed
+   ids, at most 200 others are remembered, the lowest revisions forgotten
+   first.
 
 While the app is on screen (an activity of it started) and has set a focus
 (`setFocus`, section 6), the notification with that `id` is kept out: cancelled
@@ -168,7 +172,9 @@ Tapping a notification opens the app's launch activity and hands
 Android removes a tapped notification without telling the app, and the next
 snapshot would otherwise put it back. Reopening the app from recents, or from
 the launcher after Android killed the process, is not a tap, even when Android
-hands back the intent of the tap that first opened it.
+hands back the intent of the tap that first opened it. A swipe or tap that
+reaches the plugin after a newer revision was posted leaves that newer
+notification shown.
 
 ## 5. The Android service
 

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -126,8 +127,11 @@ internal class Shade(private val context: Context) {
         val memory = store.memory()
         // Never backwards: a late swipe of an old revision must not undo a newer one.
         store.saveMemory(memory.copy(dismissed = memory.dismissed + (id to maxOf(revision, memory.dismissed[id] ?: Long.MIN_VALUE))))
-        // A snapshot applied between the gesture and this call may have reposted it.
-        manager.cancel(id, NOTIFICATION_ID)
+        // A snapshot applied between the gesture and this call may have reposted it; a newer revision stays.
+        val newer = manager.activeNotifications.any {
+            it.id == NOTIFICATION_ID && it.tag == id && it.notification.extras.getLong(EXTRA_REVISION, Long.MIN_VALUE) > revision
+        }
+        if (!newer) manager.cancel(id, NOTIFICATION_ID)
     }
 
     /**
@@ -164,6 +168,8 @@ internal class Shade(private val context: Context) {
             .setAutoCancel(true)
             .setContentIntent(openApp(n))
             .setDeleteIntent(onDismiss(n))
+            // A late dismissal of an older revision reads it to leave this one shown.
+            .addExtras(Bundle().apply { putLong(EXTRA_REVISION, n.revision) })
             // Alerting re-alerts an already shown notification; anything else is a quiet update,
             // also when it is new to the shade (after a reboot, say).
             .setOnlyAlertOnce(!post.alert)
