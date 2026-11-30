@@ -16,6 +16,9 @@
 - `realtime_push.sql`: deleting a device row (unregister, the user deleted)
   signals that device, so the phone clears its notifications and stops at
   once instead of at its next snapshot read. Run the script again to get it.
+- The Reply action and the "Not sent" header come in Portuguese, Spanish,
+  French, German and Italian too. An app still overrides them, or adds another
+  language, with the same string names in its own resources.
 - A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
   when the notification arrived, next to its title. The default
   `realtime_push_snapshot_for` sends each row's `created_at`; running the
