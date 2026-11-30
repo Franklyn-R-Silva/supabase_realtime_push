@@ -30,6 +30,11 @@
 - After Android killed the app in the background, opening it again from the
   launcher no longer returns the old tap from `launchTap()`, so the app does
   not navigate to that notification a second time.
+- The reconnect backoff grows even when each attempt joins: a server that
+  accepted the join and dropped the socket soon after got a reconnect, a
+  join and a snapshot about every second while the screen was on.
+- A snapshot cut short when Android stops the service no longer rings again
+  for what it had already posted.
 - A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
   when the notification arrived, next to its title. The default
   `realtime_push_snapshot_for` sends each row's `created_at`; running the
