@@ -41,6 +41,9 @@
 - A late dismissal of an older revision (the old tap intent after Android
   killed the app, or a swipe that lands after a newer revision was posted) no
   longer removes the newer notification from the shade.
+- A tap that arrives while nothing listens to `taps` (the app subscribes after
+  a sign-in screen, or the listening widget was disposed) is no longer lost:
+  the next `launchTap()` returns it.
 - A snapshot still in flight when the user signed out, and in as someone
   else, is ignored: it could mark the new pair `rejected` or show the
   previous account's notifications.
