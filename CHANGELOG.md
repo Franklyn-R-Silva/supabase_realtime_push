@@ -22,6 +22,8 @@
 - The Reply action and the "Not sent" header come in Portuguese, Spanish,
   French, German and Italian too. An app still overrides them, or adds another
   language, with the same string names in its own resources.
+- README: a trigger on a messages table that calls `realtime_push_send`,
+  checked by the SQL tests.
 
 ## 0.0.1 - 2026-11-28
 
