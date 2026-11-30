@@ -154,6 +154,14 @@ abstract final class SupabaseRealtimePush {
   /// The service stays enabled, so the next start, a reboot or an app update
   /// tries again.
   ///
+  /// An `http://` [supabaseUrl] (the local `supabase start`, a self-hosted
+  /// server on the LAN) needs cleartext traffic allowed for its host, which
+  /// apps targeting Android 9+ block. Allow it in your debug build only: a
+  /// network security config naming the host, or
+  /// `android:usesCleartextTraffic="true"` on the `<application>` of
+  /// `android/app/src/debug/AndroidManifest.xml`. Otherwise the call throws a
+  /// [PlatformException] with code `bad_arguments` and starts nothing.
+  ///
   /// - [supabaseUrl]: the project URL, `https://<ref>.supabase.co` or your
   ///   self-hosted gateway.
   /// - [publishableKey]: the project's publishable key (`sb_publishable_…`),
@@ -292,11 +300,30 @@ abstract final class SupabaseRealtimePush {
   }
 
   /// Asks for the notification permission (Android 13+). True when granted,
-  /// and always true below Android 13.
+  /// and always true below Android 13. To check without prompting, use
+  /// [areNotificationsEnabled].
   static Future<bool> requestNotificationPermission() async {
     if (!isSupported) return false;
     return await _channel.invokeMethod<bool>('requestNotificationPermission') ??
         false;
+  }
+
+  /// Whether notifications can show. False when the user turned off the
+  /// app's notifications (on Android 13+, also when the permission is not
+  /// granted) or just the messages channel, the one named `channelName` in
+  /// [start]. [status] still says `running` then: check this to tell the user,
+  /// and offer [openNotificationSettings]. Never prompts.
+  static Future<bool> areNotificationsEnabled() async {
+    if (!isSupported) return false;
+    return await _channel.invokeMethod<bool>('areNotificationsEnabled') ??
+        false;
+  }
+
+  /// Opens the app's notification settings, where the user turns its
+  /// notifications back on. Before Android 8, the app's settings page.
+  static Future<void> openNotificationSettings() async {
+    if (!isSupported) return;
+    await _channel.invokeMethod<void>('openNotificationSettings');
   }
 
   /// The tap that opened the app from a closed state, if any. Read it at

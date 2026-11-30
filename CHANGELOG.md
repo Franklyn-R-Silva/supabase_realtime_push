@@ -61,6 +61,12 @@
   `stopped` now means only "turned off by `stop()`", so an app that restarts
   the service on launch no longer undoes a user's off switch. A `switch` over
   `PushStatus` needs the new case.
+- `start` with an `http://` URL whose host Android blocks cleartext traffic to
+  (the default for apps targeting Android 9+) throws `bad_arguments` with how
+  to allow it, instead of starting a service that never connects.
+- `areNotificationsEnabled()` tells whether the user turned off the app's
+  notifications or its messages channel, without prompting, and
+  `openNotificationSettings()` opens the app's notification settings.
 - A failed snapshot or reply logs PostgREST's error code next to the HTTP
   status (`snapshot failed: HTTP 404 (42P01)`), never its message; the
   README's Troubleshooting table says what each code means. The snapshot and
