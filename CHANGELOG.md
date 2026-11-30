@@ -67,6 +67,13 @@
 - `areNotificationsEnabled()` tells whether the user turned off the app's
   notifications or its messages channel, without prompting, and
   `openNotificationSettings()` opens the app's notification settings.
+- Limits on the snapshot (contract §3): the device reads at most 1 MB of it,
+  keeps the first 50 notifications, and drops one whose `data` is over 4 KB.
+  A snapshot of hundreds of entries held the shade for minutes, so a swipe
+  meanwhile made Android kill the app; a large `data` made every later
+  snapshot ring again for everything. One notification that fails to post no
+  longer stops the others from being remembered. The README's "Your own data"
+  example now has `limit 20`.
 
 ## 0.0.1 - 2026-11-28
 

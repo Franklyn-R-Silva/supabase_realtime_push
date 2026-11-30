@@ -1,5 +1,9 @@
 package dev.devfrs.supabase_realtime_push
 
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONException
 import org.json.JSONObject
 import kotlin.test.Test
@@ -146,5 +150,49 @@ internal class SnapshotTest {
 
         assertEquals(9007199254740993L, snapshot.notifications.single().revision)
         assertEquals(0, snapshot.badge)
+    }
+
+    @Test
+    fun keepsTheFirst50Entries() {
+        val entries = (1..51).joinToString(",") { """{"id":"$it","revision":1,"title":"T"}""" }
+        val snapshot = parseSnapshot("""{"notifications":[$entries]}""")!!
+
+        assertEquals((1..50).map { "$it" }, snapshot.notifications.map { it.id })
+    }
+
+    @Test
+    fun anEntryWithDataOver4KbIsDroppedAndTheOthersKept() {
+        var dropped = 0
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "data": {"route": "/a"}},
+              {"id": "big", "revision": 1, "title": "T", "data": {"blob": "${"x".repeat(10 * 1024)}"}},
+              {"id": "b", "revision": 1, "title": "T"}
+            ]}
+            """,
+            onDropped = { dropped++ },
+        )!!
+
+        assertEquals(listOf("a", "b"), snapshot.notifications.map { it.id })
+        assertEquals(1, dropped)
+    }
+
+    /** Answers the snapshot call with [body], without a network. */
+    private fun fetch(body: String) = fetchSnapshot(
+        OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body(body.toResponseBody()).build()
+        }.build(),
+        Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", null),
+        Credentials("topic", "secret"),
+    )
+
+    @Test
+    fun aBodyOver1MbFailsTheRead() {
+        val padding = "x".repeat(1 shl 20)
+
+        assertEquals(SnapshotResult.Failed("snapshot too large"), fetch("""{"notifications":[],"padding":"$padding"}"""))
+        assertEquals(SnapshotResult.Ok(Snapshot(1, emptyList())), fetch("""{"badge":1,"notifications":[]}"""))
     }
 }

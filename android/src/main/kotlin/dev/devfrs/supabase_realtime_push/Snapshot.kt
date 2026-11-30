@@ -1,5 +1,6 @@
 package dev.devfrs.supabase_realtime_push
 
+import android.util.Log
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -35,18 +36,34 @@ internal sealed class SnapshotResult {
     data class Failed(val reason: String) : SnapshotResult()
 }
 
+/** The most of a snapshot's body read: a longer one fails the read (contract §3). */
+private const val MAX_BODY = 1L shl 20
+
+/** Android shows at most 50 notifications per app and drops the rest without an error. */
+private const val MAX_NOTIFICATIONS = 50
+
+/** Every intent of a notification carries its `data`: past the binder's limit, posting it fails. FCM's limit. */
+private const val MAX_DATA = 4096
+
 /**
  * `null` for a JSON `null` body. Entries missing a required field are skipped, unknown
- * fields are ignored, and anything that is not a JSON object throws.
+ * fields are ignored, and anything that is not a JSON object throws. An entry whose `data`
+ * is over [MAX_DATA] bytes is dropped, calling [onDropped]; only the first [MAX_NOTIFICATIONS] are kept.
  */
-internal fun parseSnapshot(text: String): Snapshot? {
+internal fun parseSnapshot(text: String, onDropped: () -> Unit = {}): Snapshot? {
     val trimmed = text.trim()
     if (trimmed == "null") return null
     val json = JSONObject(trimmed)
     val list = json.optJSONArray("notifications")
     val notifications = (0 until (list?.length() ?: 0))
         .mapNotNull { list?.optJSONObject(it)?.let(::parseNotification) }
+        .filter { n ->
+            val fits = (n.data?.toByteArray()?.size ?: 0) <= MAX_DATA
+            if (!fits) onDropped()
+            fits
+        }
         .distinctBy { it.id }
+        .take(MAX_NOTIFICATIONS)
     return Snapshot((json.opt("badge") as? Number)?.toInt()?.coerceAtLeast(0), notifications)
 }
 
@@ -87,7 +104,11 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
     return try {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return SnapshotResult.Failed("HTTP ${response.code}")
-            val snapshot = parseSnapshot(response.body?.string().orEmpty())
+            val source = response.body?.source()
+            // request() is true only when more than the limit is there; otherwise the whole body is buffered.
+            if (source?.request(MAX_BODY + 1) == true) return SnapshotResult.Failed("snapshot too large")
+            // Never which entry: its id or title can name a person.
+            val snapshot = parseSnapshot(source?.buffer?.readUtf8().orEmpty()) { Log.w(TAG, "snapshot entry dropped: data over 4 KB") }
             if (snapshot == null) SnapshotResult.Rejected else SnapshotResult.Ok(snapshot)
         }
     } catch (e: Exception) {
