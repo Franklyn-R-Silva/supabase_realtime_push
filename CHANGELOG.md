@@ -5,6 +5,8 @@
 - The service reconnects as soon as the network comes back or changes (Wi-Fi
   to mobile data), instead of waiting up to 30 s for the next retry. The
   plugin now declares `ACCESS_NETWORK_STATE`.
+- The periodic check reads the snapshot with the screen on too, so a broadcast
+  Realtime dropped while the socket stayed up no longer leaves the shade stale.
 
 ## 0.0.1 - 2026-11-28
 

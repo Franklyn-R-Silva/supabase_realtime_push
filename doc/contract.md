@@ -184,6 +184,9 @@ tap, even when Android hands back the intent of the tap that first opened it.
   broadcast to `WatchReceiver`, which hands it to the service when Android lets
   it start (in the foreground, exempt, or the app on screen); otherwise it
   reads the snapshot itself, under a wake lock, and sets the next alarm first.
+  The service reads the snapshot on every watch too, also while the socket is
+  up (it then checks the socket with a heartbeat as well): Realtime can drop a
+  broadcast without closing the socket, and nothing else would bring it back.
   A `rejected` answer ends the watchdog.
 - Not exempt, on Android 12+: when the system kills the process, neither the
   `START_STICKY` restart nor the watchdog may start a foreground service from
