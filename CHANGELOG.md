@@ -50,6 +50,13 @@
   script again keeps an existing one, so an install that never replaced it
   gets the time by dropping it first:
   `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
+- "Mark as read" on the notification: a snapshot entry with
+  `"markRead": true` gets the action, which removes it at once, like a swipe,
+  and calls the new `realtime_push_read`, which hands the id to your
+  `realtime_push_read_for`. The default reads the inbox rows of that key, so
+  it leaves every device, and the inbox snapshot offers the action. Run the
+  script again for the new functions; the inbox snapshot offers it once
+  `realtime_push_snapshot_for` is dropped and recreated, as for `"time"`.
 
 ## 0.0.1 - 2026-11-28
 

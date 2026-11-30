@@ -22,6 +22,8 @@ internal data class SnapshotNotification(
     val largeIcon: String? = null,
     /** When it happened, in milliseconds since the epoch; shown next to the title. */
     val time: Long? = null,
+    /** Offer a "Mark as read" action; it goes to `realtime_push_read`. */
+    val markRead: Boolean = false,
 )
 
 internal data class Snapshot(val badge: Int?, val notifications: List<SnapshotNotification>)
@@ -66,6 +68,7 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         channel = json.opt("channel") as? String,
         largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") },
         time = (json.opt("time") as? Number)?.toLong(),
+        markRead = json.opt("markRead") as? Boolean ?: false,
     )
 }
 
