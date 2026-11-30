@@ -38,6 +38,9 @@ internal object Phoenix {
     fun reconnectDelayMs(attempt: Int, joinedForMs: Long, unit: Double = Random.nextDouble()): Long =
         if (joinedForMs >= LONG_SESSION_MS) (SOON_MS * unit).toLong() else (backoffMs(attempt) * (0.5 + unit)).toLong()
 
+    /** The attempt after a drop: a long session starts over, anything shorter (joined or not) backs off further. */
+    fun nextAttempt(attempt: Int, joinedForMs: Long): Int = if (joinedForMs >= LONG_SESSION_MS) 0 else attempt + 1
+
     fun websocketUrl(supabaseUrl: String, key: String): String {
         val base = supabaseUrl.trimEnd('/')
             .replaceFirst(Regex("^https://", RegexOption.IGNORE_CASE), "wss://")
