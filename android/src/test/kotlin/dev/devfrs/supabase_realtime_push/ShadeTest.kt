@@ -173,6 +173,9 @@ internal class ShadeTest {
         shade.replyFailed(chat, "on my way", config, badge)
 
         assertEquals(3, shown().getValue("chat").number)
+    }
+
+    @Test
     fun aNotificationPostedWithoutItsIconGetsItOnceTheIconArrives() {
         val url = "https://x/late.png"
         val shade = Shade(context)
