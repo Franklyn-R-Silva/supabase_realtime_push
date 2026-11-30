@@ -86,6 +86,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
             reply = true,
             channel = intent.getStringExtra(Shade.EXTRA_CHANNEL),
             largeIcon = intent.getStringExtra(Shade.EXTRA_LARGE_ICON),
+            time = intent.getLongExtra(Shade.EXTRA_TIME, 0).takeIf { intent.hasExtra(Shade.EXTRA_TIME) },
         )
         val pending = goAsync()
         thread(name = "supabase-realtime-push-reply") {
