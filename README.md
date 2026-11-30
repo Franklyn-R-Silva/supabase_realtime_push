@@ -268,6 +268,33 @@ select realtime_push_send(
 );
 ```
 
+From a trigger, for example on every new chat message (`messages` and its
+columns stand for yours):
+
+```sql
+create or replace function public.notify_new_message()
+returns trigger language plpgsql security definer
+set search_path = '' as $$
+begin
+  perform public.realtime_push_send(
+    new.recipient_id,                                    -- the user
+    'chat:' || new.chat_id,                              -- one notification per chat
+    'New message',
+    new.body,
+    jsonb_build_object('route', '/chat/' || new.chat_id)
+  );
+  return new;
+end $$;
+
+create trigger notify_new_message after insert on public.messages
+  for each row execute function public.notify_new_message();
+```
+
+`security definer` is needed because `realtime_push_send` is granted to
+`service_role` only, so a trigger running as the signed-in user would be
+refused and fail their insert; with `search_path = ''`, qualify every name with
+its schema.
+
 When the user opens it in the app, clear it everywhere:
 
 ```dart

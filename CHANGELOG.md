@@ -16,6 +16,8 @@
 - `realtime_push.sql`: deleting a device row (unregister, the user deleted)
   signals that device, so the phone clears its notifications and stops at
   once instead of at its next snapshot read. Run the script again to get it.
+- README: a trigger on a messages table that calls `realtime_push_send`,
+  checked by the SQL tests.
 
 ## 0.0.1 - 2026-11-28
 
