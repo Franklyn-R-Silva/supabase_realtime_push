@@ -86,6 +86,14 @@ internal class ShadeTest {
     }
 
     @Test
+    fun offersMarkAsReadOnlyWhenTheSnapshotAsks() {
+        Shade(context).apply(n("a").copy(markRead = true), n("b"))
+
+        assertEquals(listOf("Mark as read"), shown().getValue("a").actions.map { it.title.toString() })
+        assertTrue(shown().getValue("b").actions.isNullOrEmpty())
+    }
+
+    @Test
     fun postsNothingOnceStopped() {
         store.status = Store.STOPPED
         Shade(context).apply(n("a"))

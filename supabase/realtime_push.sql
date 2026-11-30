@@ -45,12 +45,15 @@
 --     your realtime_push_snapshot_for, and replace realtime_push_reply_for
 --     (it gets the user id, the notification id and the text) the same way.
 --     The id comes from the phone: check that the user may reply there.
+--   - "Mark as read" from the notification: the inbox offers it. With your
+--     own data, add 'markRead', true and replace realtime_push_read_for (it
+--     gets the user id and the notification id) the same way.
 --   - Read rows stay, so an app can show its history. Trim them on a
 --     schedule, for example with pg_cron:
 --       delete from public.realtime_push_notifications
 --        where read_at < now() - interval '30 days';
 --
--- Contract: doc/contract.md, sections 1, 3, 7 and 9.
+-- Contract: doc/contract.md, sections 1, 3, 7, 9 and 10.
 
 -- =============================================================================
 -- Devices
@@ -241,7 +244,8 @@ begin
                     'body', s.body,
                     'silent', s.silent,
                     'data', s.data,
-                    'time', (extract(epoch from s.created_at) * 1000)::bigint
+                    'time', (extract(epoch from s.created_at) * 1000)::bigint,
+                    'markRead', true
                   ) order by s.id desc)
              from shown s),
           '[]'::jsonb
@@ -341,6 +345,64 @@ begin
   end if;
 
   perform public.realtime_push_reply_for(v_user, p_id, p_text);
+  return true;
+end;
+$$;
+
+-- =============================================================================
+-- "Mark as read" from the notification
+-- =============================================================================
+
+-- What "Mark as read" does is yours, like a reply. The default reads the
+-- user's inbox rows of that key, which signals every device of theirs.
+-- Created only when missing, so a version you wrote survives running this
+-- file again.
+do $do$
+begin
+  if to_regprocedure('public.realtime_push_read_for(uuid, text)') is null then
+    create function public.realtime_push_read_for(p_user uuid, p_id text)
+    returns void
+    language sql
+    volatile
+    set search_path = ''
+    as $fn$
+      update public.realtime_push_notifications
+         set read_at = now()
+       where user_id = p_user
+         and key = p_id
+         and read_at is null;
+    $fn$;
+  end if;
+end
+$do$;
+
+-- Called by the device without a session, like the reply: true once your
+-- function took it, null for a wrong pair without saying which half was
+-- wrong. The phone has already let the notification go either way.
+create or replace function public.realtime_push_read(p_topic text, p_secret text, p_id text)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid;
+begin
+  select d.user_id
+    into v_user
+    from public.realtime_push_devices d
+   where d.topic = p_topic
+     and d.secret_hash = sha256(convert_to(p_secret, 'UTF8'));
+
+  if v_user is null then
+    return null;
+  end if;
+  if p_id is null or p_id = '' then
+    raise exception 'realtime_push_read: empty id' using errcode = '22023';
+  end if;
+
+  perform public.realtime_push_read_for(v_user, p_id);
   return true;
 end;
 $$;
@@ -449,6 +511,8 @@ revoke all on function public.realtime_push_snapshot_for(uuid) from public, anon
 revoke all on function public.realtime_push_snapshot(text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_reply_for(uuid, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_reply(text, text, text, text) from public, anon, authenticated;
+revoke all on function public.realtime_push_read_for(uuid, text) from public, anon, authenticated;
+revoke all on function public.realtime_push_read(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
 revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
@@ -458,5 +522,6 @@ grant execute on function public.realtime_push_unregister(text) to authenticated
 grant execute on function public.realtime_push_mark_read(text) to authenticated;
 grant execute on function public.realtime_push_snapshot(text, text) to anon, authenticated;
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
+grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;

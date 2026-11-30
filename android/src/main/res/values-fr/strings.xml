@@ -2,4 +2,5 @@
 <resources>
     <string name="supabase_realtime_push_reply">Répondre</string>
     <string name="supabase_realtime_push_reply_failed">Non envoyée</string>
+    <string name="supabase_realtime_push_mark_read">Marquer comme lu</string>
 </resources>

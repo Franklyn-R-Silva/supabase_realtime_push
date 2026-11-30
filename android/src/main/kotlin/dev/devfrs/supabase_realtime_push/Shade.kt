@@ -29,6 +29,7 @@ internal open class Shade(private val context: Context) {
         const val ACTION_TAP = "dev.devfrs.supabase_realtime_push.TAP"
         const val ACTION_DISMISS = "dev.devfrs.supabase_realtime_push.DISMISS"
         const val ACTION_REPLY = "dev.devfrs.supabase_realtime_push.REPLY"
+        const val ACTION_READ = "dev.devfrs.supabase_realtime_push.READ"
         const val EXTRA_ID = "dev.devfrs.supabase_realtime_push.ID"
         const val EXTRA_REVISION = "dev.devfrs.supabase_realtime_push.REVISION"
         const val EXTRA_DATA = "dev.devfrs.supabase_realtime_push.DATA"
@@ -206,6 +207,7 @@ internal open class Shade(private val context: Context) {
         if (post.alert) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
         if (n.reply) builder.addAction(replyAction(n, post.badge))
+        if (n.markRead) builder.addAction(readAction(n))
         if (unsent != null) {
             builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed)).setRemoteInputHistory(arrayOf(unsent))
         }
@@ -273,6 +275,17 @@ internal open class Shade(private val context: Context) {
             // Someone holding the locked phone must not reply as its owner.
             .setAuthenticationRequired(true)
             .build()
+    }
+
+    private fun readAction(n: SnapshotNotification): NotificationCompat.Action {
+        val intent = Intent(context, ReadReceiver::class.java)
+            .setAction(ACTION_READ)
+            // The data makes each id its own PendingIntent; extras do not count.
+            .setData(Uri.fromParts("supabase-realtime-push", n.id, null))
+            .putExtra(EXTRA_ID, n.id)
+            .putExtra(EXTRA_REVISION, n.revision)
+        val read = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Action.Builder(0, context.getString(R.string.supabase_realtime_push_mark_read), read).build()
     }
 
     private fun smallIcon(config: Config?): Int {

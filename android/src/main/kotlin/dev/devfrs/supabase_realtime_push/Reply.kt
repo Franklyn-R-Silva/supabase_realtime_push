@@ -32,3 +32,23 @@ internal fun sendReply(request: Request): Boolean = try {
     Log.w(TAG, "reply not sent: ${e.javaClass.simpleName}")
     false
 }
+
+/** The SQL function behind the "Mark as read" action (contract §10). */
+internal const val READ_FUNCTION = "realtime_push_read"
+
+internal fun readRequest(config: Config, credentials: Credentials, id: String): Request = rpcRequest(
+    config,
+    READ_FUNCTION,
+    JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret).put("p_id", id),
+)
+
+/** Blocking: call it off the main thread. A failure is only logged; the shade already let it go. */
+internal fun sendRead(request: Request) {
+    try {
+        replyHttp.newCall(request).execute().use { response ->
+            if (!response.isSuccessful || response.body?.string()?.trim() != "true") Log.w(TAG, "read not sent: HTTP ${response.code}")
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "read not sent: ${e.javaClass.simpleName}")
+    }
+}
