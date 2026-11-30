@@ -35,6 +35,12 @@
   join and a snapshot about every second while the screen was on.
 - A snapshot cut short when Android stops the service no longer rings again
   for what it had already posted.
+- A notification pushed out of the snapshot by newer ones that comes back at
+  the same revision no longer rings again, nor returns after the user swiped
+  it away.
+- A late dismissal of an older revision (the old tap intent after Android
+  killed the app, or a swipe that lands after a newer revision was posted) no
+  longer removes the newer notification from the shade.
 - A tap that arrives while nothing listens to `taps` (the app subscribes after
   a sign-in screen, or the listening widget was disposed) is no longer lost:
   the next `launchTap()` returns it.
