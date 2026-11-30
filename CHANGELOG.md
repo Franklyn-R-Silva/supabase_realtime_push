@@ -30,6 +30,9 @@
 - After Android killed the app in the background, opening it again from the
   launcher no longer returns the old tap from `launchTap()`, so the app does
   not navigate to that notification a second time.
+- A tap that arrives while nothing listens to `taps` (the app subscribes after
+  a sign-in screen, or the listening widget was disposed) is no longer lost:
+  the next `launchTap()` returns it.
 
 ## 0.0.1 - 2026-11-28
 
