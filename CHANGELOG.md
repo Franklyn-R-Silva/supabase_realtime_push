@@ -44,6 +44,11 @@
 - A tap that arrives while nothing listens to `taps` (the app subscribes after
   a sign-in screen, or the listening widget was disposed) is no longer lost:
   the next `launchTap()` returns it.
+- New `PushStatus.unregistered`: this install has no device pair (never
+  started, restored from a backup, or `stop(forgetDevice: true)`).
+  `stopped` now means only "turned off by `stop()`", so an app that restarts
+  the service on launch no longer undoes a user's off switch. A `switch` over
+  `PushStatus` needs the new case.
 
 ## 0.0.1 - 2026-11-28
 
