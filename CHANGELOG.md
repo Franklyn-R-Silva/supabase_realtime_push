@@ -44,6 +44,18 @@
 - A tap that arrives while nothing listens to `taps` (the app subscribes after
   a sign-in screen, or the listening widget was disposed) is no longer lost:
   the next `launchTap()` returns it.
+- A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
+  when the notification arrived, next to its title. The default
+  `realtime_push_snapshot_for` sends each row's `created_at`; running the
+  script again keeps an existing one, so an install that never replaced it
+  gets the time by dropping it first:
+  `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
+- A snapshot still in flight when the user signed out, and in as someone
+  else, is ignored: it could mark the new pair `rejected` or show the
+  previous account's notifications.
+- `realtime_push_send` takes a null body, data or silent as its default
+  instead of raising, so a trigger passing a null column no longer rolls
+  back the write it runs in. Run the script again to get it.
 - New `PushStatus.unregistered`: this install has no device pair (never
   started, restored from a backup, or `stop(forgetDevice: true)`).
   `stopped` now means only "turned off by `stop()`", so an app that restarts

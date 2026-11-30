@@ -310,8 +310,10 @@ $$;
 \echo '== send, the exact snapshot shape and the signal'
 do $$
 declare
-  v_id bigint;
-  v    jsonb;
+  v_id   bigint;
+  v      jsonb;
+  -- Rows written in this transaction are created at now(): the time is that, in milliseconds.
+  v_time bigint := (extract(epoch from now()) * 1000)::bigint;
 begin
   truncate realtime.sent;
   perform test.act_as('service_role');
@@ -324,7 +326,7 @@ begin
            'badge', 1,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'chat:42', 'revision', v_id, 'title', 'Ana', 'body', 'See you at 3',
-             'silent', false, 'data', '{"route": "/chat/42"}'::jsonb))),
+             'silent', false, 'data', '{"route": "/chat/42"}'::jsonb, 'time', v_time))),
          format('snapshot shape, got %s', v);
 
   assert (select count(*) from realtime.sent) = 2, 'one signal per device of alice';
@@ -344,10 +346,19 @@ begin
   assert v = jsonb_build_object(
            'badge', 1,
            'notifications', jsonb_build_array(jsonb_build_object(
-             'id', 'hello', 'revision', v_id, 'title', 'Hi', 'body', '', 'silent', false, 'data', '{}'::jsonb))),
+             'id', 'hello', 'revision', v_id, 'title', 'Hi', 'body', '', 'silent', false, 'data', '{}'::jsonb,
+             'time', v_time))),
          format('defaults for body, data and silent, got %s', v);
   assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
          'only bob''s device is signalled';
+
+  -- A trigger passing null columns must not fail the write it runs in.
+  perform test.act_as('service_role');
+  v_id := public.realtime_push_send(md5('alice')::uuid, 'nulls', 't', null, null, null);
+  perform test.act_as('postgres');
+  assert (select (body, data, silent) = ('', '{}'::jsonb, false) from public.realtime_push_notifications where id = v_id),
+         'a null body, data and silent take their defaults';
+  delete from public.realtime_push_notifications where id = v_id;
 
   perform test.act_as('service_role');
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't', '', '[]')$q$, '23514');
@@ -367,6 +378,7 @@ declare
   b1 bigint;
   b2 bigint;
   v  jsonb;
+  v_time bigint := (extract(epoch from now()) * 1000)::bigint;
 begin
   delete from public.realtime_push_notifications;
   perform test.act_as('service_role');
@@ -381,9 +393,9 @@ begin
            'badge', 4,
            'notifications', jsonb_build_array(
              jsonb_build_object('id', 'chat:42', 'revision', a3, 'title', 'Ana', 'body', 'three',
-                                'silent', false, 'data', '{}'::jsonb),
+                                'silent', false, 'data', '{}'::jsonb, 'time', v_time),
              jsonb_build_object('id', 'chat:7', 'revision', b1, 'title', 'Bruno', 'body', 'hey',
-                                'silent', true, 'data', '{}'::jsonb))),
+                                'silent', true, 'data', '{}'::jsonb, 'time', v_time))),
          format('grouped by key, got %s', v);
 
   update public.realtime_push_notifications set read_at = now() where id = a3;

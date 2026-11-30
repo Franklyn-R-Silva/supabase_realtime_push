@@ -96,6 +96,22 @@ internal class ServiceTest {
     }
 
     @Test
+    fun anAnswerAboutAPairReplacedMeanwhileIsIgnored() {
+        running(foregroundService = false)
+        // Signed out and in as someone else while the read was in flight; the old pair is unknown now.
+        val switching = OkHttpClient.Builder().addInterceptor { chain ->
+            store.forgetDevice()
+            store.credentialsOrCreate()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body("null".toResponseBody()).build()
+        }.build()
+
+        RealtimePushService.readWithoutService(context, switching)
+
+        assertEquals(Store.RUNNING, store.status)
+    }
+
+    @Test
     fun theWatchDoesNothingOnceStopped() {
         running(foregroundService = false)
         store.status = Store.STOPPED

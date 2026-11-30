@@ -99,6 +99,7 @@ Response:
       "reply": true,
       "channel": "chat",
       "largeIcon": "https://example.com/avatars/ana.png",
+      "time": 1796050800000,
       "data": {"route": "/chat/42"}
     }
   ]
@@ -116,6 +117,7 @@ Response:
 | `notifications[].reply` | bool, optional (false) | Offer a Reply action in the shade (section 9) |
 | `notifications[].channel` | string, optional | One of the channel ids given to `start`; a missing or unknown one posts to the default channel |
 | `notifications[].largeIcon` | string, optional | An `https://` picture shown beside the text, such as the sender's avatar. Anything else is ignored. Downloaded before the shade is updated (at most 1 MB each, 5 s for all of a snapshot's icons together, kept in memory); one that fails or does not fit in time shows the notification without it, which a later snapshot that has the picture posts again, quietly. A URL that failed is tried again after 10 minutes, not on every snapshot |
+| `notifications[].time` | int64, optional | When it happened, in milliseconds since the epoch, shown next to the title. Without it no time is shown. Android sorts the shade by this time, so notifications with one follow it rather than the snapshot's order |
 | `notifications[].data` | object, optional | Handed back to Dart when the user taps |
 
 Unknown fields are ignored, so the server can add fields without breaking old
@@ -157,12 +159,12 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
-Only what is new, changed (revision, title, body, silent, reply, channel, largeIcon, data or badge) or
+Only what is new, changed (revision, title, body, silent, reply, channel, largeIcon, time, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
 every snapshot loses changes; for the same reason posts go out at least 250 ms
 apart. What is posted together keeps the snapshot's
-order, first on top. Only the first shown notification carries `badge`:
+order, first on top; Android sorts those with a `time` by it instead. Only the first shown notification carries `badge`:
 launchers that show a number add them up.
 
 Tapping a notification opens the app's launch activity and hands
@@ -261,11 +263,11 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_notifications` | the user reads own rows (RLS); writes go through the two functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
-| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id. Same `p_key` = same notification |
+| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default. Same `p_key` = same notification |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
 
 The default snapshot has one notification per `key`: its newest unread row,
-with `revision` = that row's id. Newest first, at most 20; `badge` counts every
+with `revision` = that row's id and `time` = its `created_at`. Newest first, at most 20; `badge` counts every
 unread row. It never sets `reply`, `channel` or `largeIcon`.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres

@@ -179,7 +179,8 @@ security definer
 set search_path = ''
 as $$
   insert into public.realtime_push_notifications (user_id, key, title, body, data, silent)
-  values (p_user, p_key, p_title, p_body, p_data, p_silent)
+  -- A trigger passing a null column must not fail, and roll back, the write it was called from.
+  values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false))
   returning id;
 $$;
 
@@ -214,7 +215,7 @@ begin
     set search_path = ''
     as $fn$
       with unread as (
-        select n.id, n.key, n.title, n.body, n.data, n.silent
+        select n.id, n.key, n.title, n.body, n.data, n.silent, n.created_at
           from public.realtime_push_notifications n
          where n.user_id = p_user
            and n.read_at is null
@@ -236,7 +237,8 @@ begin
                     'title', s.title,
                     'body', s.body,
                     'silent', s.silent,
-                    'data', s.data
+                    'data', s.data,
+                    'time', (extract(epoch from s.created_at) * 1000)::bigint
                   ) order by s.id desc)
              from shown s),
           '[]'::jsonb
