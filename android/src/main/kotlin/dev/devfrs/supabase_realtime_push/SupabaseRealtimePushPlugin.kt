@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.ActivityCompat
@@ -27,10 +28,12 @@ class SupabaseRealtimePushPlugin :
     FlutterPlugin,
     MethodCallHandler,
     ActivityAware,
+    ActivityPluginBinding.OnSaveInstanceStateListener,
     PluginRegistry.NewIntentListener,
     PluginRegistry.RequestPermissionsResultListener {
     private companion object {
         const val PERMISSION_REQUEST = 0x5250
+        const val SAVED = "dev.devfrs.supabase_realtime_push.SAVED"
         val FUNCTION_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
     }
 
@@ -38,6 +41,7 @@ class SupabaseRealtimePushPlugin :
     private var channel: MethodChannel? = null
     private var binding: ActivityPluginBinding? = null
     private var launchTap: Map<String, String?>? = null
+    private var tapFromIntent: Map<String, String?>? = null
     private var pendingPermission: Result? = null
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
@@ -53,13 +57,17 @@ class SupabaseRealtimePushPlugin :
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         attach(binding)
-        readTap(binding.activity.intent)?.let { launchTap = it }
+        tapFromIntent = readTap(binding.activity.intent)?.also { launchTap = it }
         restartIfRunning()
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = attach(binding)
 
-    override fun onDetachedFromActivityForConfigChanges() = detach()
+    override fun onDetachedFromActivityForConfigChanges() {
+        // This instance stays: an unread launchTap is still a tap for Dart.
+        tapFromIntent = null
+        detach()
+    }
 
     override fun onDetachedFromActivity() = detach()
 
@@ -67,14 +75,24 @@ class SupabaseRealtimePushPlugin :
         this.binding = binding
         binding.addOnNewIntentListener(this)
         binding.addRequestPermissionsResultListener(this)
+        binding.addOnSaveStateListener(this)
     }
 
     private fun detach() {
         binding?.removeOnNewIntentListener(this)
         binding?.removeRequestPermissionsResultListener(this)
+        binding?.removeOnSaveStateListener(this)
         binding = null
         pendingPermission?.success(false)
         pendingPermission = null
+    }
+
+    override fun onSaveInstanceState(bundle: Bundle) = bundle.putBoolean(SAVED, true)
+
+    override fun onRestoreInstanceState(bundle: Bundle?) {
+        // Recreated after the process died: Android hands back the original intent, key included, so its tap is old.
+        if (bundle?.getBoolean(SAVED) == true && launchTap === tapFromIntent) launchTap = null
+        tapFromIntent = null
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {

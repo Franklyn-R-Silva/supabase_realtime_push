@@ -27,6 +27,9 @@
   language, with the same string names in its own resources.
 - README: a trigger on a messages table that calls `realtime_push_send`,
   checked by the SQL tests.
+- After Android killed the app in the background, opening it again from the
+  launcher no longer returns the old tap from `launchTap()`, so the app does
+  not navigate to that notification a second time.
 
 ## 0.0.1 - 2026-11-28
 
