@@ -242,7 +242,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName, connectedTitle, connectedText, smallIcon?, channels, foregroundService}` (`channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `foregroundService`: `false` never enters the foreground, section 5) | `null`. Errors: `bad_arguments`; `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName, connectedTitle, connectedText, smallIcon?, channels, foregroundService}` (`channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `foregroundService`: `false` never enters the foreground, section 5) | `null`. Errors: `bad_arguments`, also for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
 | `status` | — | `"stopped"` (turned off by `stop`, pair kept), `"running"`, `"rejected"` or `"unregistered"`. `"unregistered"` when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
@@ -250,6 +250,8 @@ MethodChannel `supabase_realtime_push`.
 | `requestIgnoreBatteryOptimizations` | — | `null`. Opens the direct dialog when the **app's** manifest declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the battery-optimization settings list otherwise. The plugin never declares that permission itself: Google Play allows it only for apps that cannot use FCM, and a merged manifest would put it in every app |
 | `openConnectedNotificationSettings` | — | `null`. Opens the system settings of the `supabase_realtime_push_connection` channel (created first, so the page is never empty); before Android 8, which has no channels, the app's details page |
 | `requestNotificationPermission` | — | `bool` (Android 13+ runtime permission; `true` below 13) |
+| `areNotificationsEnabled` | — | `bool`, never prompts. `false` when the app's notifications are off (on Android 13+ also while the permission is not granted) or, on Android 8+, the `supabase_realtime_push_messages` channel is blocked (`IMPORTANCE_NONE`). The status does not change: the service keeps running |
+| `openNotificationSettings` | — | `null`. Opens the app's notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`); before Android 8, the app's details page |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps

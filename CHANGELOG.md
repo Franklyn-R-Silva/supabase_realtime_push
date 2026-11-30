@@ -61,6 +61,12 @@
   `stopped` now means only "turned off by `stop()`", so an app that restarts
   the service on launch no longer undoes a user's off switch. A `switch` over
   `PushStatus` needs the new case.
+- `start` with an `http://` URL whose host Android blocks cleartext traffic to
+  (the default for apps targeting Android 9+) throws `bad_arguments` with how
+  to allow it, instead of starting a service that never connects.
+- `areNotificationsEnabled()` tells whether the user turned off the app's
+  notifications or its messages channel, without prompting, and
+  `openNotificationSettings()` opens the app's notification settings.
 - Limits on the snapshot (contract §3): the device reads at most 1 MB of it,
   keeps the first 50 notifications, and drops one whose `data` is over 4 KB.
   A snapshot of hundreds of entries held the shade for minutes, so a swipe

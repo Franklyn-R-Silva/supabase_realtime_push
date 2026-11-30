@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.PendingIntentCompat
 import androidx.core.app.RemoteInput
 
@@ -81,6 +82,16 @@ internal open class Shade(private val context: Context) {
         val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: appLabel(), NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
         manager.createNotificationChannel(connection)
+    }
+
+    /**
+     * False when the user turned off the app's notifications (on Android 13+, also the permission not granted)
+     * or its messages channel. The service keeps running either way. Never prompts.
+     */
+    fun enabled(): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return true
+        return manager.getNotificationChannel(MESSAGES_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
     }
 
     fun connectedNotification(config: Config?): Notification =
