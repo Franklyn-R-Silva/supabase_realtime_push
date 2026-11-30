@@ -8,6 +8,8 @@
 - `setFocus(id)`: while the app is on screen, the notification the user is
   looking at (the open chat, for instance) leaves the shade and does not ring;
   it comes back quietly if still unread once they leave.
+- The periodic check reads the snapshot with the screen on too, so a broadcast
+  Realtime dropped while the socket stayed up no longer leaves the shade stale.
 - The large icon cache holds a full default snapshot (20 icons at the largest
   screen density). With more icons than it held, every snapshot downloaded
   them all again, and some were posted without their picture.
