@@ -58,7 +58,11 @@ one, and the database needs no queue.
 - A refused join, or a `phx_close` or `phx_error` on the topic while the
   socket is up, counts as a drop: close the socket and reconnect.
 - Reconnect backoff: 1, 2, 5, 10, 30 s, then every 30 s, each wait multiplied
-  by a random factor between 0.5 and 1.5.
+  by a random factor between 0.5 and 1.5. A successful join does not reset it,
+  so a server that accepts the join and drops the socket soon after still
+  backs off. It starts over after a session of 60 s or more, and when the
+  screen turns on, the network changes, `start` runs or the periodic check
+  finds no socket.
 - Supabase Cloud closes a public Realtime connection after at most 24 hours.
   A server close after a long healthy session reconnects after a random 0 to
   5 s, without growing the backoff.
@@ -140,8 +144,12 @@ For each fetched snapshot, in order:
      otherwise update it silently (`setOnlyAlertOnce`). Every listed `id`
      remembers its revision as alerted, silent or not, so a repost after a
      reboot or a later `silent: false` does not ring for the same revision.
-3. Alerted revisions are pruned to the ids in the snapshot; a dismissed
-   revision is kept only while it still hides something (`revision <= r`).
+3. Alerted and dismissed revisions outlive the snapshot: an `id` pushed out
+   (the default inbox lists the newest 20) may come back at the same
+   revision, and must neither ring again nor undo the swipe. A dismissed
+   revision ends once its `id` is listed with a higher one. Besides the listed
+   ids, at most 200 others are remembered, the lowest revisions forgotten
+   first.
 
 While the app is on screen (an activity of it started) and has set a focus
 (`setFocus`, section 6), the notification with that `id` is kept out: cancelled
@@ -162,7 +170,9 @@ Tapping a notification opens the app's launch activity and hands
 Android removes a tapped notification without telling the app, and the next
 snapshot would otherwise put it back. Reopening the app from recents, or from
 the launcher after Android killed the process, is not a tap, even when Android
-hands back the intent of the tap that first opened it.
+hands back the intent of the tap that first opened it. A swipe or tap that
+reaches the plugin after a newer revision was posted leaves that newer
+notification shown.
 
 ## 5. The Android service
 

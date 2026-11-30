@@ -103,6 +103,15 @@ internal class PhoenixTest {
     }
 
     @Test
+    fun sessionsThatDropSoonAfterJoiningStillBackOff() {
+        var attempt = 0
+        val delays = (1..6).map { Phoenix.backoffMs(attempt).also { attempt = Phoenix.nextAttempt(attempt, joinedForMs = 5_000L) } }
+
+        assertEquals(listOf(1_000L, 2_000L, 5_000L, 10_000L, 30_000L, 30_000L), delays)
+        assertEquals(0, Phoenix.nextAttempt(attempt, joinedForMs = Phoenix.LONG_SESSION_MS))
+    }
+
+    @Test
     fun aDropAfterALongSessionReconnectsWithinFiveSeconds() {
         val day = 24 * 3_600_000L
         assertEquals(0L, Phoenix.reconnectDelayMs(attempt = 4, joinedForMs = day, unit = 0.0))

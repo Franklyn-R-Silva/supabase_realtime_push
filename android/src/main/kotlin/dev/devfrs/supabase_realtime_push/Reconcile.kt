@@ -41,10 +41,22 @@ internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, f
         memory = Memory(
             // Every listed id remembers its revision, alerted or not: un-silencing or
             // reposting after a reboot must not ring for something already seen.
-            alerted = listed.mapValues { (id, n) -> maxOf(n.revision, memory.alerted[id] ?: Long.MIN_VALUE) },
-            // A dismissal is kept only while it still hides something.
-            dismissed = memory.dismissed.filter { (id, r) -> listed[id]?.let { it.revision <= r } ?: false },
+            alerted = (memory.alerted + listed.mapValues { (id, n) -> maxOf(n.revision, memory.alerted[id] ?: Long.MIN_VALUE) })
+                .capped(listed.keys),
+            // A dismissal ends only when its id comes back with a higher revision.
+            dismissed = memory.dismissed.filter { (id, r) -> listed[id]?.let { it.revision <= r } ?: true }.capped(listed.keys),
             posted = signatures,
         ),
     )
 }
+
+/** How many ids that left the snapshot the memory keeps, besides the listed ones. */
+internal const val MEMORY_CAP = 200
+
+/**
+ * An id that leaves the snapshot (a 21st key pushes the oldest out of the default 20) may come
+ * back at the same revision, so it is remembered; past [MEMORY_CAP] the lowest revisions go.
+ */
+private fun Map<String, Long>.capped(listed: Set<String>): Map<String, Long> =
+    filterKeys { it in listed } +
+        filterKeys { it !in listed }.entries.sortedByDescending { it.value }.take(MEMORY_CAP).map { it.toPair() }

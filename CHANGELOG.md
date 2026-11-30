@@ -30,6 +30,17 @@
 - After Android killed the app in the background, opening it again from the
   launcher no longer returns the old tap from `launchTap()`, so the app does
   not navigate to that notification a second time.
+- The reconnect backoff grows even when each attempt joins: a server that
+  accepted the join and dropped the socket soon after got a reconnect, a
+  join and a snapshot about every second while the screen was on.
+- A snapshot cut short when Android stops the service no longer rings again
+  for what it had already posted.
+- A notification pushed out of the snapshot by newer ones that comes back at
+  the same revision no longer rings again, nor returns after the user swiped
+  it away.
+- A late dismissal of an older revision (the old tap intent after Android
+  killed the app, or a swipe that lands after a newer revision was posted) no
+  longer removes the newer notification from the shade.
 
 ## 0.0.1 - 2026-11-28
 
