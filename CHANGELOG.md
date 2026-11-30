@@ -16,6 +16,9 @@
 - `realtime_push.sql`: deleting a device row (unregister, the user deleted)
   signals that device, so the phone clears its notifications and stops at
   once instead of at its next snapshot read. Run the script again to get it.
+- After Android killed the app in the background, opening it again from the
+  launcher no longer returns the old tap from `launchTap()`, so the app does
+  not navigate to that notification a second time.
 
 ## 0.0.1 - 2026-11-28
 
