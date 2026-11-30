@@ -124,6 +124,17 @@ Response:
 Unknown fields are ignored, so the server can add fields without breaking old
 clients.
 
+Limits, so that one oversized snapshot cannot hold the shade for minutes or
+fill the app's memory:
+
+- The device reads at most 1 MB of the response; a longer one fails the read
+  (`snapshot too large`) and the shade is left as it was.
+- Only the first 50 notifications are kept: Android shows at most 50 per app
+  and drops the rest without an error. Return about 20.
+- A notification whose `data`, serialized, is over 4 KB is dropped (FCM has
+  the same limit): every intent of the notification carries it, and past the
+  binder's limit posting fails. The log says only that an entry was dropped.
+
 **`null` response** means the topic/secret pair is not registered (the user
 signed out on another device, or the row was deleted). The service removes its
 notifications, stops itself and reports status `rejected`. A known pair never

@@ -344,7 +344,7 @@ create or replace function public.realtime_push_snapshot_for(p_user uuid)
 returns jsonb language sql stable
 set search_path = public, pg_temp as $$
   select jsonb_build_object(
-    'badge', count(*),
+    'badge', (select count(*) from my_unread_chats(p_user)),
     'notifications', coalesce(jsonb_agg(jsonb_build_object(
       'id', 'chat:' || c.id,
       'revision', c.last_message_id,
@@ -353,7 +353,11 @@ set search_path = public, pg_temp as $$
       'time', (extract(epoch from c.last_message_at) * 1000)::bigint,
       'data', jsonb_build_object('route', '/chat/' || c.id)
     ) order by c.last_message_at desc), '[]'::jsonb))
-  from my_unread_chats(p_user) c;
+  from (
+    select * from my_unread_chats(p_user)
+    order by last_message_at desc
+    limit 20
+  ) c;
 $$;
 
 -- your trigger: security definer, because realtime_push_signal is granted to
@@ -375,8 +379,9 @@ create trigger chat_message_signal after insert on public.chat_messages
 - `revision` must grow whenever the notification should alert again.
 - `time` (milliseconds since the epoch, optional) is shown next to the title.
   Android sorts the shade by it, so notifications with a time follow it.
-- Return at most about 20 notifications: Android keeps at most 50 per app and
-  drops the rest without an error.
+- Return at most about 20 notifications (the `limit 20` above): Android keeps
+  at most 50 per app and drops the rest without an error. The device keeps the
+  first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
 - Running `realtime_push.sql` again keeps your version; drop the function
   first to get the default back.
 - Replace it with `create or replace`, which keeps the script's revokes, and
