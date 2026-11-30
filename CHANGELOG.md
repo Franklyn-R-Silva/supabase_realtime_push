@@ -5,6 +5,9 @@
 - The service reconnects as soon as the network comes back or changes (Wi-Fi
   to mobile data), instead of waiting up to 30 s for the next retry. The
   plugin now declares `ACCESS_NETWORK_STATE`.
+- The large icon cache holds a full default snapshot (20 icons at the largest
+  screen density). With more icons than it held, every snapshot downloaded
+  them all again, and some were posted without their picture.
 
 ## 0.0.1 - 2026-11-28
 
