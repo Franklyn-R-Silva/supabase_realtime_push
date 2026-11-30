@@ -179,7 +179,8 @@ security definer
 set search_path = ''
 as $$
   insert into public.realtime_push_notifications (user_id, key, title, body, data, silent)
-  values (p_user, p_key, p_title, p_body, p_data, p_silent)
+  -- A trigger passing a null column must not fail, and roll back, the write it was called from.
+  values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false))
   returning id;
 $$;
 

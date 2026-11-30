@@ -41,6 +41,12 @@
 - A late dismissal of an older revision (the old tap intent after Android
   killed the app, or a swipe that lands after a newer revision was posted) no
   longer removes the newer notification from the shade.
+- A snapshot still in flight when the user signed out, and in as someone
+  else, is ignored: it could mark the new pair `rejected` or show the
+  previous account's notifications.
+- `realtime_push_send` takes a null body, data or silent as its default
+  instead of raising, so a trigger passing a null column no longer rolls
+  back the write it runs in. Run the script again to get it.
 
 ## 0.0.1 - 2026-11-28
 
