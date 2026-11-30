@@ -233,8 +233,21 @@ void main() {
         await SupabaseRealtimePush.requestNotificationPermission(),
         isFalse,
       );
+      expect(await SupabaseRealtimePush.areNotificationsEnabled(), isFalse);
     },
   );
+
+  test('notification settings: the check and the page', () async {
+    reply = (_) => true;
+
+    expect(await SupabaseRealtimePush.areNotificationsEnabled(), isTrue);
+    await SupabaseRealtimePush.openNotificationSettings();
+
+    expect(calls.map((c) => c.method), [
+      'areNotificationsEnabled',
+      'openNotificationSettings',
+    ]);
+  });
 
   group('taps', () {
     test('launchTap decodes the data JSON', () async {
@@ -308,8 +321,10 @@ void main() {
     );
     await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
     await SupabaseRealtimePush.openConnectedNotificationSettings();
+    await SupabaseRealtimePush.openNotificationSettings();
     await SupabaseRealtimePush.setFocus('chat:42');
     expect(await SupabaseRealtimePush.requestNotificationPermission(), isFalse);
+    expect(await SupabaseRealtimePush.areNotificationsEnabled(), isFalse);
     expect(await SupabaseRealtimePush.launchTap(), isNull);
     expect(calls, isEmpty);
   });

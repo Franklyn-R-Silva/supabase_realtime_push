@@ -4,4 +4,6 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds only: lets the app reach a local `supabase start` over http. -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>
