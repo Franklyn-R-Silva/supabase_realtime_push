@@ -1,0 +1,56 @@
+# supabase_realtime_push
+
+> Flutter push notifications without Firebase Cloud Messaging (FCM), for apps built on Supabase, Android only. A native Android service holds one Supabase Realtime connection without the Flutter engine. When something changes, the database sends an empty `changed` signal; the service then fetches a snapshot (every notification the device should show now) from a SQL function and makes the notification shade match it: new ones alert, changed ones update quietly, gone ones disappear. No FCM project, no `google-services.json`, no Google Play services on the phone. Works with Supabase Cloud and self-hosted Supabase. Android 7.0+, Flutter 3.44 or later.
+
+Use it for company phones without Google, fleets that install an APK outside the Play Store, and teams that run their own Supabase server. Do not use it when:
+
+- You need iOS: iOS does not allow a background socket (use APNs). Web and desktop are not supported either; there every call is a no-op and `device()` throws, so check `SupabaseRealtimePush.isSupported`.
+- Your project turned off public Realtime channels: each device listens on a public topic.
+- You need instant delivery with the screen off. With the screen on a notification arrives in a second or two; with it off the service reads the snapshot on a periodic check, up to about 5 minutes, about 15 in deep Doze, longer without the battery-optimization exemption. FCM has no such limit.
+- Your app is on the Play Store and every user has Google: use FCM, which shares one connection among all apps. Here each phone holds a Realtime connection to your server while its screen is on.
+
+## Setup
+
+1. Run `supabase/realtime_push.sql` as a migration. It is idempotent and creates the `realtime_push_*` tables and functions in `public`.
+2. Add `supabase_realtime_push: ^0.1.0` to `pubspec.yaml` and `import 'package:supabase_realtime_push/supabase_realtime_push.dart';`.
+3. After sign-in, with the app on screen (Android 12+ refuses to start the service from the background): `device()`, the `realtime_push_register` rpc, then `start()`.
+
+```dart
+final supabase = Supabase.instance.client;
+
+await SupabaseRealtimePush.requestNotificationPermission();
+// No "connected" notification once granted; see Battery below.
+if (!await SupabaseRealtimePush.isIgnoringBatteryOptimizations()) {
+  await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
+}
+final device = await SupabaseRealtimePush.device();
+await supabase.rpc('realtime_push_register', params: device.registerParams);
+await SupabaseRealtimePush.start(
+  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
+  publishableKey: '<publishable or anon key>',
+  channelName: 'Messages',
+);
+```
+
+4. Send from SQL, an Edge Function with the service role, or a trigger: `select realtime_push_send(user_id, 'order:42', 'Order shipped', 'It leaves today', '{"route": "/orders/42"}');`. The same id replaces the notification; `realtime_push_mark_read` clears it on every device.
+5. Taps arrive on `launchTap()` (app was closed) and the `taps` stream, with the snapshot entry's `id` and `data`.
+6. On sign-out: the `realtime_push_unregister` rpc, then `stop(forgetDevice: true)`.
+
+Without the battery exemption Android shows a low-priority "connected" notification; `start(foregroundService: false)` hides it at the cost of slower delivery with the app closed. To build notifications from your own tables instead of the ready-made inbox, replace `realtime_push_snapshot_for(p_user)` and call `realtime_push_signal` from your triggers. Also available: reply from the notification, extra channels and `largeIcon` pictures, and `setFocus(id)` for the screen the user is looking at.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/README.md): Setup from the database to the first notification, your own data, reply, channels, battery modes, security, limits, troubleshooting
+- [Contract](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/contract.md): How the Dart API, the Android service and the database talk: device credentials, Realtime, the snapshot shape, reconciling the shade
+- [SQL](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/supabase/realtime_push.sql): The script to run: device registration, snapshot, signal, inbox, reply
+- [Example](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/example/lib/main.dart): An app that signs in, registers the device and starts the service
+
+## Package
+
+- [pub.dev](https://pub.dev/packages/supabase_realtime_push): Versions, install instructions, score
+- [API reference](https://pub.dev/documentation/supabase_realtime_push/latest/): Generated dartdoc
+
+## Optional
+
+- [Changelog](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/CHANGELOG.md): Every release
+- [Contributing](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/CONTRIBUTING.md): Layout, local checks, release checklist
