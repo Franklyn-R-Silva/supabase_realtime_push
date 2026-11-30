@@ -15,6 +15,10 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.PendingIntentCompat
 import androidx.core.app.RemoteInput
+import org.json.JSONObject
+import java.security.MessageDigest
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /** The package's notifications in the system shade: the snapshot ones and the "connected" one. */
 internal open class Shade(private val context: Context) {
@@ -40,6 +44,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_LARGE_ICON = "dev.devfrs.supabase_realtime_push.LARGE_ICON"
         const val EXTRA_BADGE = "dev.devfrs.supabase_realtime_push.BADGE"
         const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
+        const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
         const val KEY_REPLY_TEXT = "dev.devfrs.supabase_realtime_push.REPLY_TEXT"
@@ -60,6 +65,30 @@ internal open class Shade(private val context: Context) {
 
         /** Prefixed, so a channel id given to `start` never takes over one the app created itself. */
         fun channelId(id: String) = "$MESSAGES_CHANNEL.$id"
+
+        /**
+         * The Reply intent is mutable, so whoever holds it (any app with notification access) can add or
+         * change its extras. This HMAC, keyed by the per-install [Store.tapKey], covers every extra of ours
+         * but the seal and the typed text, sorted by key. Keys and values are quoted, so a newline in a
+         * body cannot move text from one extra to another.
+         */
+        @Suppress("DEPRECATION") // Bundle.get: the one getter that reads an extra of any type.
+        fun seal(extras: Bundle?, key: String): ByteArray {
+            val text = extras?.keySet().orEmpty()
+                .filter { it.startsWith("dev.devfrs.supabase_realtime_push.") && it != EXTRA_SEAL && it != KEY_REPLY_TEXT }
+                .sorted()
+                .joinToString("\n") { "${JSONObject.quote(it)}=${extras?.get(it)?.toString()?.let(JSONObject::quote) ?: "null"}" }
+            val mac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key.toByteArray(), "HmacSHA256")) }
+            return mac.doFinal(text.toByteArray())
+        }
+
+        /** False when an extra was added or changed after [seal], or the seal is missing. */
+        fun isSealed(intent: Intent, key: String): Boolean = try {
+            MessageDigest.isEqual(seal(intent.extras, key), intent.getByteArrayExtra(EXTRA_SEAL))
+        } catch (e: RuntimeException) {
+            // An extra that does not even unparcel (a class this app lacks) is not ours either.
+            false
+        }
     }
 
     private val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -252,7 +281,10 @@ internal open class Shade(private val context: Context) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    /** Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile. */
+    /**
+     * Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile,
+     * sealed ([seal]) because the intent is mutable.
+     */
     private fun replyAction(n: SnapshotNotification, badge: Int?): NotificationCompat.Action {
         val label = context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
@@ -268,7 +300,9 @@ internal open class Shade(private val context: Context) {
         // The launcher badge rides on one notification only: a failed reply keeps it on the repost.
         badge?.let { intent.putExtra(EXTRA_BADGE, it) }
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
-        // Mutable, or the system cannot add the typed text; the explicit component keeps that safe.
+        // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
+        // component stops a redirect, the seal a changed extra.
+        intent.putExtra(EXTRA_SEAL, seal(intent.extras, store.tapKey()))
         val reply = PendingIntentCompat.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT, true)
         return NotificationCompat.Action.Builder(0, label, reply)
             .addRemoteInput(RemoteInput.Builder(KEY_REPLY_TEXT).setLabel(label).build())

@@ -75,6 +75,11 @@ internal class DismissReceiver : BroadcastReceiver() {
  */
 internal class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // Anyone holding the mutable intent can change its extras: a title and body this app would post as its own.
+        if (!Shade.isSealed(intent, Store(context).tapKey())) {
+            Log.w(TAG, "reply intent not ours")
+            return
+        }
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Shade.KEY_REPLY_TEXT) ?: return
         val n = SnapshotNotification(
             id = intent.getStringExtra(Shade.EXTRA_ID) ?: return,

@@ -5,7 +5,10 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Bundle
+import androidx.core.app.RemoteInput
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -238,6 +241,32 @@ internal class ShadeTest {
         shade.replyFailed(chat, "on my way", config, badge)
 
         assertEquals(3, shown().getValue("chat").number)
+    }
+
+    @Test
+    fun theReplyIntentIsSealedAndAnExtraAddedOrChangedBreaksIt() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi\nthere", false, """{"route":"/chat"}""", reply = true, time = 1796050800000)
+        Shade(context).apply(Snapshot(3, listOf(chat)), config)
+        val reply = shown().getValue("chat").actions.single { it.remoteInputs != null }
+        val intent = shadowOf(reply.actionIntent).savedIntent
+        val key = store.tapKey()
+
+        assertTrue(Shade.isSealed(intent, key))
+        // The typed text travels in ClipData, outside the sealed extras.
+        val typed = Intent(intent).also {
+            RemoteInput.addResultsToIntent(
+                arrayOf(RemoteInput.Builder(Shade.KEY_REPLY_TEXT).build()),
+                it,
+                Bundle().apply { putCharSequence(Shade.KEY_REPLY_TEXT, "on my way") },
+            )
+        }
+        assertTrue(Shade.isSealed(typed, key))
+        // What a notification listener could fill in.
+        assertFalse(Shade.isSealed(Intent(intent).putExtra(Shade.EXTRA_TITLE, "Your session expired"), key))
+        assertFalse(Shade.isSealed(Intent(intent).putExtra(Shade.EXTRA_ID, "chat:other"), key))
+        assertFalse(Shade.isSealed(Intent(intent).putExtra("dev.devfrs.supabase_realtime_push.NEW", "x"), key))
+        assertFalse(Shade.isSealed(Intent(intent).apply { removeExtra(Shade.EXTRA_SEAL) }, key))
+        assertFalse(Shade.isSealed(intent, "another install's key"))
     }
 
     @Test
