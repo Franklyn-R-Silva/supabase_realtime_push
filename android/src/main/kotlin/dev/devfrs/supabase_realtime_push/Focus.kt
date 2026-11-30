@@ -1,0 +1,46 @@
+package dev.devfrs.supabase_realtime_push
+
+import android.app.Activity
+import android.app.Application
+import android.os.Bundle
+
+/**
+ * The snapshot id the app shows on screen right now (`setFocus`), held in memory: the service
+ * runs in the app process. It counts only while an activity of the app is started, so a focus
+ * left set when the user goes home never hides a notification.
+ */
+internal object Focus {
+    @Volatile var id: String? = null
+
+    // Lifecycle callbacks run on the main thread; the service only reads it.
+    @Volatile private var started = 0
+    private var followed: Application? = null
+
+    val onScreen: Boolean get() = started > 0
+
+    /** The id to keep out of the shade, or `null`. */
+    fun current(): String? = id.takeIf { onScreen }
+
+    /** Starts counting the app's started activities. The plugin calls it from every engine. */
+    @Synchronized
+    fun follow(application: Application) {
+        if (followed === application) return
+        followed = application
+        started = 0
+        application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                started++
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                started = (started - 1).coerceAtLeast(0)
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+}

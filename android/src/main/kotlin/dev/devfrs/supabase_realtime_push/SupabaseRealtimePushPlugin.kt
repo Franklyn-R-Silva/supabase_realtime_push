@@ -1,6 +1,7 @@
 package dev.devfrs.supabase_realtime_push
 
 import android.Manifest
+import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -41,6 +42,7 @@ class SupabaseRealtimePushPlugin :
 
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         context = flutterPluginBinding.applicationContext
+        (context as? Application)?.let(Focus::follow)
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "supabase_realtime_push").also { it.setMethodCallHandler(this) }
     }
 
@@ -85,6 +87,12 @@ class SupabaseRealtimePushPlugin :
                     result.success(null)
                 }
                 "status" -> result.success(Store(context).status)
+                "setFocus" -> {
+                    val id = call.argument<String>("id")
+                    Focus.id = id
+                    if (id != null && Focus.onScreen) Shade(context).focused(id)
+                    result.success(null)
+                }
                 "isIgnoringBatteryOptimizations" -> result.success(RealtimePushService.isIgnoringBatteryOptimizations(context))
                 "requestIgnoreBatteryOptimizations" -> {
                     requestIgnoreBatteryOptimizations()

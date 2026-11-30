@@ -195,6 +195,17 @@ void main() {
     ]);
   });
 
+  test('setFocus passes the id, and null to clear it', () async {
+    await SupabaseRealtimePush.setFocus('chat:42');
+    await SupabaseRealtimePush.setFocus(null);
+
+    expect(calls.map((c) => c.method), ['setFocus', 'setFocus']);
+    expect(calls.map((c) => c.arguments), [
+      {'id': 'chat:42'},
+      {'id': null},
+    ]);
+  });
+
   test('status maps the platform names, unknown ones to stopped', () async {
     for (final (name, status) in [
       ('running', PushStatus.running),
@@ -277,6 +288,7 @@ void main() {
     );
     await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
     await SupabaseRealtimePush.openConnectedNotificationSettings();
+    await SupabaseRealtimePush.setFocus('chat:42');
     expect(await SupabaseRealtimePush.requestNotificationPermission(), isFalse);
     expect(await SupabaseRealtimePush.launchTap(), isNull);
     expect(calls, isEmpty);

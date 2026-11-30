@@ -143,6 +143,12 @@ For each fetched snapshot, in order:
 3. Alerted revisions are pruned to the ids in the snapshot; a dismissed
    revision is kept only while it still hides something (`revision <= r`).
 
+While the app is on screen (an activity of it started) and has set a focus
+(`setFocus`, section 6), the notification with that `id` is kept out: cancelled
+if shown, not posted, and its revision remembered as alerted. Once the focus is
+cleared or the app leaves the screen, a snapshot that still lists it posts it
+quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
+
 Only what is new, changed (revision, title, body, silent, reply, channel, largeIcon, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
@@ -207,6 +213,7 @@ MethodChannel `supabase_realtime_push`.
 | `device` | — | `{topic, secret}` (creates them on first call) |
 | `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName, connectedTitle, connectedText, smallIcon?, channels, foregroundService}` (`channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `foregroundService`: `false` never enters the foreground, section 5) | `null`. Errors: `bad_arguments`; `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
+| `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
 | `status` | — | `"stopped"`, `"running"` or `"rejected"`. `"stopped"` also when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
 | `isIgnoringBatteryOptimizations` | — | `bool` |
 | `requestIgnoreBatteryOptimizations` | — | `null`. Opens the direct dialog when the **app's** manifest declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the battery-optimization settings list otherwise. The plugin never declares that permission itself: Google Play allows it only for apps that cannot use FCM, and a merged manifest would put it in every app |
