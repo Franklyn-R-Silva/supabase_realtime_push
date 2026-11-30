@@ -35,6 +35,7 @@ internal class Shade(private val context: Context) {
         const val EXTRA_BODY = "dev.devfrs.supabase_realtime_push.BODY"
         const val EXTRA_CHANNEL = "dev.devfrs.supabase_realtime_push.CHANNEL"
         const val EXTRA_LARGE_ICON = "dev.devfrs.supabase_realtime_push.LARGE_ICON"
+        const val EXTRA_BADGE = "dev.devfrs.supabase_realtime_push.BADGE"
 
         /** The RemoteInput result key: what the user typed. */
         const val KEY_REPLY_TEXT = "dev.devfrs.supabase_realtime_push.REPLY_TEXT"
@@ -61,8 +62,8 @@ internal class Shade(private val context: Context) {
     private val store = Store(context)
 
     /**
-     * Updating an existing channel only changes its name; sound and importance stay the user's.
-     * shortcut: a channel dropped from `channels` stays in the app's settings; delete it if apps rename ids often.
+     * Updating an existing channel only changes its name; sound and importance stay the user's. A channel
+     * dropped from `channels` is deleted; listing it again brings it back with the user's settings.
      */
     fun createChannels(config: Config?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -70,6 +71,11 @@ internal class Shade(private val context: Context) {
             NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) }
         manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: appLabel()))
         config?.channels?.forEach { (id, name) -> manager.createNotificationChannel(messages(channelId(id), name)) }
+        if (config != null) {
+            manager.notificationChannels
+                .filter { it.id.startsWith("$MESSAGES_CHANNEL.") && it.id.removePrefix("$MESSAGES_CHANNEL.") !in config.channels }
+                .forEach { manager.deleteNotificationChannel(it.id) }
+        }
         val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: appLabel(), NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
         manager.createNotificationChannel(connection)
@@ -121,11 +127,10 @@ internal class Shade(private val context: Context) {
      * in the header, the text under it and the Reply action to try again. Posted even if a
      * snapshot removed [n] meanwhile: the next snapshot takes it away, the text is not lost silently.
      */
-    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
+    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config, badge: Int?): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
         if (store.status != Store.RUNNING) return
-        // shortcut: the repost drops the launcher badge number until the snapshot changes; carry it in the intent if that matters.
-        notify(Post(n, alert = true, badge = null), config, System.currentTimeMillis(), unsent = text)
+        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text)
     }
 
     fun clear() = synchronized(LOCK) {
@@ -157,7 +162,7 @@ internal class Shade(private val context: Context) {
         // Before Android 8 the notification, not the channel, carries sound and vibration.
         if (post.alert) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
-        if (n.reply) builder.addAction(replyAction(n))
+        if (n.reply) builder.addAction(replyAction(n, post.badge))
         if (unsent != null) {
             builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed)).setRemoteInputHistory(arrayOf(unsent))
         }
@@ -213,7 +218,7 @@ internal class Shade(private val context: Context) {
     )
 
     /** Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile. */
-    private fun replyAction(n: SnapshotNotification): NotificationCompat.Action {
+    private fun replyAction(n: SnapshotNotification, badge: Int?): NotificationCompat.Action {
         val label = context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
             .setAction(ACTION_REPLY)
@@ -225,6 +230,8 @@ internal class Shade(private val context: Context) {
             .putExtra(EXTRA_DATA, n.data)
             .putExtra(EXTRA_CHANNEL, n.channel)
             .putExtra(EXTRA_LARGE_ICON, n.largeIcon)
+        // The launcher badge rides on one notification only: a failed reply keeps it on the repost.
+        badge?.let { intent.putExtra(EXTRA_BADGE, it) }
         // Mutable, or the system cannot add the typed text; the explicit component keeps that safe.
         val reply = PendingIntentCompat.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT, true)
         return NotificationCompat.Action.Builder(0, label, reply)
