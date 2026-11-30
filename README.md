@@ -373,7 +373,8 @@ create trigger chat_message_signal after insert on public.chat_messages
   snapshot function's rights. A `drop` and `create` gets Supabase's default
   grants, so anyone with the publishable key could call it with any user's id
   and read their notifications: run `realtime_push.sql` again afterwards, it
-  revokes them. The same goes for `realtime_push_reply_for`.
+  revokes them. The same goes for `realtime_push_reply_for` and
+  `realtime_push_read_for`.
 - The shape is in [doc/contract.md §3](doc/contract.md#3-snapshot).
 
 ## Reply from the notification
