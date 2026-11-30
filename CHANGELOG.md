@@ -50,6 +50,11 @@
   script again keeps an existing one, so an install that never replaced it
   gets the time by dropping it first:
   `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
+- A failed snapshot or reply logs PostgREST's error code next to the HTTP
+  status (`snapshot failed: HTTP 404 (42P01)`), never its message; the
+  README's Troubleshooting table says what each code means. The snapshot and
+  the reply send `Content-Profile: public`, so they work when `public` is not
+  the first schema the Data API exposes.
 
 ## 0.0.1 - 2026-11-28
 

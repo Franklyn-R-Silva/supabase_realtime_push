@@ -1,5 +1,10 @@
 package dev.devfrs.supabase_realtime_push
 
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONException
 import org.json.JSONObject
 import kotlin.test.Test
@@ -8,6 +13,37 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 internal class SnapshotTest {
+    private fun response(code: Int, body: String, request: Request = Request.Builder().url("https://x.supabase.co/rest/v1/rpc/snap").build()) =
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("").body(body.toResponseBody()).build()
+
+    @Test
+    fun aFailedSnapshotGivesTheStatusAndTheErrorCodeButNeverTheMessage() {
+        val error = """{"code":"42P01","details":null,"hint":null,"message":"relation \"realtime_push_notifications\" does not exist"}"""
+        val client = OkHttpClient.Builder().addInterceptor { chain -> response(404, error, chain.request()) }.build()
+        val config = Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", null)
+
+        val result = fetchSnapshot(client, config, Credentials("t".repeat(43), "s".repeat(43)))
+
+        assertEquals(SnapshotResult.Failed("HTTP 404 (42P01)"), result)
+    }
+
+    @Test
+    fun theFailureReasonTakesOnlyACodeShapedCodeFromAnErrorBody() {
+        assertEquals(
+            "HTTP 404 (PGRST202)",
+            failureReason(response(404, """{"hint":"Perhaps you meant x","details":"Searched for y","code":"PGRST202","message":"Could not find z"}""")),
+        )
+        // The gateway's own errors have no code.
+        assertEquals("HTTP 401", failureReason(response(401, """{"message":"Invalid API key"}""")))
+        assertEquals("HTTP 502", failureReason(response(502, "<html>Bad gateway</html>")))
+        assertEquals("HTTP 400", failureReason(response(400, """{"code":"not a code","message":"x"}""")))
+        assertEquals("HTTP 400", failureReason(response(400, """{"message":"see \"code\":\"ABCDE\""}""")))
+        // Past the first KB nothing is read.
+        assertEquals("HTTP 500", failureReason(response(500, " ".repeat(2048) + """{"code":"57014"}""")))
+        // A successful body is the user's data: never read.
+        assertEquals("HTTP 200", failureReason(response(200, """{"notifications":[{"data":{"code":"ABCDE"}}]}""")))
+    }
+
     @Test
     fun parsesTheContractExample() {
         val snapshot = parseSnapshot(
