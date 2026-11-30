@@ -81,6 +81,11 @@
   it leaves every device, and the inbox snapshot offers the action. Run the
   script again for the new functions; the inbox snapshot offers it once
   `realtime_push_snapshot_for` is dropped and recreated, as for `"time"`.
+- A failed snapshot, reply or mark as read logs PostgREST's error code next
+  to the HTTP status (`snapshot failed: HTTP 404 (42P01)`), never its
+  message; the README's Troubleshooting table says what each code means. The
+  device's calls send `Content-Profile: public`, so they work when `public`
+  is not the first schema the Data API exposes.
 - Security: any app with notification access could rewrite the extras of the
   Reply action's intent, which must be mutable, and make this app post a
   notification with any title and body under its name and icon, or send the

@@ -22,10 +22,10 @@ internal fun replyRequest(config: Config, credentials: Credentials, id: String, 
  * Blocking: call it off the main thread. `true` only when the server answered `true`; a wrong
  * pair (`null`), an HTTP error or a timeout is `false`. Never log the text or the response body.
  */
-internal fun sendReply(request: Request): Boolean = try {
-    replyHttp.newCall(request).execute().use { response ->
+internal fun sendReply(request: Request, http: OkHttpClient = replyHttp): Boolean = try {
+    http.newCall(request).execute().use { response ->
         val sent = response.isSuccessful && response.body?.string()?.trim() == "true"
-        if (!sent) Log.w(TAG, "reply not sent: HTTP ${response.code}")
+        if (!sent) Log.w(TAG, "reply not sent: ${failureReason(response)}")
         sent
     }
 } catch (e: Exception) {
@@ -46,7 +46,7 @@ internal fun readRequest(config: Config, credentials: Credentials, id: String): 
 internal fun sendRead(request: Request) {
     try {
         replyHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful || response.body?.string()?.trim() != "true") Log.w(TAG, "read not sent: HTTP ${response.code}")
+            if (!response.isSuccessful || response.body?.string()?.trim() != "true") Log.w(TAG, "read not sent: ${failureReason(response)}")
         }
     } catch (e: Exception) {
         Log.w(TAG, "read not sent: ${e.javaClass.simpleName}")

@@ -1,11 +1,22 @@
 package dev.devfrs.supabase_realtime_push
 
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.json.JSONObject
-import kotlin.test.Test
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLog
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
+/** Robolectric for `sendReply`, which logs through `android.util.Log`. */
+@RunWith(RobolectricTestRunner::class)
 internal class ReplyTest {
     private val config = Config(
         supabaseUrl = "https://xyz.supabase.co/",
@@ -27,6 +38,7 @@ internal class ReplyTest {
         assertEquals("https://xyz.supabase.co/rest/v1/rpc/realtime_push_reply", request.url.toString())
         assertEquals("sb_publishable_abc", request.header("apikey"))
         assertNull(request.header("Authorization"))
+        assertEquals("public", request.header("Content-Profile"))
         assertEquals("application/json; charset=utf-8", request.body!!.contentType().toString())
 
         val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
@@ -35,6 +47,29 @@ internal class ReplyTest {
         assertEquals(credentials.secret, body.getString("p_secret"))
         assertEquals("chat:42", body.getString("p_id"))
         assertEquals("See you at 3 \"ok\"", body.getString("p_text"))
+    }
+
+    /** Answers the reply with [code] and [body], without a network. */
+    private fun answering(code: Int, body: String) = OkHttpClient.Builder().addInterceptor { chain ->
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("")
+            .body(body.toResponseBody()).build()
+    }.build()
+
+    @Test
+    fun sentOnlyWhenTheServerAnswersTrue() {
+        val request = replyRequest(config, credentials, "chat:42", "hi")
+
+        assertTrue(sendReply(request, answering(200, "true")))
+        assertFalse(sendReply(request, answering(200, "null")))
+    }
+
+    @Test
+    fun aRefusedReplyLogsTheStatusAndTheErrorCodeButNeverTheMessageOrTheText() {
+        val error = """{"code":"42501","details":null,"hint":null,"message":"not a member"}"""
+
+        assertFalse(sendReply(replyRequest(config, credentials, "chat:42", "See you at 3"), answering(401, error)))
+
+        assertEquals(listOf("reply not sent: HTTP 401 (42501)"), ShadowLog.getLogsForTag(TAG).map { it.msg })
     }
 
     @Test

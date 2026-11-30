@@ -77,8 +77,11 @@ public Realtime access cannot use this package.
 ## 3. Snapshot
 
 `POST <supabaseUrl>/rest/v1/rpc/realtime_push_snapshot`
-(function name configurable in `start`), header `apikey: <publishableKey>`,
-body `{"p_topic": "...", "p_secret": "..."}`.
+(function name configurable in `start`), headers `apikey: <publishableKey>`
+and `Content-Profile: public` (the functions are in `public`, which need not be
+the first exposed schema), body `{"p_topic": "...", "p_secret": "..."}`. It
+runs as `anon`, so it must finish within that role's `statement_timeout` (3 s
+on Supabase).
 
 The key goes in `apikey` only, never in `Authorization: Bearer`: the new keys
 are not JWTs and fail anything that parses one, and the API gateway puts the
@@ -317,8 +320,8 @@ as its owner.
 
 What the user types is sent at once, off the main thread:
 
-`POST <supabaseUrl>/rest/v1/rpc/realtime_push_reply`, header
-`apikey: <publishableKey>`, body
+`POST <supabaseUrl>/rest/v1/rpc/realtime_push_reply`, the snapshot's headers
+(`apikey`, `Content-Profile: public`), body
 `{"p_topic": "...", "p_secret": "...", "p_id": "<the notification's id>", "p_text": "..."}`.
 
 The same rules as the snapshot apply: the device's pair is the only
@@ -363,8 +366,8 @@ it does not open the app and, unlike Reply, does not ask to unlock the phone.
 1. The notification is removed at once and counts as dismissed at its shown
    revision, exactly like a swipe (section 4).
 2. Then, off the main thread:
-   `POST <supabaseUrl>/rest/v1/rpc/realtime_push_read`, header
-   `apikey: <publishableKey>`, body
+   `POST <supabaseUrl>/rest/v1/rpc/realtime_push_read`, the snapshot's headers
+   (`apikey`, `Content-Profile: public`), body
    `{"p_topic": "...", "p_secret": "...", "p_id": "<the notification's id>"}`,
    under the same rules as a reply (section 9), with a 10 s timeout. What it
    does is up to `realtime_push_read_for` (section 7); the default marks the
