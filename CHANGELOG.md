@@ -61,6 +61,12 @@
   `stopped` now means only "turned off by `stop()`", so an app that restarts
   the service on launch no longer undoes a user's off switch. A `switch` over
   `PushStatus` needs the new case.
+- `start` with an `http://` URL whose host Android blocks cleartext traffic to
+  (the default for apps targeting Android 9+) throws `bad_arguments` with how
+  to allow it, instead of starting a service that never connects.
+- `areNotificationsEnabled()` tells whether the user turned off the app's
+  notifications or its messages channel, without prompting, and
+  `openNotificationSettings()` opens the app's notification settings.
 
 ## 0.0.1 - 2026-11-28
 
