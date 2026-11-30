@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.PowerManager
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -103,5 +104,15 @@ internal class ServiceTest {
 
         assertTrue(manager.activeNotifications.isEmpty())
         assertNull(alarms.peekNextScheduledAlarm())
+    }
+
+    @Test
+    fun itFollowsNetworkChangesOnlyWhileAlive() {
+        val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+
+        assertEquals(1, connectivity.networkCallbacks.size)
+        controller.destroy()
+        assertTrue(connectivity.networkCallbacks.isEmpty())
     }
 }
