@@ -245,7 +245,7 @@ MethodChannel `supabase_realtime_push`.
 | `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName, connectedTitle, connectedText, smallIcon?, channels, foregroundService}` (`channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `foregroundService`: `false` never enters the foreground, section 5) | `null`. Errors: `bad_arguments`; `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
-| `status` | — | `"stopped"`, `"running"` or `"rejected"`. `"stopped"` also when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
+| `status` | — | `"stopped"` (turned off by `stop`, pair kept), `"running"`, `"rejected"` or `"unregistered"`. `"unregistered"` when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
 | `isIgnoringBatteryOptimizations` | — | `bool` |
 | `requestIgnoreBatteryOptimizations` | — | `null`. Opens the direct dialog when the **app's** manifest declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the battery-optimization settings list otherwise. The plugin never declares that permission itself: Google Play allows it only for apps that cannot use FCM, and a merged manifest would put it in every app |
 | `openConnectedNotificationSettings` | — | `null`. Opens the system settings of the `supabase_realtime_push_connection` channel (created first, so the page is never empty); before Android 8, which has no channels, the app's details page |
@@ -274,7 +274,7 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_notifications` | the user reads own rows (RLS); writes go through the two functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
-| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id. Same `p_key` = same notification |
+| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default. Same `p_key` = same notification |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
 
 The default snapshot has one notification per `key`: its newest unread row,

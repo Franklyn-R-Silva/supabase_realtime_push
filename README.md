@@ -220,10 +220,11 @@ foreground service from the background. The service then survives the app
 being closed, the phone rebooting and the app updating.
 
 Run `device`, `realtime_push_register` and `start` again on every app start
-while a session exists and `status()` is not `running`. A reinstall or a new
-phone restores the app's settings from a backup but never the device pair, so
-that install reports `stopped` until it registers its own; a `rejected` device
-needs the same.
+while a session exists and `status()` is `unregistered` or `rejected`. A
+reinstall or a new phone restores the app's settings from a backup but never
+the device pair, so that install reports `unregistered` until it registers its
+own. Never restart a `stopped` service on your own: `stop()` was the app's or
+the user's choice, such as a "Notifications" switch in your settings.
 
 ### 4. Sign out
 
@@ -582,7 +583,7 @@ adb logcat -s SupabaseRealtimePush
 | `join refused (error)` | Public Realtime channels are turned off in the project |
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
-| Nothing at all | `start` was never called on this install (`status()` is `stopped`) |
+| Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 
 ## Feedback and contributing
 
