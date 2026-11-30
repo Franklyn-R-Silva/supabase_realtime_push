@@ -56,6 +56,11 @@
 - `realtime_push_send` takes a null body, data or silent as its default
   instead of raising, so a trigger passing a null column no longer rolls
   back the write it runs in. Run the script again to get it.
+- New `PushStatus.unregistered`: this install has no device pair (never
+  started, restored from a backup, or `stop(forgetDevice: true)`).
+  `stopped` now means only "turned off by `stop()`", so an app that restarts
+  the service on launch no longer undoes a user's off switch. A `switch` over
+  `PushStatus` needs the new case.
 - "Mark as read" on the notification: a snapshot entry with
   `"markRead": true` gets the action, which removes it at once, like a swipe,
   and calls the new `realtime_push_read`, which hands the id to your

@@ -41,6 +41,7 @@ internal class Store(context: Context) {
         const val STOPPED = "stopped"
         const val RUNNING = "running"
         const val REJECTED = "rejected"
+        const val UNREGISTERED = "unregistered"
 
         private const val FILE = "dev.devfrs.supabase_realtime_push"
         private const val TAP_KEY = "tapKey"
@@ -104,7 +105,7 @@ internal class Store(context: Context) {
     // Auto Backup restores these prefs on a reinstall or a new phone, but not the device
     // file: without a pair nothing can run, whatever the restored status says.
     var status: String
-        get() = if (credentials() == null) STOPPED else prefs.getString(STATUS, null) ?: STOPPED
+        get() = if (credentials() == null) UNREGISTERED else prefs.getString(STATUS, null) ?: STOPPED
         set(value) {
             prefs.edit().putString(STATUS, value).commit()
         }

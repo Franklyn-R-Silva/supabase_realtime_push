@@ -25,13 +25,17 @@ internal class StoreTest {
     }
 
     @Test
-    fun aRunningStatusWithoutTheDevicePairReadsStopped() {
+    fun aRunningStatusWithoutTheDevicePairReadsUnregistered() {
         // What Auto Backup restores on a new phone: the prefs, never the pair.
         store.status = Store.RUNNING
-        assertEquals(Store.STOPPED, store.status)
+        assertEquals(Store.UNREGISTERED, store.status)
 
         store.credentialsOrCreate()
         assertEquals(Store.RUNNING, store.status)
+
+        // Turned off with the pair kept is not the same as having no pair.
+        store.status = Store.STOPPED
+        assertEquals(Store.STOPPED, store.status)
     }
 
     @Test
