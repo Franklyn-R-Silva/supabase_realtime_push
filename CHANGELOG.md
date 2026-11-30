@@ -30,6 +30,12 @@
 - After Android killed the app in the background, opening it again from the
   launcher no longer returns the old tap from `launchTap()`, so the app does
   not navigate to that notification a second time.
+- A notification pushed out of the snapshot by newer ones that comes back at
+  the same revision no longer rings again, nor returns after the user swiped
+  it away.
+- A late dismissal of an older revision (the old tap intent after Android
+  killed the app, or a swipe that lands after a newer revision was posted) no
+  longer removes the newer notification from the shade.
 
 ## 0.0.1 - 2026-11-28
 
