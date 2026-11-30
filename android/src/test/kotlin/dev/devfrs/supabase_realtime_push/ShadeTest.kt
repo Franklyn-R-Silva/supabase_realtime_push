@@ -131,6 +131,24 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aFullSnapshotOfIconsStaysCachedForTheNextOne() {
+        var requests = 0
+        val counting = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body(png(256, 256).toResponseBody()).build()
+        }.build()
+        // The default snapshot's 20, each at the xxxhdpi size: 256 px, 256 KB decoded.
+        val twenty = (1..20).map { n("$it", largeIcon = "https://x/full-$it.png") }
+
+        LargeIcons.prefetch(counting, twenty, 256)
+        LargeIcons.prefetch(counting, twenty, 256)
+
+        assertEquals(20, requests)
+        twenty.forEach { assertNotNull(LargeIcons.get(it.largeIcon)) }
+    }
+
+    @Test
     fun decodesABigPictureToFitTheSizeAndKeepsASmallOne() {
         val big = decodeIcon(png(1000, 500), 256)!!
         assertEquals(256 to 128, big.width to big.height)

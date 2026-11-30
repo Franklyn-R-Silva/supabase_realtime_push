@@ -307,7 +307,11 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         when {
             !interactive() -> requestSnapshot()
             !socket.active -> reconnectNow()
-            else -> socket.check()
+            else -> {
+                socket.check()
+                // Realtime can drop a broadcast and keep the socket (the events-per-second limit): read anyway.
+                requestSnapshot()
+            }
         }
     }
 
