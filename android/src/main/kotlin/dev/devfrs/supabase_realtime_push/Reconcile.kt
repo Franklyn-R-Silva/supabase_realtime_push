@@ -19,10 +19,12 @@ internal fun signature(post: Post): String = post.notification.run {
  * 5 per second per app, so reposting every notification on every snapshot lost changes.
  *
  * @param shown ids this package has in the shade now.
+ * @param focus the id the user is looking at in the app: kept out of the shade, and its revision
+ *   remembered as alerted, so it comes back quietly once the user leaves that screen.
  */
-internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory): Plan {
+internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, focus: String? = null): Plan {
     val wanted = snapshot.notifications
-        .filter { n -> memory.dismissed[n.id]?.let { n.revision > it } ?: true }
+        .filter { n -> n.id != focus && memory.dismissed[n.id]?.let { n.revision > it } ?: true }
         .mapIndexed { i, n ->
             Post(
                 notification = n,
