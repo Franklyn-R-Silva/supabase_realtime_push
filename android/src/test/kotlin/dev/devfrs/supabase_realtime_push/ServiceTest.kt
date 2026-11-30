@@ -107,6 +107,25 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aServerThatDropsSoonAfterEachJoinGetsAGrowingBackoff() {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val service = controller.get()
+        try {
+            repeat(3) {
+                service.onJoined()
+                service.onDropped("closed", joinedForMs = 5_000L)
+            }
+            assertEquals(3, service.attempt)
+
+            service.onDropped("closed", joinedForMs = Phoenix.LONG_SESSION_MS)
+            assertEquals(0, service.attempt)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun itFollowsNetworkChangesOnlyWhileAlive() {
         val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))
         val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
