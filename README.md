@@ -92,6 +92,7 @@ notifications then arrive more slowly with the app closed (see
   [taps](#6-handle-taps)
 - [Your own data instead of the inbox](#your-own-data-instead-of-the-inbox)
 - [Reply from the notification](#reply-from-the-notification)
+- [Mark as read from the notification](#mark-as-read-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
@@ -151,8 +152,10 @@ It is idempotent and creates, in `public`:
 | `realtime_push_signal(p_users)` | your triggers | Wakes those users' devices |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service (`anon`) | Takes a reply typed in the notification |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply | **Yours to replace** ([reply](#reply-from-the-notification)) |
+| `realtime_push_read(p_topic, p_secret, p_id)` | the service (`anon`) | Takes "Mark as read" tapped on the notification |
+| `realtime_push_read_for(p_user, p_id)` | the read | **Yours to replace** ([mark as read](#mark-as-read-from-the-notification)) |
 
-The phone calls its two functions through the Data API with
+The phone calls its functions through the Data API with
 `Content-Profile: public`, so `public` must be among the exposed schemas
 (Settings → Data API); it need not be the first.
 
@@ -393,7 +396,8 @@ create trigger chat_message_signal after insert on public.chat_messages
   snapshot function's rights. A `drop` and `create` gets Supabase's default
   grants, so anyone with the publishable key could call it with any user's id
   and read their notifications: run `realtime_push.sql` again afterwards, it
-  revokes them. The same goes for `realtime_push_reply_for`.
+  revokes them. The same goes for `realtime_push_reply_for` and
+  `realtime_push_read_for`.
 - The shape is in [doc/contract.md §3](doc/contract.md#3-snapshot).
 
 ## Reply from the notification
@@ -437,6 +441,31 @@ end $$;
       <string name="supabase_realtime_push_reply_failed">Niet verzonden</string>
   </resources>
   ```
+
+## Mark as read from the notification
+
+The ready-made inbox offers a "Mark as read" action. The notification leaves
+the shade at once, and `realtime_push_read` marks that key read, which clears
+it on the user's other devices too. With your own data, add
+`'markRead', true` in your `realtime_push_snapshot_for` and replace the
+function that does the reading:
+
+```sql
+create or replace function public.realtime_push_read_for(p_user uuid, p_id text)
+returns void language sql
+set search_path = public, pg_temp as $$
+  -- p_id comes from the phone: only ever touch p_user's rows
+  update chat_members set last_read_at = now()
+   where chat_id = substring(p_id from '^chat:(\d+)$')::bigint and user_id = p_user;
+$$;
+```
+
+- No unlock is needed, unlike Reply: it only takes something away.
+- If the call fails (offline, an error in your function), nothing is shown:
+  the notification stays dismissed on this phone, like a swipe, and the other
+  devices keep it.
+- "Mark as read" is the Android string `supabase_realtime_push_mark_read`,
+  shipped in the same languages as Reply and overridden the same way.
 
 ## Channels and pictures
 

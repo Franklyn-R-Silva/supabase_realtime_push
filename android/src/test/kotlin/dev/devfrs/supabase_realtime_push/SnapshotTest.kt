@@ -86,6 +86,23 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun markAsReadIsOfferedOnlyForATrueBoolean() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "yes", "revision": 1, "title": "T", "markRead": true},
+              {"id": "missing", "revision": 1, "title": "T"},
+              {"id": "no", "revision": 1, "title": "T", "markRead": false},
+              {"id": "text", "revision": 1, "title": "T", "markRead": "true"},
+              {"id": "null", "revision": 1, "title": "T", "markRead": null}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf("yes"), snapshot.notifications.filter { it.markRead }.map { it.id })
+    }
+
+    @Test
     fun readsTheChannelAndOnlyAnHttpsLargeIcon() {
         val snapshot = parseSnapshot(
             """
