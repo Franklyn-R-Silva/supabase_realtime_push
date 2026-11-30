@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <strong>Push notifications on Android without Firebase.</strong><br />
+  <strong>Push notifications for Flutter + Supabase apps on Android, without Firebase Cloud Messaging (FCM).</strong><br />
   One Supabase Realtime connection, an empty signal, and a notification shade
   that always matches your database.
 </p>
