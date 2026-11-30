@@ -2,6 +2,7 @@ package dev.devfrs.supabase_realtime_push
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.graphics.Bitmap
 import okhttp3.OkHttpClient
@@ -113,6 +114,20 @@ internal class ShadeTest {
 
         shade.dismissed("a", 2)
         assertTrue(shown().isEmpty())
+    }
+
+    @Test
+    fun anEntryThatFailsIsSkippedAndTheOthersAreRemembered() {
+        val shade = object : Shade(context) {
+            // As PendingIntent.getActivity does on a device for extras past the binder's limit.
+            override fun openApp(n: SnapshotNotification?): PendingIntent? =
+                if (n?.id == "bad") throw RuntimeException("TransactionTooLargeException") else super.openApp(n)
+        }
+        shade.apply(n("a"), n("bad"), n("b"))
+
+        assertEquals(setOf("a", "b"), shown().keys)
+        // Saved despite the failure, so the next snapshot does not ring again for them.
+        assertTrue(store.memory().alerted.keys.containsAll(setOf("a", "b")))
     }
 
     @Test
