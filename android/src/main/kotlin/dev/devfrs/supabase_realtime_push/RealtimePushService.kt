@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import okhttp3.OkHttpClient
@@ -132,7 +133,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     @Volatile private var credentials: Credentials? = null
 
     @Volatile private var stopped = false
-    private var attempt = 0
+    @VisibleForTesting
+    internal var attempt = 0
     private var foreground = false
     private val reconnect = Runnable { connect() }
 
@@ -228,7 +230,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         }
         handler.post { socket.disconnect() }
         thread.quitSafely()
-        fetcher.shutdownNow()
+        // Not shutdownNow: interrupting a snapshot mid-post skipped saving what it posted, which then rang again.
+        fetcher.shutdown()
         if (wakeLock.isHeld) wakeLock.release()
         super.onDestroy()
     }
@@ -278,7 +281,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     }
 
     override fun onJoined() {
-        attempt = 0
+        // No backoff reset here: a server that accepts the join and drops it a second later would get a reconnect a second.
         requestSnapshot()
     }
 
@@ -293,7 +296,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
             return
         }
         val delay = Phoenix.reconnectDelayMs(attempt, joinedForMs)
-        if (joinedForMs < Phoenix.LONG_SESSION_MS) attempt++
+        attempt = Phoenix.nextAttempt(attempt, joinedForMs)
         Log.d(TAG, "reconnecting in $delay ms")
         handler.removeCallbacks(reconnect)
         handler.postDelayed(reconnect, delay)
