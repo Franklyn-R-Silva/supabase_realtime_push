@@ -670,4 +670,52 @@ begin
 end
 $$;
 
+-- =============================================================================
+-- The README's trigger example
+-- =============================================================================
+
+\echo '== the README''s trigger on a messages table notifies the recipient'
+-- A stand-in for the app's table, with only the columns the trigger reads. Its
+-- names do not start with realtime_push_, so the counts at the top hold.
+create table public.messages (
+  chat_id      bigint not null,
+  recipient_id uuid not null,
+  body         text not null
+);
+grant insert on table public.messages to authenticated;
+
+-- Verbatim from README.md, "5. Send a notification": keep the two in sync.
+create or replace function public.notify_new_message()
+returns trigger language plpgsql security definer
+set search_path = '' as $$
+begin
+  perform public.realtime_push_send(
+    new.recipient_id,                                    -- the user
+    'chat:' || new.chat_id,                              -- one notification per chat
+    'New message',
+    new.body,
+    jsonb_build_object('route', '/chat/' || new.chat_id)
+  );
+  return new;
+end $$;
+
+create trigger notify_new_message after insert on public.messages
+  for each row execute function public.notify_new_message();
+
+do $$
+begin
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('carol')::uuid);
+  insert into public.messages (chat_id, recipient_id, body) values (1234, md5('alice')::uuid, 'See you at 3');
+  perform test.act_as('postgres');
+
+  assert (select count(*) from public.realtime_push_notifications
+           where user_id = md5('alice')::uuid and key = 'chat:1234' and title = 'New message'
+             and body = 'See you at 3' and data = '{"route": "/chat/1234"}'::jsonb and read_at is null) = 1,
+         'the signed-in sender''s insert puts one inbox row for the recipient';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-phone')],
+         'and signals her device';
+end
+$$;
+
 \echo 'All SQL tests passed.'

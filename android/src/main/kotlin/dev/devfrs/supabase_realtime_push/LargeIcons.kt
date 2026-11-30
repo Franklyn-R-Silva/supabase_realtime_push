@@ -21,6 +21,14 @@ internal object LargeIcons {
     private const val BUDGET_MS = 5_000L
 
     /**
+     * A URL that failed waits this long before it is tried again, instead of costing a download (or the
+     * whole budget, for a host that never answers) on every snapshot.
+     * shortcut: one that only ran out of the shared budget waits too; judge each by its own time if that bites.
+     */
+    private const val RETRY_MS = 10 * 60_000L
+    private val failed = LruCache<String, Long>(64)
+
+    /**
      * By bitmap bytes: about 24 icons at the xxxhdpi size (256 px, 256 KB each), so a full default
      * snapshot (20) fits. Smaller than a snapshot's icons, the LRU evicted each one just before its
      * turn: every snapshot downloaded them all again, and an icon evicted before its post went without it.
@@ -37,10 +45,11 @@ internal object LargeIcons {
         val deadline = SystemClock.elapsedRealtime() + BUDGET_MS
         for (url in notifications.mapNotNull { it.largeIcon }.distinct()) {
             if (cache.get(url) != null) continue
+            if (failed.get(url)?.let { SystemClock.elapsedRealtime() - it < RETRY_MS } == true) continue
             val left = deadline - SystemClock.elapsedRealtime()
             if (left <= 0) break
-            // shortcut: a URL that fails is tried again on every snapshot; remember failures if servers list broken ones.
-            download(client, url, left)?.let { decodeIcon(it, sizePx) }?.let { cache.put(url, it) }
+            val icon = download(client, url, left)?.let { decodeIcon(it, sizePx) }
+            if (icon != null) cache.put(url, icon) else failed.put(url, SystemClock.elapsedRealtime())
         }
     }
 

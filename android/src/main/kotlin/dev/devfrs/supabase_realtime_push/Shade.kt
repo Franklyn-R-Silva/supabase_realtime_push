@@ -92,7 +92,14 @@ internal class Shade(private val context: Context) {
         // A stop() that ran while this snapshot was in flight wins.
         if (store.status != Store.RUNNING) return
         createChannels(config)
-        val plan = reconcile(snapshot, shown(), store.memory(), Focus.current())
+        // An icon not downloaded yet leaves its URL out of the signature: posted without it now, posted
+        // again (quietly, same revision) once a later snapshot has it.
+        val ready = snapshot.copy(
+            notifications = snapshot.notifications.map { n ->
+                if (n.largeIcon != null && LargeIcons.get(n.largeIcon) == null) n.copy(largeIcon = null) else n
+            },
+        )
+        val plan = reconcile(ready, shown(), store.memory(), Focus.current())
         for (id in plan.cancel) manager.cancel(id, NOTIFICATION_ID)
         val now = System.currentTimeMillis()
         // A decreasing `when` keeps the snapshot's order among what is posted together, first on top.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 - 2026-11-30
+## 0.1.0 - Unreleased
 
 - The service reconnects as soon as the network comes back or changes (Wi-Fi
   to mobile data), instead of waiting up to 30 s for the next retry. The
@@ -13,12 +13,17 @@
 - The large icon cache holds a full default snapshot (20 icons at the largest
   screen density). With more icons than it held, every snapshot downloaded
   them all again, and some were posted without their picture.
+- A notification posted without its large icon (the download failed or ran
+  out of time) gets it with a later snapshot, quietly. A URL that failed is
+  tried again after 10 minutes instead of on every snapshot.
 - `realtime_push.sql`: deleting a device row (unregister, the user deleted)
   signals that device, so the phone clears its notifications and stops at
   once instead of at its next snapshot read. Run the script again to get it.
 - The Reply action and the "Not sent" header come in Portuguese, Spanish,
   French, German and Italian too. An app still overrides them, or adds another
   language, with the same string names in its own resources.
+- README: a trigger on a messages table that calls `realtime_push_send`,
+  checked by the SQL tests.
 - A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
   when the notification arrived, next to its title. The default
   `realtime_push_snapshot_for` sends each row's `created_at`; running the
