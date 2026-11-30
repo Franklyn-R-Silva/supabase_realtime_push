@@ -478,8 +478,8 @@ If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyap
 - The service never uses the user's session. Sharing the app's refresh token
   with a second owner would trip GoTrue's refresh-token reuse detection and
   sign the user out.
-- Unregistering a device (or deleting the user) makes the next snapshot
-  `null`, and the service clears its notifications and stops.
+- Unregistering a device (or deleting the user) signals it at once: its next
+  snapshot is `null`, and the service clears its notifications and stops.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

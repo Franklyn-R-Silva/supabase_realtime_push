@@ -5,6 +5,9 @@
 - The service reconnects as soon as the network comes back or changes (Wi-Fi
   to mobile data), instead of waiting up to 30 s for the next retry. The
   plugin now declares `ACCESS_NETWORK_STATE`.
+- `realtime_push.sql`: deleting a device row (unregister, the user deleted)
+  signals that device, so the phone clears its notifications and stops at
+  once instead of at its next snapshot read. Run the script again to get it.
 
 ## 0.0.1 - 2026-11-28
 

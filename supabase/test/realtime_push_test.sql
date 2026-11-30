@@ -92,11 +92,14 @@ insert into auth.users (id) values (md5('alice')::uuid), (md5('bob')::uuid), (md
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 10,
-         'ten functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 11,
+         'eleven functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
+  assert (select count(*) from pg_trigger
+           where tgrelid = 'public.realtime_push_devices'::regclass and not tgisinternal) = 1,
+         'one trigger on devices';
   assert (select count(*) from pg_policies where tablename = 'realtime_push_notifications') = 1,
          'one policy on notifications';
   assert (select count(*) from pg_policies where tablename = 'realtime_push_devices') = 0,
@@ -201,7 +204,8 @@ begin
         ('public.realtime_push_signal(uuid[])', array[]::text[]),
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
-        ('public.realtime_push_notifications_changed()', array[]::text[])
+        ('public.realtime_push_notifications_changed()', array[]::text[]),
+        ('public.realtime_push_devices_deleted()', array[]::text[])
       ) as t (fn, allowed),
       unnest(array['anon', 'authenticated']) as who
   loop
@@ -466,7 +470,7 @@ begin
 end
 $$;
 
-\echo '== a failing realtime.send does not fail the write (one WARNING below is expected)'
+\echo '== a failing realtime.send does not fail the write (two WARNINGs below are expected)'
 do $$
 declare
   v_id bigint;
@@ -476,9 +480,14 @@ begin
   perform test.act_as('service_role');
   v_id := public.realtime_push_send(md5('alice')::uuid, 'chat:9', 'Caio', 'still saved');
   perform test.act_as('postgres');
+  insert into public.realtime_push_devices (topic, user_id, secret_hash, platform)
+  values (test.pad43('alice-old'), md5('alice')::uuid, '\x00', 'android');
+  delete from public.realtime_push_devices where topic = test.pad43('alice-old');
   perform set_config('test.realtime_down', 'off', true);
 
   assert exists (select 1 from public.realtime_push_notifications where id = v_id), 'the row was written';
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('alice-old')),
+         'the device was deleted';
   assert (select count(*) from realtime.sent) = 0, 'and no signal went out';
 end
 $$;
@@ -529,9 +538,10 @@ $$;
 -- Device lifetime
 -- =============================================================================
 
-\echo '== unregister removes only the caller''s own device'
+\echo '== unregister removes only the caller''s own device, and signals it'
 do $$
 begin
+  truncate realtime.sent;
   perform test.act_as('authenticated', md5('bob')::uuid);
   perform public.realtime_push_unregister(test.pad43('alice-tablet'));
   perform test.act_as('postgres');
@@ -548,6 +558,8 @@ begin
          'alice removed her tablet';
   assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('alice-phone')),
          'and kept her phone';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-tablet')],
+         'the removed device, and only it, is told at once';
 end
 $$;
 
@@ -584,7 +596,10 @@ begin
   perform test.act_as('service_role');
   perform public.realtime_push_send(md5('bob')::uuid, 'k', 't');
   perform test.act_as('postgres');
+  truncate realtime.sent;
   delete from auth.users where id = md5('bob')::uuid;
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
+         'bob''s phone is told at once, even unseen for 60 days';
 
   assert not exists (select 1 from public.realtime_push_devices where user_id = md5('bob')::uuid), 'devices';
   assert not exists (select 1 from public.realtime_push_notifications where user_id = md5('bob')::uuid),
