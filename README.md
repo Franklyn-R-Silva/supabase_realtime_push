@@ -227,10 +227,11 @@ foreground service from the background. The service then survives the app
 being closed, the phone rebooting and the app updating.
 
 Run `device`, `realtime_push_register` and `start` again on every app start
-while a session exists and `status()` is not `running`. A reinstall or a new
-phone restores the app's settings from a backup but never the device pair, so
-that install reports `stopped` until it registers its own; a `rejected` device
-needs the same.
+while a session exists and `status()` is `unregistered` or `rejected`. A
+reinstall or a new phone restores the app's settings from a backup but never
+the device pair, so that install reports `unregistered` until it registers its
+own. Never restart a `stopped` service on your own: `stop()` was the app's or
+the user's choice, such as a "Notifications" switch in your settings.
 
 `status()` stays `running` when the user turns the app's notifications off.
 `areNotificationsEnabled()` tells you without prompting, and
@@ -375,6 +376,12 @@ create trigger chat_message_signal after insert on public.chat_messages
   drops the rest without an error.
 - Running `realtime_push.sql` again keeps your version; drop the function
   first to get the default back.
+- Replace it with `create or replace`, which keeps the script's revokes, and
+  leave it `security invoker` (the default): it already runs with the
+  snapshot function's rights. A `drop` and `create` gets Supabase's default
+  grants, so anyone with the publishable key could call it with any user's id
+  and read their notifications: run `realtime_push.sql` again afterwards, it
+  revokes them. The same goes for `realtime_push_reply_for`.
 - The shape is in [doc/contract.md §3](doc/contract.md#3-snapshot).
 
 ## Reply from the notification
@@ -590,7 +597,7 @@ adb logcat -s SupabaseRealtimePush
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
 | `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
 | `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
-| Nothing at all | `start` was never called on this install (`status()` is `stopped`) |
+| Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 
 ## Feedback and contributing
 

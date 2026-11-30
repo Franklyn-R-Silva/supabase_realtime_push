@@ -42,6 +42,19 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # Maven Central rate-limits busy runners (HTTP 429). Keep what it serves:
+      # Gradle's dependency cache and ~/.m2/repository, where Robolectric puts
+      # the ~200 MB android-all jar of the SDK in robolectric.properties.
+      # shortcut: restore-keys carries old versions into each new key, so the
+      # cache only grows; delete it with `gh cache delete` if it gets large.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.m2/repository
+          key: android-deps-${{ hashFiles('android/*.gradle.kts', 'android/src/test/resources/robolectric.properties', 'example/android/**/*.gradle.kts') }}
+          restore-keys: android-deps-
+
       # A real app build, not only the plugin's: manifest merging and the AAR
       # metadata checks (minimum compileSdk of a dependency, say) run only here.
       # It also writes local.properties and the Gradle wrapper jar.
