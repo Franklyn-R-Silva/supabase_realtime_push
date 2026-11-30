@@ -244,6 +244,19 @@ abstract final class SupabaseRealtimePush {
     return PushStatus.values.asNameMap()[name] ?? PushStatus.stopped;
   }
 
+  /// Tells the service which notification the user is looking at, by its
+  /// snapshot `id`: the chat open on screen, for instance.
+  ///
+  /// While the app is on screen, that notification leaves the shade and does
+  /// not ring for new revisions, since the user already sees them. Pass `null`
+  /// when that screen closes. When the app goes to the background the focus
+  /// stops counting by itself, and a notification the snapshot still lists
+  /// comes back, quietly, with the next snapshot.
+  static Future<void> setFocus(String? id) async {
+    if (!isSupported) return;
+    await _channel.invokeMethod<void>('setFocus', {'id': id});
+  }
+
   /// Whether the user exempted the app from battery optimization. Exempt
   /// apps run the service without the "connected" notification.
   static Future<bool> isIgnoringBatteryOptimizations() async {
