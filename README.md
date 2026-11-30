@@ -366,13 +366,15 @@ end $$;
 - Raise to refuse a reply; it reaches the phone as "Not sent".
 - The ready-made inbox is one-way: it never offers Reply, and the default
   `realtime_push_reply_for` refuses every reply until you replace it.
-- "Reply" and "Not sent" are Android strings. Translate them in your app,
-  for example `android/app/src/main/res/values-pt/strings.xml`:
+- "Reply" and "Not sent" are Android strings, shipped in English, Portuguese,
+  Spanish, French, German and Italian; they follow the phone's language. To
+  change them or add another language, define the same names in your app, for
+  example `android/app/src/main/res/values-nl/strings.xml`:
 
   ```xml
   <resources>
-      <string name="supabase_realtime_push_reply">Responder</string>
-      <string name="supabase_realtime_push_reply_failed">Não enviada</string>
+      <string name="supabase_realtime_push_reply">Beantwoorden</string>
+      <string name="supabase_realtime_push_reply_failed">Niet verzonden</string>
   </resources>
   ```
 
