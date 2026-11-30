@@ -313,6 +313,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
 
 "Reply" and "Not sent" are the Android string resources
 `supabase_realtime_push_reply` and `supabase_realtime_push_reply_failed`. The
-app translates them by defining the same names in its own
-`res/values-<language>/strings.xml`; they follow the phone's language, also
-with the app closed.
+plugin ships them in English, Portuguese, Spanish, French, German and Italian
+(`values`, `values-pt`, `values-es`, `values-fr`, `values-de`, `values-it`).
+The app overrides them, or adds another language, by defining the same names
+in its own `res/values-<language>/strings.xml`; its resources win over the
+plugin's. They follow the phone's language, also with the app closed.
