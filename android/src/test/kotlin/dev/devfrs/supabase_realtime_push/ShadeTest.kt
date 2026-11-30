@@ -173,6 +173,32 @@ internal class ShadeTest {
         shade.replyFailed(chat, "on my way", config, badge)
 
         assertEquals(3, shown().getValue("chat").number)
+    fun aNotificationPostedWithoutItsIconGetsItOnceTheIconArrives() {
+        val url = "https://x/late.png"
+        val shade = Shade(context)
+        shade.apply(n("a", largeIcon = url))
+        assertNull(shown().getValue("a").getLargeIcon())
+
+        LargeIcons.prefetch(client(200, png(64, 64)), listOf(n("a", largeIcon = url)), 256)
+        shade.apply(n("a", largeIcon = url))
+
+        assertNotNull(shown().getValue("a").getLargeIcon())
+    }
+
+    @Test
+    fun aFailedIconIsNotTriedAgainOnEverySnapshot() {
+        var requests = 0
+        val broken = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("")
+                .body(ByteArray(0).toResponseBody()).build()
+        }.build()
+        val list = listOf(n("a", largeIcon = "https://x/broken.png"))
+
+        LargeIcons.prefetch(broken, list, 256)
+        LargeIcons.prefetch(broken, list, 256)
+
+        assertEquals(1, requests)
     }
 
     @Test
