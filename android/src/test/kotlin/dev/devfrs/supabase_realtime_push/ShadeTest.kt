@@ -13,6 +13,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.ByteArrayOutputStream
@@ -157,6 +158,32 @@ internal class ShadeTest {
 
         assertEquals(20, requests)
         twenty.forEach { assertNotNull(LargeIcons.get(it.largeIcon)) }
+    }
+
+    @Test
+    fun aChannelDroppedFromStartIsDeleted() {
+        val shade = Shade(context)
+        shade.createChannels(config)
+        assertNotNull(manager.getNotificationChannel(Shade.channelId("offers")))
+
+        shade.createChannels(config.copy(channels = emptyMap()))
+
+        assertNull(manager.getNotificationChannel(Shade.channelId("offers")))
+        assertNotNull(manager.getNotificationChannel(Shade.MESSAGES_CHANNEL))
+    }
+
+    @Test
+    fun aFailedReplyKeepsTheBadgeNumber() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(3, listOf(chat)), config)
+        val replyIntent = shadowOf(shown().getValue("chat").actions.single().actionIntent).savedIntent
+        val badge = replyIntent.getIntExtra(Shade.EXTRA_BADGE, -1)
+        assertEquals(3, badge)
+
+        shade.replyFailed(chat, "on my way", config, badge)
+
+        assertEquals(3, shown().getValue("chat").number)
     }
 
     @Test

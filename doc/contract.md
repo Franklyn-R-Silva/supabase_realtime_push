@@ -304,7 +304,7 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   the notification makes the user's own reply alert.
 - **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
-  with "Not sent" in its header, the typed text under it
+  with "Not sent" in its header, its launcher badge number, the typed text under it
   (`setRemoteInputHistory`) and the Reply action, so the user can try again.
   This stays until the snapshot changes or removes that notification. Android
   cannot put the text back in the field. Nothing is retried on its
