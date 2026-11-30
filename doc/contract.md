@@ -61,7 +61,8 @@ one, and the database needs no queue.
   by a random factor between 0.5 and 1.5. A successful join does not reset it,
   so a server that accepts the join and drops the socket soon after still
   backs off. It starts over after a session of 60 s or more, and when the
-  screen turns on, the network changes or `start` runs.
+  screen turns on, the network changes, `start` runs or the periodic check
+  finds no socket.
 - Supabase Cloud closes a public Realtime connection after at most 24 hours.
   A server close after a long healthy session reconnects after a random 0 to
   5 s, without growing the backoff.

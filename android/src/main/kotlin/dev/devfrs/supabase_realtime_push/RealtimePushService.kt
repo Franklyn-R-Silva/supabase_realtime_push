@@ -17,6 +17,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import okhttp3.OkHttpClient
@@ -132,7 +133,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     @Volatile private var credentials: Credentials? = null
 
     @Volatile private var stopped = false
-    private var attempt = 0
+    @VisibleForTesting
+    internal var attempt = 0
     private var foreground = false
     private val reconnect = Runnable { connect() }
 
