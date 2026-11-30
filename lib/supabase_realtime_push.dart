@@ -212,8 +212,6 @@ abstract final class SupabaseRealtimePush {
       }
     }
     if (!isSupported) return;
-    // No tap handler here: a tap with nobody listening to [taps] would be
-    // dropped, while the platform keeps it for [launchTap] until Dart asks.
     await _channel.invokeMethod<void>('start', {
       'supabaseUrl': supabaseUrl.toString(),
       'publishableKey': publishableKey,
@@ -296,8 +294,10 @@ abstract final class SupabaseRealtimePush {
         false;
   }
 
-  /// The tap that opened the app from a closed state, if any. Read it once
-  /// at startup; taps while the app runs arrive on [taps].
+  /// The tap that opened the app from a closed state, if any. Read it at
+  /// startup; taps while the app runs arrive on [taps]. A tap that arrives
+  /// while nothing listens to [taps] waits here instead: read it again when
+  /// you start listening later.
   static Future<PushTap?> launchTap() async {
     if (!isSupported) return null;
     _listenForTaps();
@@ -306,7 +306,8 @@ abstract final class SupabaseRealtimePush {
     );
   }
 
-  /// Taps on notifications while the app is running.
+  /// Taps on notifications while the app is running. A tap that arrives while
+  /// nothing listens is not lost: the next [launchTap] returns it.
   static Stream<PushTap> get taps {
     _listenForTaps();
     return _taps.stream;
@@ -317,6 +318,8 @@ abstract final class SupabaseRealtimePush {
     _listening = true;
     _channel.setMethodCallHandler((call) async {
       if (call.method != 'tap') return;
+      // An error makes the platform keep the tap for the next [launchTap].
+      if (!_taps.hasListener) throw PlatformException(code: 'no_listener');
       final tap = PushTap._fromPlatform(call.arguments);
       if (tap != null) _taps.add(tap);
     });
