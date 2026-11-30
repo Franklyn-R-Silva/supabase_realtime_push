@@ -338,6 +338,11 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   send it twice.
 - After `stop` (or a `rejected` status), a reply still in flight posts
   nothing: the shade was cleared for a reason.
+- The Reply intent must be mutable for Android to add the typed text, so any
+  app with notification access could change what it carries (the title and
+  body of the repost, the id); its extras are sealed with an HMAC keyed by a
+  per-install secret, and a reply whose extras were added to or changed is
+  ignored (`reply intent not ours` in the log).
 
 "Reply" and "Not sent" are the Android string resources
 `supabase_realtime_push_reply` and `supabase_realtime_push_reply_failed`. The

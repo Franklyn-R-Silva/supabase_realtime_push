@@ -74,6 +74,13 @@
   snapshot ring again for everything. One notification that fails to post no
   longer stops the others from being remembered. The README's "Your own data"
   example now has `limit 20`.
+- Security: any app with notification access could rewrite the extras of the
+  Reply action's intent, which must be mutable, and make this app post a
+  notification with any title and body under its name and icon, or send the
+  reply to another conversation. The intent's extras are now sealed with an
+  HMAC keyed by a per-install secret, and a reply whose extras were changed is
+  ignored. Anyone using the Reply action on 0.0.1 is affected and should
+  update.
 
 ## 0.0.1 - 2026-11-28
 
