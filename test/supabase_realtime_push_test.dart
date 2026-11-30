@@ -212,6 +212,7 @@ void main() {
       ('running', PushStatus.running),
       ('rejected', PushStatus.rejected),
       ('stopped', PushStatus.stopped),
+      ('unregistered', PushStatus.unregistered),
       ('something-new', PushStatus.stopped),
       (null, PushStatus.stopped),
     ]) {

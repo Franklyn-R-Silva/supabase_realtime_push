@@ -89,8 +89,8 @@ class PushTap {
 
 /// What the service is doing.
 enum PushStatus {
-  /// Not started, stopped by [SupabaseRealtimePush.stop], or this install has
-  /// no device pair (the app was restored from a backup): register and start.
+  /// Turned off by [SupabaseRealtimePush.stop], with the device pair kept.
+  /// The user or the app chose this: do not start it again on your own.
   stopped,
 
   /// Turned on: the service runs, or comes back on the next app launch,
@@ -101,6 +101,11 @@ enum PushStatus {
   /// elsewhere, or unregistered). The service stopped itself; register the
   /// device again and call [SupabaseRealtimePush.start].
   rejected,
+
+  /// This install has no device pair: never started, restored from a backup
+  /// on a reinstall or a new phone, or stopped with `forgetDevice: true`.
+  /// Register the device and call [SupabaseRealtimePush.start].
+  unregistered,
 }
 
 /// The package's entry point. Android only: see [isSupported].

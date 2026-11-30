@@ -20,6 +20,8 @@ internal data class SnapshotNotification(
     val channel: String? = null,
     /** An https URL of a picture shown beside the text, such as the sender's avatar. */
     val largeIcon: String? = null,
+    /** When it happened, in milliseconds since the epoch; shown next to the title. */
+    val time: Long? = null,
 )
 
 internal data class Snapshot(val badge: Int?, val notifications: List<SnapshotNotification>)
@@ -63,6 +65,7 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         reply = json.opt("reply") as? Boolean ?: false,
         channel = json.opt("channel") as? String,
         largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") },
+        time = (json.opt("time") as? Number)?.toLong(),
     )
 }
 

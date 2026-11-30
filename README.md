@@ -220,10 +220,11 @@ foreground service from the background. The service then survives the app
 being closed, the phone rebooting and the app updating.
 
 Run `device`, `realtime_push_register` and `start` again on every app start
-while a session exists and `status()` is not `running`. A reinstall or a new
-phone restores the app's settings from a backup but never the device pair, so
-that install reports `stopped` until it registers its own; a `rejected` device
-needs the same.
+while a session exists and `status()` is `unregistered` or `rejected`. A
+reinstall or a new phone restores the app's settings from a backup but never
+the device pair, so that install reports `unregistered` until it registers its
+own. Never restart a `stopped` service on your own: `stop()` was the app's or
+the user's choice, such as a "Notifications" switch in your settings.
 
 ### 4. Sign out
 
@@ -335,6 +336,7 @@ set search_path = public, pg_temp as $$
       'revision', c.last_message_id,
       'title', c.title,
       'body', c.last_message_text,
+      'time', (extract(epoch from c.last_message_at) * 1000)::bigint,
       'data', jsonb_build_object('route', '/chat/' || c.id)
     ) order by c.last_message_at desc), '[]'::jsonb))
   from my_unread_chats(p_user) c;
@@ -357,6 +359,8 @@ create trigger chat_message_signal after insert on public.chat_messages
 - Use `p_user`, not `auth.uid()`: the device calls the snapshot without a
   session.
 - `revision` must grow whenever the notification should alert again.
+- `time` (milliseconds since the epoch, optional) is shown next to the title.
+  Android sorts the shade by it, so notifications with a time follow it.
 - Return at most about 20 notifications: Android keeps at most 50 per app and
   drops the rest without an error.
 - Running `realtime_push.sql` again keeps your version; drop the function
@@ -580,7 +584,7 @@ adb logcat -s SupabaseRealtimePush
 | `join refused (error)` | Public Realtime channels are turned off in the project |
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
-| Nothing at all | `start` was never called on this install (`status()` is `stopped`) |
+| Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 
 ## Feedback and contributing
 
