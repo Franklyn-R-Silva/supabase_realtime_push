@@ -2,7 +2,7 @@ name: supabase_realtime_push
 description: >-
   Push notifications on Android without Firebase: a native service holds one
   Supabase Realtime connection and shows the notifications your database lists.
-version: 0.0.1
+version: 0.1.0
 repository: https://github.com/Franklyn-R-Silva/supabase_realtime_push
 issue_tracker: https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues
 screenshots:

@@ -177,7 +177,7 @@ broadcasts for a while, so raise it or spread such sends out.
 
 ```yaml
 dependencies:
-  supabase_realtime_push: ^0.0.1
+  supabase_realtime_push: ^0.1.0
 ```
 
 The plugin's manifest brings its permissions, service and receivers. One
