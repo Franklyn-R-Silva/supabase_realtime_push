@@ -365,6 +365,12 @@ create trigger chat_message_signal after insert on public.chat_messages
   drops the rest without an error.
 - Running `realtime_push.sql` again keeps your version; drop the function
   first to get the default back.
+- Replace it with `create or replace`, which keeps the script's revokes, and
+  leave it `security invoker` (the default): it already runs with the
+  snapshot function's rights. A `drop` and `create` gets Supabase's default
+  grants, so anyone with the publishable key could call it with any user's id
+  and read their notifications: run `realtime_push.sql` again afterwards, it
+  revokes them. The same goes for `realtime_push_reply_for`.
 - The shape is in [doc/contract.md §3](doc/contract.md#3-snapshot).
 
 ## Reply from the notification

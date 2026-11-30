@@ -38,6 +38,9 @@
 --     granted to service_role only, so a trigger running as the signed-in
 --     user would be refused and take the user's write down with it. Running
 --     this file again keeps your version; drop it to get the default back.
+--     Keep it `security invoker` and replace it with `create or replace`: a
+--     drop and create gets Supabase's default grants, which let anyone call it
+--     with any user id. Running this file again revokes them.
 --   - Replies from the notification: add 'reply', true to a notification in
 --     your realtime_push_snapshot_for, and replace realtime_push_reply_for
 --     (it gets the user id, the notification id and the text) the same way.
