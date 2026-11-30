@@ -20,8 +20,13 @@ internal object LargeIcons {
     /** For all of a snapshot's icons together: a down image host delays the shade by this much, not per icon. */
     private const val BUDGET_MS = 5_000L
 
-    /** By bitmap bytes: about sixteen icons at the xxxhdpi size. */
-    private val cache = object : LruCache<String, Bitmap>(4 shl 20) {
+    /**
+     * By bitmap bytes: about 24 icons at the xxxhdpi size (256 px, 256 KB each), so a full default
+     * snapshot (20) fits. Smaller than a snapshot's icons, the LRU evicted each one just before its
+     * turn: every snapshot downloaded them all again, and an icon evicted before its post went without it.
+     * shortcut: a snapshot with more than ~24 distinct icons thrashes again; cache compressed bytes if apps list more.
+     */
+    private val cache = object : LruCache<String, Bitmap>(6 shl 20) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
