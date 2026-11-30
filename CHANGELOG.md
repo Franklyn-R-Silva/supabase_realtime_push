@@ -74,6 +74,13 @@
   snapshot ring again for everything. One notification that fails to post no
   longer stops the others from being remembered. The README's "Your own data"
   example now has `limit 20`.
+- "Mark as read" on the notification: a snapshot entry with
+  `"markRead": true` gets the action, which removes it at once, like a swipe,
+  and calls the new `realtime_push_read`, which hands the id to your
+  `realtime_push_read_for`. The default reads the inbox rows of that key, so
+  it leaves every device, and the inbox snapshot offers the action. Run the
+  script again for the new functions; the inbox snapshot offers it once
+  `realtime_push_snapshot_for` is dropped and recreated, as for `"time"`.
 - Security: any app with notification access could rewrite the extras of the
   Reply action's intent, which must be mutable, and make this app post a
   notification with any title and body under its name and icon, or send the

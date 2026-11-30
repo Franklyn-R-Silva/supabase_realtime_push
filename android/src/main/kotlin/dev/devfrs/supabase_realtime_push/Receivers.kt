@@ -115,3 +115,29 @@ internal class ReplyReceiver : BroadcastReceiver() {
         }
     }
 }
+
+/**
+ * The user tapped "Mark as read" (contract §10). It leaves the shade at once, like a swipe, then
+ * the server reads it on every device. A failure is only logged: the dismissal stays, as a swipe's does.
+ */
+internal class ReadReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getStringExtra(Shade.EXTRA_ID) ?: return
+        val revision = intent.getLongExtra(Shade.EXTRA_REVISION, Long.MIN_VALUE)
+        val pending = goAsync()
+        thread(name = "supabase-realtime-push-read") {
+            try {
+                Shade(context).dismissed(id, revision)
+                val store = Store(context)
+                // Missing only after stop(forgetDevice: true): no device left to read it for.
+                val config = store.config ?: return@thread
+                val credentials = store.credentials() ?: return@thread
+                sendRead(readRequest(config, credentials, id))
+            } catch (e: Exception) {
+                Log.w(TAG, "read not handled: ${e.javaClass.simpleName}")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}

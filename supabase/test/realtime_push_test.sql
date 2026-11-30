@@ -92,8 +92,8 @@ insert into auth.users (id) values (md5('alice')::uuid), (md5('bob')::uuid), (md
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 11,
-         'eleven functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 13,
+         'thirteen functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -200,10 +200,12 @@ begin
         ('public.realtime_push_mark_read(text)', array['authenticated']),
         ('public.realtime_push_snapshot(text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
+        ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean)', array[]::text[]),
         ('public.realtime_push_signal(uuid[])', array[]::text[]),
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
+        ('public.realtime_push_read_for(uuid, text)', array[]::text[]),
         ('public.realtime_push_notifications_changed()', array[]::text[]),
         ('public.realtime_push_devices_deleted()', array[]::text[])
       ) as t (fn, allowed),
@@ -235,16 +237,19 @@ begin
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_devices$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_notifications$q$, '42501');
   perform public.realtime_push_snapshot(test.pad43('x'), test.pad43('y'));
   perform public.realtime_push_reply(test.pad43('x'), test.pad43('y'), 'k', 'hi');
+  perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
 
   perform test.act_as('authenticated', md5('alice')::uuid);
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_devices$q$, '42501');
   perform test.expect_error(
     $q$insert into public.realtime_push_notifications (user_id, key, title) values (md5('alice')::uuid, 'k', 't')$q$,
@@ -253,6 +258,7 @@ begin
   perform test.expect_error($q$delete from public.realtime_push_notifications$q$, '42501');
   perform public.realtime_push_snapshot(test.pad43('x'), test.pad43('y'));
   perform public.realtime_push_reply(test.pad43('x'), test.pad43('y'), 'k', 'hi');
+  perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
 
   perform test.act_as('service_role');
   perform public.realtime_push_signal(null);
@@ -326,7 +332,7 @@ begin
            'badge', 1,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'chat:42', 'revision', v_id, 'title', 'Ana', 'body', 'See you at 3',
-             'silent', false, 'data', '{"route": "/chat/42"}'::jsonb, 'time', v_time))),
+             'silent', false, 'data', '{"route": "/chat/42"}'::jsonb, 'time', v_time, 'markRead', true))),
          format('snapshot shape, got %s', v);
 
   assert (select count(*) from realtime.sent) = 2, 'one signal per device of alice';
@@ -347,7 +353,7 @@ begin
            'badge', 1,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'hello', 'revision', v_id, 'title', 'Hi', 'body', '', 'silent', false, 'data', '{}'::jsonb,
-             'time', v_time))),
+             'time', v_time, 'markRead', true))),
          format('defaults for body, data and silent, got %s', v);
   assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
          'only bob''s device is signalled';
@@ -393,9 +399,9 @@ begin
            'badge', 4,
            'notifications', jsonb_build_array(
              jsonb_build_object('id', 'chat:42', 'revision', a3, 'title', 'Ana', 'body', 'three',
-                                'silent', false, 'data', '{}'::jsonb, 'time', v_time),
+                                'silent', false, 'data', '{}'::jsonb, 'time', v_time, 'markRead', true),
              jsonb_build_object('id', 'chat:7', 'revision', b1, 'title', 'Bruno', 'body', 'hey',
-                                'silent', true, 'data', '{}'::jsonb, 'time', v_time))),
+                                'silent', true, 'data', '{}'::jsonb, 'time', v_time, 'markRead', true))),
          format('grouped by key, got %s', v);
 
   update public.realtime_push_notifications set read_at = now() where id = a3;
@@ -547,6 +553,56 @@ end
 $$;
 
 -- =============================================================================
+-- Mark as read
+-- =============================================================================
+
+\echo '== mark as read needs the right pair, and reads that key on every device'
+do $$
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'one');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'two');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:7', 'Bruno', 'hey');
+  perform public.realtime_push_send(md5('bob')::uuid, 'chat:42', 'Ana', 'for bob');
+  perform test.act_as('postgres');
+  truncate realtime.sent;
+
+  perform test.act_as('anon');
+  assert public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-1'), 'chat:42') is null,
+         'replaced secret';
+  assert public.realtime_push_read(test.pad43('alice-phone'), test.pad43('bob-secret'), 'chat:42') is null,
+         'another device''s secret';
+  assert public.realtime_push_read(test.pad43('nobody'), test.pad43('alice-secret-2'), 'chat:42') is null,
+         'unknown topic';
+  assert public.realtime_push_read(test.pad43('alice-phone'), null, 'chat:42') is null, 'null secret';
+  assert public.realtime_push_read(test.pad43('nobody'), test.pad43('s'), null) is null,
+         'a wrong pair is null before the id is looked at';
+  perform test.expect_error(
+    $q$select public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '')$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), null)$q$, '22023');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_notifications where read_at is not null),
+         'a refused call reads nothing';
+  assert (select count(*) from realtime.sent) = 0, 'and signals nobody';
+
+  perform test.act_as('anon');
+  assert public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'chat:42') is true,
+         'the right pair answers true';
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_notifications
+                      where user_id = md5('alice')::uuid and key = 'chat:42' and read_at is null),
+         'alice''s chat:42 is read';
+  assert (select count(*) from public.realtime_push_notifications where read_at is null) = 2,
+         'her chat:7 and bob''s chat:42 are not';
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'two rows read, one signal to each of alice''s devices';
+end
+$$;
+
+-- =============================================================================
 -- Device lifetime
 -- =============================================================================
 
@@ -622,11 +678,11 @@ end
 $$;
 
 -- =============================================================================
--- Replaced realtime_push_snapshot_for and realtime_push_reply_for survive
--- running the script again
+-- Replaced realtime_push_snapshot_for, realtime_push_reply_for and
+-- realtime_push_read_for survive running the script again
 -- =============================================================================
 
-\echo '== running the script again keeps a replaced realtime_push_snapshot_for and realtime_push_reply_for'
+\echo '== running the script again keeps a replaced realtime_push_snapshot_for, realtime_push_reply_for and realtime_push_read_for'
 create or replace function public.realtime_push_snapshot_for(p_user uuid)
 returns jsonb language sql stable as $$
   select '{"badge": 7, "notifications": []}'::jsonb
@@ -636,6 +692,12 @@ create table test.replies (user_id uuid, id text, text text);
 create or replace function public.realtime_push_reply_for(p_user uuid, p_id text, p_text text)
 returns void language sql as $$
   insert into test.replies values (p_user, p_id, p_text)
+$$;
+
+create table test.reads (user_id uuid, id text);
+create or replace function public.realtime_push_read_for(p_user uuid, p_id text)
+returns void language sql as $$
+  insert into test.reads values (p_user, p_id)
 $$;
 
 \ir ../realtime_push.sql
@@ -649,11 +711,17 @@ begin
          is true, 'the replaced reply handler is kept and answers true';
   assert public.realtime_push_reply(test.pad43('alice-phone'), test.pad43('wrong'), 'chat:42', 'nope') is null,
          'a wrong pair still reaches nothing';
+  assert public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'chat:42') is true,
+         'the replaced read handler is kept and answers true';
   perform test.act_as('authenticated', md5('alice')::uuid);
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
   perform test.act_as('postgres');
 
+  assert (select count(*) from test.reads) = 1
+         and exists (select 1 from test.reads where user_id = md5('alice')::uuid and id = 'chat:42'),
+         'one read handed over, with the device''s user and the notification id';
   assert (select count(*) from test.replies) = 1, 'one reply handed over';
   assert exists (select 1 from test.replies
                   where user_id = md5('alice')::uuid and id = 'chat:42' and text = 'See you'),

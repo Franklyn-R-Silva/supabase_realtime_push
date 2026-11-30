@@ -36,4 +36,20 @@ internal class ReplyTest {
         assertEquals("chat:42", body.getString("p_id"))
         assertEquals("See you at 3 \"ok\"", body.getString("p_text"))
     }
+
+    @Test
+    fun markAsReadGoesToItsOwnFunctionWithThePairAndNoBearer() {
+        val request = readRequest(config, credentials, "chat:42")
+
+        assertEquals("POST", request.method)
+        assertEquals("https://xyz.supabase.co/rest/v1/rpc/realtime_push_read", request.url.toString())
+        assertEquals("sb_publishable_abc", request.header("apikey"))
+        assertNull(request.header("Authorization"))
+
+        val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+        assertEquals(setOf("p_topic", "p_secret", "p_id"), body.keys().asSequence().toSet())
+        assertEquals(credentials.topic, body.getString("p_topic"))
+        assertEquals(credentials.secret, body.getString("p_secret"))
+        assertEquals("chat:42", body.getString("p_id"))
+    }
 }
