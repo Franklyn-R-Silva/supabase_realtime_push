@@ -199,6 +199,13 @@ Google Play's policy allows it for your app (see
 [Battery](#battery-and-the-connected-notification)). Without it,
 `requestIgnoreBatteryOptimizations()` opens the system list instead.
 
+An `http://` `supabaseUrl` (the local `supabase start`, a self-hosted server
+on the LAN) needs cleartext allowed for that host, which apps targeting
+Android 9+ block: in your debug build only, set
+`android:usesCleartextTraffic="true"` on `<application>` in
+`android/app/src/debug/AndroidManifest.xml`, or add a network security config
+there that names the host. Otherwise `start` throws `bad_arguments`.
+
 ### 3. Register and start (after sign-in)
 
 ```dart
@@ -228,6 +235,10 @@ reinstall or a new phone restores the app's settings from a backup but never
 the device pair, so that install reports `unregistered` until it registers its
 own. Never restart a `stopped` service on your own: `stop()` was the app's or
 the user's choice, such as a "Notifications" switch in your settings.
+
+`status()` stays `running` when the user turns the app's notifications off.
+`areNotificationsEnabled()` tells you without prompting, and
+`openNotificationSettings()` opens the page where they turn them back on.
 
 ### 4. Sign out
 
@@ -613,6 +624,8 @@ adb logcat -s SupabaseRealtimePush
 | `join refused (error)` | Public Realtime channels are turned off in the project |
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
+| `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
+| `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
 | Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 
 ## Feedback and contributing

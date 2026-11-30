@@ -26,6 +26,13 @@ out. Every step is explained in the
    flutter run --dart-define-from-file=.env
    ```
 
+**Local Supabase:** with `supabase start` from the
+[Supabase CLI](https://supabase.com/docs/guides/local-development), run the SQL
+in the local Studio and set `SUPABASE_URL=http://10.0.2.2:54321`, the
+emulator's address for your computer (from a phone, use the computer's LAN
+address). Debug builds of this example allow cleartext `http`
+(`android/app/src/debug/AndroidManifest.xml`); a release build refuses it.
+
 ## Try it
 
 1. Sign in with that user.

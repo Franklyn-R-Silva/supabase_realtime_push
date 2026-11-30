@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.security.NetworkSecurityPolicy
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -21,6 +22,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.flutter.plugin.common.PluginRegistry
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlin.concurrent.thread
 
 /** The `supabase_realtime_push` MethodChannel (contract §6). The service does the work; this only configures it. */
@@ -122,6 +124,11 @@ class SupabaseRealtimePushPlugin :
                     result.success(null)
                 }
                 "requestNotificationPermission" -> requestNotificationPermission(result)
+                "areNotificationsEnabled" -> result.success(Shade(context).enabled())
+                "openNotificationSettings" -> {
+                    openNotificationSettings()
+                    result.success(null)
+                }
                 "launchTap" -> {
                     result.success(launchTap)
                     launchTap = null
@@ -152,6 +159,9 @@ class SupabaseRealtimePushPlugin :
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },
             foregroundService = call.argument<Boolean>("foregroundService") != false,
         )
+        blockedCleartextHost(config.supabaseUrl, NetworkSecurityPolicy.getInstance()::isCleartextTrafficPermitted)?.let {
+            return bad("Android blocks cleartext http to $it: use https, or allow that host in a debug-only network security config")
+        }
         val store = Store(context)
         store.credentialsOrCreate()
         store.config = config
@@ -213,9 +223,7 @@ class SupabaseRealtimePushPlugin :
      * the service keeps running. Before Android 8 there are no channels, so the app's page.
      */
     private fun openConnectedNotificationSettings() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return openNotificationSettings()
         // The page of a channel that does not exist yet opens empty.
         Shade(context).createChannels(Store(context).config)
         openSettings(
@@ -224,6 +232,15 @@ class SupabaseRealtimePushPlugin :
                 .putExtra(Settings.EXTRA_CHANNEL_ID, Shade.CONNECTION_CHANNEL),
         )
     }
+
+    /** The app's notification settings, where the user turns them back on. Before Android 8, the app's details page. */
+    private fun openNotificationSettings() = openSettings(
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        },
+    )
 
     private fun openSettings(intent: Intent) {
         try {
@@ -296,4 +313,14 @@ class SupabaseRealtimePushPlugin :
         thread { Shade(context).dismissed(id, revision) }
         return mapOf("id" to id, "data" to intent.getStringExtra(Shade.EXTRA_DATA))
     }
+}
+
+/**
+ * The host of an `http` [url] that [permitted] refuses, or null. Apps targeting Android 9+ block cleartext
+ * unless they allow it, and OkHttp then fails every request with UnknownServiceException.
+ */
+internal fun blockedCleartextHost(url: String, permitted: (String) -> Boolean): String? {
+    // OkHttp's own parse: the host it asks the policy about.
+    val parsed = url.toHttpUrlOrNull() ?: return null
+    return parsed.host.takeIf { !parsed.isHttps && !permitted(it) }
 }

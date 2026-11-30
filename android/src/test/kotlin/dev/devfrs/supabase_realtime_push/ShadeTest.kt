@@ -1,6 +1,7 @@
 package dev.devfrs.supabase_realtime_push
 
 import android.app.Notification
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.graphics.Bitmap
@@ -190,6 +191,24 @@ internal class ShadeTest {
 
         assertNull(manager.getNotificationChannel(Shade.channelId("offers")))
         assertNotNull(manager.getNotificationChannel(Shade.MESSAGES_CHANNEL))
+    }
+
+    @Test
+    fun notEnabledOnceTheUserTurnsTheAppsNotificationsOff() {
+        val shade = Shade(context)
+        shade.createChannels(config)
+        assertTrue(shade.enabled())
+
+        shadowOf(manager).setNotificationsEnabled(false)
+
+        assertFalse(shade.enabled())
+    }
+
+    @Test
+    fun notEnabledWhenTheMessagesChannelIsBlocked() {
+        manager.createNotificationChannel(NotificationChannel(Shade.MESSAGES_CHANNEL, "Messages", NotificationManager.IMPORTANCE_NONE))
+
+        assertFalse(Shade(context).enabled())
     }
 
     @Test
