@@ -402,6 +402,34 @@ create trigger realtime_push_notifications_deleted
   referencing old table as changed
   for each statement execute function public.realtime_push_notifications_changed();
 
+-- A deleted device (unregistered, its user deleted, your own cleanup) is told
+-- at once: it reads the snapshot, gets null, clears its notifications and
+-- stops. Nothing else would ever signal that topic again. Skips devices
+-- unseen for 60 days, like realtime_push_signal: a bulk cleanup of dead
+-- devices must not spend the tenant's events per second. Never raises.
+create or replace function public.realtime_push_devices_deleted()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
+     from deleted d
+    where d.seen_at > now() - interval '60 days';
+  return null;
+exception when others then
+  raise warning 'realtime_push_devices_deleted: % (%)', sqlerrm, sqlstate;
+  return null;
+end;
+$$;
+
+drop trigger if exists realtime_push_devices_deleted on public.realtime_push_devices;
+create trigger realtime_push_devices_deleted
+  after delete on public.realtime_push_devices
+  referencing old table as deleted
+  for each statement execute function public.realtime_push_devices_deleted();
+
 -- =============================================================================
 -- Who may call what
 -- =============================================================================
@@ -418,6 +446,7 @@ revoke all on function public.realtime_push_reply_for(uuid, text, text) from pub
 revoke all on function public.realtime_push_reply(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
+revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
 
 grant execute on function public.realtime_push_register(text, text, text) to authenticated;
 grant execute on function public.realtime_push_unregister(text) to authenticated;
