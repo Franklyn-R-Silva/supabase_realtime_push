@@ -155,6 +155,10 @@ It is idempotent and creates, in `public`:
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service (`anon`) | Takes "Mark as read" tapped on the notification |
 | `realtime_push_read_for(p_user, p_id)` | the read | **Yours to replace** ([mark as read](#mark-as-read-from-the-notification)) |
 
+The phone calls its functions through the Data API with
+`Content-Profile: public`, so `public` must be among the exposed schemas
+(Settings → Data API); it need not be the first.
+
 #### Self-hosted Supabase: raise the Realtime connection limit first
 
 Every device keeps one Realtime connection open while its screen is on (with
@@ -382,6 +386,9 @@ create trigger chat_message_signal after insert on public.chat_messages
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
   at most 50 per app and drops the rest without an error. The device keeps the
   first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
+- It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
+  the snapshot fails every time for that user. Check it with `explain analyze`
+  for your busiest user and index what it filters by.
 - Running `realtime_push.sql` again keeps your version; drop the function
   first to get the default back.
 - Replace it with `create or replace`, which keeps the script's revokes, and
@@ -621,10 +628,20 @@ The service logs under one tag, never the secret or what a notification says:
 adb logcat -s SupabaseRealtimePush
 ```
 
+A failed call shows the HTTP status and, in brackets, PostgREST's
+[error code](https://docs.postgrest.org/en/v14/references/errors.html) when
+there is one; never the error's message.
+
 | You see | Cause |
 |---|---|
-| `snapshot failed: HTTP 404` | `snapshotFunction` names a function that does not exist, or `realtime_push.sql` was not run |
-| `snapshot failed: HTTP 401` | Wrong `publishableKey` |
+| `snapshot failed: HTTP 404 (PGRST202)` | `snapshotFunction` names a function that does not exist in `public`, or `realtime_push.sql` was not run |
+| `snapshot failed: HTTP 404 (42P01)` or `(42883)` | Your `realtime_push_snapshot_for` cannot find a table (`42P01`) or a function (`42883`): it runs with an empty `search_path`, so give it `set search_path = public, pg_temp` or qualify every name |
+| `snapshot failed: HTTP 406 (PGRST106)` | `public` is not among the Data API's exposed schemas |
+| `snapshot failed: HTTP 500 (57014)` | Your `realtime_push_snapshot_for` took longer than `anon`'s statement timeout (3 s on Supabase) for this user: make it faster, usually with an index on what it filters by |
+| `snapshot failed: HTTP 401`, no code | Wrong `publishableKey` |
+| `reply not sent: HTTP 400 (0A000)` | The default `realtime_push_reply_for` is still in place: replace it to accept replies |
+| `reply not sent: HTTP 401 (42501)` | Your `realtime_push_reply_for` refused the reply, as the [example](#reply-from-the-notification) does for a non-member |
+| `reply not sent: HTTP 400 (P0001)` | Your `realtime_push_reply_for` raised an exception without an `errcode` |
 | `socket failed HTTP 429` | The Realtime connection limit; see [Self-hosted Supabase](#self-hosted-supabase-raise-the-realtime-connection-limit-first) |
 | `join refused (error)` | Public Realtime channels are turned off in the project |
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |

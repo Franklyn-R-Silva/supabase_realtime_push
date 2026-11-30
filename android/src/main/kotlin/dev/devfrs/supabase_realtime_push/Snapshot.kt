@@ -5,6 +5,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
 
 /** One entry of the snapshot (contract §3). [data] stays a JSON string: Dart decodes it. */
@@ -96,9 +97,29 @@ internal fun rpcRequest(config: Config, function: String, body: JSONObject): Req
     .url("${config.supabaseUrl.trimEnd('/')}/rest/v1/rpc/$function")
     // No Authorization header: the new keys are not JWTs, and the gateway applies the anon role without one.
     .header("apikey", config.publishableKey)
+    // The SQL creates the functions in public; without this PostgREST looks in the first exposed schema.
+    .header("Content-Profile", "public")
     .header("Accept", "application/json")
     .post(body.toString().toRequestBody(JSON_TYPE))
     .build()
+
+/** PostgREST's error `code`: its own (`PGRST202`) or a SQLSTATE (`42P01`). */
+private val ERROR_CODE = Regex("\"code\"\\s*:\\s*\"([A-Z0-9]{5,8})\"")
+
+/**
+ * `HTTP 404 (PGRST202)` for a failed call, or the status alone when the body has no code (the
+ * gateway's own errors) or the call succeeded. Never the message, details or hint: they can carry
+ * table names or data.
+ */
+internal fun failureReason(response: Response): String {
+    val code = if (response.isSuccessful) null else try {
+        // The first KB only, so a large error page costs nothing.
+        ERROR_CODE.find(response.peekBody(1024).string())?.groupValues?.get(1)
+    } catch (e: Exception) {
+        null
+    }
+    return if (code == null) "HTTP ${response.code}" else "HTTP ${response.code} ($code)"
+}
 
 /** Blocking: call it off the main thread. Never put the response body in a log. */
 internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Credentials): SnapshotResult {
@@ -106,7 +127,7 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
     val request = rpcRequest(config, config.snapshotFunction, body)
     return try {
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return SnapshotResult.Failed("HTTP ${response.code}")
+            if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response))
             val source = response.body?.source()
             // request() is true only when more than the limit is there; otherwise the whole body is buffered.
             if (source?.request(MAX_BODY + 1) == true) return SnapshotResult.Failed("snapshot too large")
