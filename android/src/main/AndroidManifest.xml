@@ -4,6 +4,8 @@
          using this package. Without it, requestIgnoreBatteryOptimizations opens the
          settings list instead of the direct dialog. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Reconnects as soon as the network comes back or changes. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />

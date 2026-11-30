@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The service reconnects as soon as the network comes back or changes (Wi-Fi
+  to mobile data), instead of waiting up to 30 s for the next retry. The
+  plugin now declares `ACCESS_NETWORK_STATE`.
+
 ## 0.0.1 - 2026-11-28
 
 - Project scaffold and the Dart ↔ Android ↔ database contract.
