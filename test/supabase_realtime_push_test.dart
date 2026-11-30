@@ -26,12 +26,13 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  // What the native side does when the user taps a notification.
-  Future<void> tapFromAndroid(Object? arguments) async {
-    await messenger.handlePlatformMessage(
+  // What the native side does when the user taps a notification. Returns the
+  // reply envelope its Result gets.
+  Future<ByteData?> tapFromAndroid(Object? arguments) {
+    return messenger.handlePlatformMessage(
       channel.name,
       channel.codec.encodeMethodCall(MethodCall('tap', arguments)),
-      (_) {},
+      null,
     );
   }
 
@@ -274,6 +275,25 @@ void main() {
         expect(received.first.data, {'k': 'v'});
       },
     );
+
+    test('a tap with no listener is refused, so Android keeps it', () async {
+      await SupabaseRealtimePush.launchTap(); // sets the tap handler
+
+      final refused = await tapFromAndroid({'id': 'a'});
+      expect(
+        () => channel.codec.decodeEnvelope(refused!),
+        throwsA(isA<PlatformException>()),
+      );
+
+      final received = <PushTap>[];
+      final subscription = SupabaseRealtimePush.taps.listen(received.add);
+      final taken = await tapFromAndroid({'id': 'b'});
+      await pumpEventQueue();
+      await subscription.cancel();
+
+      expect(channel.codec.decodeEnvelope(taken!), isNull);
+      expect(received.map((t) => t.id), ['b']);
+    });
   });
 
   test('off Android everything but device is a quiet no-op', () async {
