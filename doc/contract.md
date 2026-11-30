@@ -162,8 +162,9 @@ launchers that show a number add them up.
 Tapping a notification opens the app's launch activity and hands
 `{id, data}` to Dart. A tap counts as a dismissal at the shown revision:
 Android removes a tapped notification without telling the app, and the next
-snapshot would otherwise put it back. Reopening the app from recents is not a
-tap, even when Android hands back the intent of the tap that first opened it.
+snapshot would otherwise put it back. Reopening the app from recents, or from
+the launcher after Android killed the process, is not a tap, even when Android
+hands back the intent of the tap that first opened it.
 
 ## 5. The Android service
 

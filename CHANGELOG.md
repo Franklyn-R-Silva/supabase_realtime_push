@@ -27,6 +27,9 @@
   language, with the same string names in its own resources.
 - README: a trigger on a messages table that calls `realtime_push_send`,
   checked by the SQL tests.
+- After Android killed the app in the background, opening it again from the
+  launcher no longer returns the old tap from `launchTap()`, so the app does
+  not navigate to that notification a second time.
 - A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
   when the notification arrived, next to its title. The default
   `realtime_push_snapshot_for` sends each row's `created_at`; running the
