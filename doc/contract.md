@@ -203,6 +203,10 @@ tap, even when Android hands back the intent of the tap that first opened it.
   reconnecting would cost a handshake, a join and a snapshot every minute all
   night. The watchdog reads the snapshot instead, and turning the screen on
   reconnects.
+- With the screen on, a new default network (Wi-Fi coming back, a switch to
+  mobile data) reconnects at once instead of waiting for the backoff, or, if
+  the socket still looks open, checks it with a heartbeat: it may be left on
+  the old network. Needs `ACCESS_NETWORK_STATE`, which the plugin declares.
 
 ## 6. Dart ↔ Android
 

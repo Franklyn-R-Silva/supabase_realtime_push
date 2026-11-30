@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The service reconnects as soon as the network comes back or changes (Wi-Fi
+  to mobile data), instead of waiting up to 30 s for the next retry. The
+  plugin now declares `ACCESS_NETWORK_STATE`.
 - `setFocus(id)`: while the app is on screen, the notification the user is
   looking at (the open chat, for instance) leaves the shade and does not ring;
   it comes back quietly if still unread once they leave.

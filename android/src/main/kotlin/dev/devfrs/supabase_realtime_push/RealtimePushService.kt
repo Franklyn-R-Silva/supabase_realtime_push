@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -144,6 +146,17 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         }
     }
 
+    // A new default network (Wi-Fi back, Wi-Fi to mobile data) would otherwise wait for the
+    // backoff, up to 30 s, or for a heartbeat to time out on a socket left on the old path.
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            handler.post {
+                if (config == null || stopped || !interactive()) return@post
+                if (socket.active) socket.check() else reconnectNow()
+            }
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -161,6 +174,12 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         http = socketClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
         socket = PhoenixSocket(socketClient, handler, this)
         ContextCompat.registerReceiver(this, screenOn, IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED)
+        try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(network)
+        } catch (e: Exception) {
+            // SecurityException without ACCESS_NETWORK_STATE, or too many callbacks: the backoff still reconnects.
+            Log.w(TAG, "network changes not followed: ${e.javaClass.simpleName}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -202,6 +221,11 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         stopped = true
         if (store.status != Store.RUNNING) cancelWatch(this)
         unregisterReceiver(screenOn)
+        try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(network)
+        } catch (e: Exception) {
+            // Never registered.
+        }
         handler.post { socket.disconnect() }
         thread.quitSafely()
         fetcher.shutdownNow()
