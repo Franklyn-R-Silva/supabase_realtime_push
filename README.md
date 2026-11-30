@@ -25,6 +25,14 @@
 </p>
 
 <p align="center">
+  <img
+    src="https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/screenshots/demo.gif"
+    alt="Animated illustration: a realtime_push_send call in the SQL editor sends an empty changed signal over Supabase Realtime, the phone fetches its snapshot, and the notification lands with the app closed"
+    width="720"
+  />
+</p>
+
+<p align="center">
   <a href="#setup"><img
     src="https://img.shields.io/badge/Get_started-10B981?style=for-the-badge&amp;logo=supabase&amp;logoColor=white"
     alt="Get started"
