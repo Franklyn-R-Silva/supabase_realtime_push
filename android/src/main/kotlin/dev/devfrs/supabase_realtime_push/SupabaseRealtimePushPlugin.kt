@@ -90,7 +90,8 @@ class SupabaseRealtimePushPlugin :
                 "setFocus" -> {
                     val id = call.argument<String>("id")
                     Focus.id = id
-                    if (id != null && Focus.onScreen) Shade(context).focused(id)
+                    // Off the main thread: it waits for a snapshot being posted, which can take seconds.
+                    if (id != null && Focus.onScreen) thread { Shade(context).focused(id) }
                     result.success(null)
                 }
                 "isIgnoringBatteryOptimizations" -> result.success(RealtimePushService.isIgnoringBatteryOptimizations(context))
