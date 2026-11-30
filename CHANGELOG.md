@@ -8,6 +8,8 @@
 - `setFocus(id)`: while the app is on screen, the notification the user is
   looking at (the open chat, for instance) leaves the shade and does not ring;
   it comes back quietly if still unread once they leave.
+- The periodic check reads the snapshot with the screen on too, so a broadcast
+  Realtime dropped while the socket stayed up no longer leaves the shade stale.
 
 ## 0.0.1 - 2026-11-28
 
