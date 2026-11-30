@@ -596,10 +596,12 @@ begin
   perform test.act_as('service_role');
   perform public.realtime_push_send(md5('bob')::uuid, 'k', 't');
   perform test.act_as('postgres');
+  insert into public.realtime_push_devices (topic, user_id, secret_hash, platform)
+  values (test.pad43('bob-tablet'), md5('bob')::uuid, '\x00', 'android');
   truncate realtime.sent;
   delete from auth.users where id = md5('bob')::uuid;
-  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
-         'bob''s phone is told at once, even unseen for 60 days';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-tablet')],
+         'bob''s live tablet is told at once, his phone unseen for 60 days is not';
 
   assert not exists (select 1 from public.realtime_push_devices where user_id = md5('bob')::uuid), 'devices';
   assert not exists (select 1 from public.realtime_push_notifications where user_id = md5('bob')::uuid),

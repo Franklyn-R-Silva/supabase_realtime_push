@@ -404,7 +404,9 @@ create trigger realtime_push_notifications_deleted
 
 -- A deleted device (unregistered, its user deleted, your own cleanup) is told
 -- at once: it reads the snapshot, gets null, clears its notifications and
--- stops. Nothing else would ever signal that topic again. Never raises.
+-- stops. Nothing else would ever signal that topic again. Skips devices
+-- unseen for 60 days, like realtime_push_signal: a bulk cleanup of dead
+-- devices must not spend the tenant's events per second. Never raises.
 create or replace function public.realtime_push_devices_deleted()
 returns trigger
 language plpgsql
@@ -413,7 +415,8 @@ set search_path = ''
 as $$
 begin
   perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
-     from deleted d;
+     from deleted d
+    where d.seen_at > now() - interval '60 days';
   return null;
 exception when others then
   raise warning 'realtime_push_devices_deleted: % (%)', sqlerrm, sqlstate;

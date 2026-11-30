@@ -236,7 +236,7 @@ a notification while the app is running.
 
 | Object | Who calls it | What it does |
 |---|---|---|
-| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`. Deleting rows (unregister, the user deleted, your own cleanup) sends each deleted topic the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
+| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`. Deleting rows (unregister, the user deleted, your own cleanup) sends each deleted topic seen in the last 60 days the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
 | `realtime_push_register(p_topic, p_secret, p_platform default 'android')` | the app, signed in | Upserts the device for `auth.uid()`. A topic owned by another user is refused. Also deletes the caller's other devices not seen for 60 days |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
