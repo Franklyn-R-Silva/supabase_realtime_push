@@ -359,7 +359,10 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
  * pair: the status is then `rejected` and the shade empty. Blocking: off the main thread.
  */
 internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store): Boolean {
-    when (val result = fetchSnapshot(http, config, credentials)) {
+    val result = fetchSnapshot(http, config, credentials)
+    // Signed out, maybe in as someone else, while this was in flight: the answer is about a pair that is gone.
+    if (store.credentials() != credentials) return true
+    when (result) {
         is SnapshotResult.Ok -> {
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
             // An https icon never redirects to http.
