@@ -18,6 +18,7 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.io.ByteArrayOutputStream
 import java.time.Duration
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -69,6 +70,16 @@ internal class ShadeTest {
         assertEquals(Shade.channelId("offers"), shown.getValue("b").channelId)
         assertEquals(Shade.MESSAGES_CHANNEL, shown.getValue("c").channelId)
         assertEquals("Offers", manager.getNotificationChannel(Shade.channelId("offers")).name)
+    }
+
+    @Test
+    fun showsTheTimeOnlyWhenTheSnapshotHasOne() {
+        Shade(context).apply(n("a").copy(time = 1796050800000), n("b"))
+
+        val a = shown().getValue("a")
+        assertEquals(1796050800000, a.`when`)
+        assertTrue(a.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+        assertFalse(shown().getValue("b").extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
     }
 
     @Test

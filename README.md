@@ -308,6 +308,7 @@ set search_path = public, pg_temp as $$
       'revision', c.last_message_id,
       'title', c.title,
       'body', c.last_message_text,
+      'time', (extract(epoch from c.last_message_at) * 1000)::bigint,
       'data', jsonb_build_object('route', '/chat/' || c.id)
     ) order by c.last_message_at desc), '[]'::jsonb))
   from my_unread_chats(p_user) c;
@@ -330,6 +331,8 @@ create trigger chat_message_signal after insert on public.chat_messages
 - Use `p_user`, not `auth.uid()`: the device calls the snapshot without a
   session.
 - `revision` must grow whenever the notification should alert again.
+- `time` (milliseconds since the epoch, optional) is shown next to the title.
+  Android sorts the shade by it, so notifications with a time follow it.
 - Return at most about 20 notifications: Android keeps at most 50 per app and
   drops the rest without an error.
 - Running `realtime_push.sql` again keeps your version; drop the function

@@ -16,6 +16,12 @@
 - `realtime_push.sql`: deleting a device row (unregister, the user deleted)
   signals that device, so the phone clears its notifications and stops at
   once instead of at its next snapshot read. Run the script again to get it.
+- A snapshot entry's optional `"time"` (milliseconds since the epoch) shows
+  when the notification arrived, next to its title. The default
+  `realtime_push_snapshot_for` sends each row's `created_at`; running the
+  script again keeps an existing one, so an install that never replaced it
+  gets the time by dropping it first:
+  `drop function public.realtime_push_snapshot_for(uuid);`, then the script.
 
 ## 0.0.1 - 2026-11-28
 

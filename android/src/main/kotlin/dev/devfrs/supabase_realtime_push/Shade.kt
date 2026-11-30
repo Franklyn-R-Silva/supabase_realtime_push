@@ -35,6 +35,7 @@ internal class Shade(private val context: Context) {
         const val EXTRA_BODY = "dev.devfrs.supabase_realtime_push.BODY"
         const val EXTRA_CHANNEL = "dev.devfrs.supabase_realtime_push.CHANNEL"
         const val EXTRA_LARGE_ICON = "dev.devfrs.supabase_realtime_push.LARGE_ICON"
+        const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
 
         /** The RemoteInput result key: what the user typed. */
         const val KEY_REPLY_TEXT = "dev.devfrs.supabase_realtime_push.REPLY_TEXT"
@@ -145,8 +146,9 @@ internal class Shade(private val context: Context) {
             .setContentText(n.body)
             .setStyle(n.body?.let { NotificationCompat.BigTextStyle().bigText(it) })
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setWhen(`when`)
-            .setShowWhen(false)
+            // Android sorts the shade by `when`: entries with a time follow it, not the snapshot's order.
+            .setWhen(n.time ?: `when`)
+            .setShowWhen(n.time != null)
             .setAutoCancel(true)
             .setContentIntent(openApp(n))
             .setDeleteIntent(onDismiss(n))
@@ -225,6 +227,7 @@ internal class Shade(private val context: Context) {
             .putExtra(EXTRA_DATA, n.data)
             .putExtra(EXTRA_CHANNEL, n.channel)
             .putExtra(EXTRA_LARGE_ICON, n.largeIcon)
+        n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         // Mutable, or the system cannot add the typed text; the explicit component keeps that safe.
         val reply = PendingIntentCompat.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT, true)
         return NotificationCompat.Action.Builder(0, label, reply)
