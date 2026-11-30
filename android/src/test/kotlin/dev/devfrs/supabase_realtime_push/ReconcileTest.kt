@@ -195,4 +195,18 @@ internal class ReconcileTest {
         assertEquals(listOf("b"), plan.posts())
         assertTrue(plan.alerts().isEmpty())
     }
+
+    @Test
+    fun theFocusedIdStaysOutOfTheShadeAndComesBackQuietly() {
+        val listed = snapshot(n("chat", 3), n("other", 1))
+        val focused = reconcile(listed, shown = setOf("chat"), memory = Memory(alerted = mapOf("chat" to 2)), focus = "chat")
+
+        assertEquals(setOf("chat"), focused.cancel)
+        assertEquals(listOf("other"), focused.posts())
+
+        // The user left that screen without reading it: back, without ringing for what they saw.
+        val after = next(focused, listed)
+        assertEquals(listOf("chat"), after.posts())
+        assertTrue(after.alerts().isEmpty())
+    }
 }

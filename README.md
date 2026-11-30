@@ -85,6 +85,7 @@ notifications then arrive more slowly with the app closed (see
 - [Your own data instead of the inbox](#your-own-data-instead-of-the-inbox)
 - [Reply from the notification](#reply-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
+- [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
 - [Security](#security)
 - [Limits](#limits)
@@ -396,6 +397,24 @@ await SupabaseRealtimePush.start(
 - Android keeps a channel's sound and importance as the user set them. A
   channel you stop declaring stays in the app's settings until a reinstall.
 - The ready-made inbox sets neither.
+
+## The screen the user is looking at
+
+A notification for the chat that is already open on screen only gets in the
+way. Tell the service which snapshot `id` the user is looking at:
+
+```dart
+// When the chat screen opens, and again with null when it closes.
+await SupabaseRealtimePush.setFocus('chat:$chatId');
+await SupabaseRealtimePush.setFocus(null);
+```
+
+- While the app is on screen, that notification leaves the shade and does not
+  ring for new revisions.
+- When the app goes to the background the focus stops counting by itself. If
+  the snapshot still lists that notification (the user left without reading),
+  it comes back with the next snapshot, without ringing for what they saw.
+- The focus lives in memory: it is gone when the process dies.
 
 ## Battery and the "connected" notification
 

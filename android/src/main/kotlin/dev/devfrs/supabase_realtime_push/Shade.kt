@@ -91,7 +91,7 @@ internal class Shade(private val context: Context) {
         // A stop() that ran while this snapshot was in flight wins.
         if (store.status != Store.RUNNING) return
         createChannels(config)
-        val plan = reconcile(snapshot, shown(), store.memory())
+        val plan = reconcile(snapshot, shown(), store.memory(), Focus.current())
         for (id in plan.cancel) manager.cancel(id, NOTIFICATION_ID)
         val now = System.currentTimeMillis()
         // A decreasing `when` keeps the snapshot's order among what is posted together, first on top.
@@ -103,6 +103,9 @@ internal class Shade(private val context: Context) {
         store.saveMemory(plan.memory)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
     }
+
+    /** The app now shows [id] on screen: its notification leaves the shade at once. */
+    fun focused(id: String) = synchronized(LOCK) { manager.cancel(id, NOTIFICATION_ID) }
 
     /** The user swiped [id] away, or tapped it, while it showed [revision]. */
     fun dismissed(id: String, revision: Long) = synchronized(LOCK) {
