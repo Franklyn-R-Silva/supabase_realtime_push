@@ -19,6 +19,9 @@
 - `realtime_push.sql`: deleting a device row (unregister, the user deleted)
   signals that device, so the phone clears its notifications and stops at
   once instead of at its next snapshot read. Run the script again to get it.
+- A failed reply keeps the launcher badge number on the "Not sent" repost.
+- A channel removed from `start(channels: ...)` is deleted from the app's
+  notification settings; listing it again brings back the user's settings.
 - The Reply action and the "Not sent" header come in Portuguese, Spanish,
   French, German and Italian too. An app still overrides them, or adds another
   language, with the same string names in its own resources.
