@@ -2,6 +2,14 @@
 
 ## 0.2.0 - Unreleased
 
+- A channel's own sound and vibration:
+  `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
+  plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,
+  also before Android 8. A sound with no such file gets the default one, and
+  the device logs it; a vibration with a negative value, or no "on" value
+  above 0, throws an `ArgumentError`. Android keeps both once the channel
+  exists, so changing them needs a new channel id. If your release build
+  shrinks resources, keep the file (README, "Channels and pictures").
 - Action buttons: a snapshot entry's optional `"actions"`, a list of
   `{"id", "title"}`, shows one button for each, such as Approve and Decline.
   A tap asks to unlock the phone and sends the action to the new

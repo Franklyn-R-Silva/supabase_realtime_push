@@ -174,11 +174,17 @@ enum PushImportance {
 }
 
 /// A channel in [SupabaseRealtimePush.start]'s `channels` with more than a
-/// name: `PushChannel('Offers', importance: PushImportance.low)`.
+/// name: `PushChannel('Offers', importance: PushImportance.low)`, or
+/// `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`.
 @immutable
 class PushChannel {
   /// Creates a channel.
-  const PushChannel(this.name, {this.importance = PushImportance.high});
+  const PushChannel(
+    this.name, {
+    this.importance = PushImportance.high,
+    this.sound,
+    this.vibration,
+  });
 
   /// The name users see in settings.
   final String name;
@@ -186,6 +192,19 @@ class PushChannel {
   /// How its notifications interrupt. Android keeps it once the channel
   /// exists: to change it later, use a new channel id.
   final PushImportance importance;
+
+  /// A sound file in the app's `res/raw`, by name without its extension:
+  /// `'new_task'` for `res/raw/new_task.ogg`. The phone's default sound when
+  /// null, or when the app has no such file. Android keeps it once the
+  /// channel exists, like [importance].
+  final String? sound;
+
+  /// How it vibrates, in milliseconds: off, on, off, on and so on, such as
+  /// `[0, 400, 200, 400]`. No value may be negative and an "on" one (the 2nd,
+  /// 4th…) must be above 0, or [SupabaseRealtimePush.start] throws an
+  /// [ArgumentError]. The phone's default when null. Android keeps it once the
+  /// channel exists, like [importance].
+  final List<int>? vibration;
 }
 
 /// The service's latest failure, from [SupabaseRealtimePush.lastError].
@@ -313,7 +332,8 @@ abstract final class SupabaseRealtimePush {
   ///   settings, so they can mute one kind (offers, say) and keep another. A
   ///   snapshot entry with `"channel": "<id>"` posts to that channel; any
   ///   other goes to [channelName]. A value is a name, or a [PushChannel] for
-  ///   a quieter one; anything else throws an [ArgumentError].
+  ///   a quieter one or one with its own sound or vibration; anything else
+  ///   throws an [ArgumentError].
   /// - [foregroundService]: with `false`, Android never shows the "connected"
   ///   notification. Without the battery exemption the connection is then
   ///   held only while the app is open, and with it closed a periodic check
@@ -376,10 +396,12 @@ abstract final class SupabaseRealtimePush {
     }
     final names = <String, String>{};
     final importance = <String, String>{};
+    final sound = <String, String>{};
+    final vibration = <String, List<int>>{};
     for (final MapEntry(:key, :value) in channels.entries) {
       final name = switch (value) {
-        String text => text,
-        PushChannel channel => channel.name,
+        final String text => text,
+        final PushChannel channel => channel.name,
         _ => throw ArgumentError.value(
           channels,
           'channels',
@@ -394,7 +416,24 @@ abstract final class SupabaseRealtimePush {
         );
       }
       names[key] = name;
-      if (value is PushChannel) importance[key] = value.importance.name;
+      if (value is! PushChannel) continue;
+      importance[key] = value.importance.name;
+      if (value.sound case final file?) sound[key] = file;
+      if (value.vibration case final pattern?) {
+        // Android waits for the 1st, 3rd… value and vibrates for the 2nd,
+        // 4th…: [500] would never vibrate.
+        final on = [for (var i = 1; i < pattern.length; i += 2) pattern[i]];
+        if (pattern.any((ms) => ms < 0) || !on.any((ms) => ms > 0)) {
+          throw ArgumentError.value(
+            channels,
+            'channels',
+            'a vibration needs an "on" value above 0 and no value below',
+          );
+        }
+        // A plain list: the codec sends an Int64List as a long[], which
+        // Android's start cannot read as a list, and fails.
+        vibration[key] = [...pattern];
+      }
     }
     if (!isSupported) return;
     await _channel.invokeMethod<void>('start', {
@@ -407,6 +446,8 @@ abstract final class SupabaseRealtimePush {
       'smallIcon': smallIcon,
       'channels': names,
       'channelImportance': importance,
+      'channelSound': sound,
+      'channelVibration': vibration,
       'foregroundService': foregroundService,
       'allowCleartext': allowCleartext,
     });

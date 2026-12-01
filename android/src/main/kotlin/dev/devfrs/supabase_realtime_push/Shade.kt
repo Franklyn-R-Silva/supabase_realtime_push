@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -72,6 +73,9 @@ internal open class Shade(private val context: Context) {
 
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
+        /** What a file in `res/raw` can be named, without its extension. */
+        private val RAW_NAME = Regex("[a-z0-9_]+")
+
         /** The RemoteInput result key: what the user typed. */
         const val KEY_REPLY_TEXT = "dev.devfrs.supabase_realtime_push.REPLY_TEXT"
 
@@ -134,7 +138,10 @@ internal open class Shade(private val context: Context) {
             NotificationChannel(id, name, importance).apply { enableVibration(true) }
         manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: context.getString(R.string.supabase_realtime_push_channel)))
         config?.channels?.forEach { (id, name) ->
-            manager.createNotificationChannel(messages(channelId(id), name, config.channelImportance[id] ?: NotificationManager.IMPORTANCE_HIGH))
+            val channel = messages(channelId(id), name, config.channelImportance[id] ?: NotificationManager.IMPORTANCE_HIGH)
+            sound(id, config)?.let { channel.setSound(it, Notification.AUDIO_ATTRIBUTES_DEFAULT) }
+            vibration(id, config)?.let(channel::setVibrationPattern)
+            manager.createNotificationChannel(channel)
         }
         if (config != null) {
             manager.notificationChannels
@@ -386,7 +393,19 @@ internal open class Shade(private val context: Context) {
             .setOnlyAlertOnce(!post.alert)
             .setSilent(!post.alert)
         // Before Android 8 the notification, not the channel, carries sound and vibration.
-        if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) {
+            var defaults = NotificationCompat.DEFAULT_ALL
+            // A default flag would play the phone's sound or vibration in place of the channel's own.
+            declared?.let { sound(it, config) }?.let {
+                builder.setSound(it)
+                defaults = defaults and NotificationCompat.DEFAULT_SOUND.inv()
+            }
+            declared?.let { vibration(it, config) }?.let {
+                builder.setVibrate(it)
+                defaults = defaults and NotificationCompat.DEFAULT_VIBRATE.inv()
+            }
+            builder.setDefaults(defaults)
+        }
         post.badge?.let { builder.setNumber(it) }
         n.progress?.let { builder.setProgress(it.max, it.value, it.indeterminate) }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
@@ -521,5 +540,37 @@ internal open class Shade(private val context: Context) {
             .takeIf { it != 0 } ?: res.getIdentifier(name, "mipmap", context.packageName)
         if (id == 0) Log.w(TAG, "small icon '$name' not found, using the app icon")
         return if (id != 0) id else context.applicationInfo.icon
+    }
+
+    /** The [channels][Config.channels] id's own sound, or null for the default, also when `res/raw` has no such file. */
+    private fun sound(id: String, config: Config): Uri? {
+        val name = config.channelSound[id] ?: return null
+        val res = context.resources
+        // A bare name only: getIdentifier also finds "raw/new_task", which the URI below would not play.
+        val raw = if (RAW_NAME.matches(name)) res.getIdentifier(name, "raw", context.packageName) else 0
+        // Not empty either: a release build that shrinks resources empties a file nobody kept, and the channel would keep that silence.
+        val found = raw != 0 && try {
+            res.openRawResource(raw).use { it.read() >= 0 }
+        } catch (e: Exception) {
+            // Resources.NotFoundException: a file only in a folder whose qualifiers this phone does not match.
+            false
+        }
+        if (!found) {
+            Log.w(TAG, "sound '$name' not found in res/raw, using the default sound")
+            return null
+        }
+        // By name, not resource id: the channel keeps this URI, and ids change from one build to the next.
+        return Uri.parse("${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/raw/$name")
+    }
+
+    /** The id's own vibration pattern, or null for the default, also for one Android would not play. */
+    private fun vibration(id: String, config: Config): LongArray? {
+        val pattern = config.channelVibration[id] ?: return null
+        // Android waits for the 1st, 3rd… value and vibrates for the 2nd, 4th…: [500] never vibrates.
+        if (pattern.any { it < 0 } || pattern.filterIndexed { i, _ -> i % 2 == 1 }.none { it > 0 }) {
+            Log.w(TAG, "vibration of channel '$id' has a negative value or no 'on' value above 0, using the default vibration")
+            return null
+        }
+        return pattern.toLongArray()
     }
 }

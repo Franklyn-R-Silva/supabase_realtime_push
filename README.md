@@ -803,6 +803,7 @@ await SupabaseRealtimePush.start(
   channels: {
     'chat': 'Chat',
     'offers': PushChannel('Offers', importance: PushImportance.low),
+    'tasks': PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400]),
   },
 );
 ```
@@ -819,6 +820,15 @@ await SupabaseRealtimePush.start(
   `channelName` one. A `PushChannel` makes it quieter:
   `PushImportance.medium` rings without popping up, `PushImportance.low`
   shows in the shade without a sound.
+- A `PushChannel` can also sound and vibrate its own way, so a new task stands
+  out from chat in a loud warehouse. `sound` names a file in your app's
+  `android/app/src/main/res/raw`, without its extension: `'new_task'` for
+  `new_task.ogg`. A name with no such file gets the phone's default sound,
+  and the device logs it. `vibration` is in milliseconds: off, on, off, on and
+  so on; one with a negative value, or no "on" value (2nd, 4th…) above 0,
+  makes `start` throw an `ArgumentError`. If your release build shrinks
+  resources, keep that file (`tools:keep="@raw/new_task"` in
+  `res/raw/keep.xml`), or the channel gets the default sound.
 - `largeIcon` is a picture beside the text, such as the sender's avatar:
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
@@ -837,9 +847,10 @@ await SupabaseRealtimePush.start(
   inside its own network. The device skips a host that is a private, loopback
   or link-local IP address.
 - Android keeps a channel's sound and importance as the user set them, and
-  the importance it was created with: raising it later does nothing, and
-  lowering it works only until the user changes that channel's settings. To
-  change it, give the channel a new id. A channel you stop declaring stays in
+  the importance, sound and vibration it was created with: raising the
+  importance later does nothing, lowering it works only until the user changes
+  that channel's settings, and a new sound or vibration is ignored. To change
+  them, give the channel a new id. A channel you stop declaring stays in
   the app's settings until a reinstall.
 - The ready-made inbox sets none of them.
 

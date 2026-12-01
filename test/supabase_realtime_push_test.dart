@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -94,6 +95,8 @@ void main() {
         'smallIcon': null,
         'channels': <String, String>{},
         'channelImportance': <String, String>{},
+        'channelSound': <String, String>{},
+        'channelVibration': <String, List<int>>{},
         'foregroundService': true,
         'allowCleartext': false,
       });
@@ -156,6 +159,49 @@ void main() {
         'news': 'medium',
         'offers': 'low',
       });
+    });
+
+    test('sends a PushChannel sound and vibration and rejects a vibration that '
+        'never vibrates', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        channels: {
+          'chat': const PushChannel('Chat'),
+          // The codec would send it as a long[], not a list.
+          'tasks': PushChannel(
+            'Tasks',
+            sound: 'new_task',
+            vibration: Int64List.fromList([0, 400, 200, 400]),
+          ),
+        },
+      );
+
+      final arguments = calls.single.arguments as Map;
+      expect(arguments['channelSound'], {'tasks': 'new_task'});
+      expect(arguments['channelVibration'], {
+        'tasks': allOf(isNot(isA<TypedData>()), [0, 400, 200, 400]),
+      });
+
+      for (final vibration in [
+        <int>[],
+        [0, 0],
+        [0, 400, -200, 400],
+        // Only waits: the 1st, 3rd… values are pauses.
+        [500],
+        [400, 0, 300],
+      ]) {
+        await expectLater(
+          SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: 'anon',
+            channels: {'tasks': PushChannel('Tasks', vibration: vibration)},
+          ),
+          throwsArgumentError,
+          reason: '$vibration',
+        );
+      }
+      expect(calls, hasLength(1));
     });
 
     test('rejects a URL that is not http or https', () async {

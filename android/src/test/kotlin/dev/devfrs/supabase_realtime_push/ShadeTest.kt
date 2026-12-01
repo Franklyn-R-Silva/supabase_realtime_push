@@ -7,7 +7,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.os.BundleCompat
@@ -25,6 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.ByteArrayOutputStream
 import java.time.Duration
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -531,6 +534,49 @@ internal class ShadeTest {
             listOf(Notification.PRIORITY_HIGH, Notification.PRIORITY_DEFAULT, Notification.PRIORITY_LOW),
             listOf("a", "b", "c").map { shown().getValue(it).priority },
         )
+    }
+
+    @Test
+    fun aChannelGetsItsOwnSoundAndVibration() {
+        val tasks = config.copy(
+            channels = mapOf("chat" to "Chat", "tasks" to "Tasks"),
+            channelSound = mapOf("tasks" to "new_task"),
+            channelVibration = mapOf("tasks" to listOf(0L, 400L, 200L, 400L)),
+        )
+
+        Shade(context).createChannels(tasks)
+
+        val channel = manager.getNotificationChannel(Shade.channelId("tasks"))
+        assertEquals(Uri.parse("android.resource://${context.packageName}/raw/new_task"), channel.sound)
+        assertEquals(Notification.AUDIO_ATTRIBUTES_DEFAULT, channel.audioAttributes)
+        assertContentEquals(longArrayOf(0, 400, 200, 400), channel.vibrationPattern)
+        assertTrue(channel.shouldVibrate())
+        val chat = manager.getNotificationChannel(Shade.channelId("chat"))
+        assertEquals(Settings.System.DEFAULT_NOTIFICATION_URI, chat.sound)
+        assertNull(chat.vibrationPattern)
+    }
+
+    @Test
+    fun aSoundOrVibrationThatCannotPlayFallsBackToTheDefault() {
+        val wrong = config.copy(
+            channels = mapOf(
+                "missing" to "Missing", "path" to "Path", "shrunk" to "Shrunk",
+                "empty" to "Empty", "negative" to "Negative", "waits" to "Waits",
+            ),
+            // shrunk.ogg is empty, as a release build that shrinks resources leaves a file nobody kept.
+            channelSound = mapOf("missing" to "no_such_sound", "path" to "raw/new_task", "shrunk" to "shrunk"),
+            // [500] only waits: the 1st, 3rd… values are pauses.
+            channelVibration = mapOf("empty" to emptyList(), "negative" to listOf(0L, 400L, -200L), "waits" to listOf(500L)),
+        )
+
+        Shade(context).createChannels(wrong)
+
+        for (id in wrong.channels.keys) {
+            val channel = manager.getNotificationChannel(Shade.channelId(id))
+            assertEquals(Settings.System.DEFAULT_NOTIFICATION_URI, channel.sound, id)
+            assertNull(channel.vibrationPattern, id)
+            assertTrue(channel.shouldVibrate(), id)
+        }
     }
 
     @Test

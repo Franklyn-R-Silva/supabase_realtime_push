@@ -22,6 +22,10 @@ internal data class Config(
     val channels: Map<String, String> = emptyMap(),
     /** A [channels] id to its `NotificationManager.IMPORTANCE_*`; a missing id is high. */
     val channelImportance: Map<String, Int> = emptyMap(),
+    /** A [channels] id to its sound's name in the app's `res/raw`; a missing id has the default sound. */
+    val channelSound: Map<String, String> = emptyMap(),
+    /** A [channels] id to its vibration pattern in milliseconds; a missing id has the default vibration. */
+    val channelVibration: Map<String, List<Long>> = emptyMap(),
     /** False: never the "connected" notification; without the exemption the service then runs only while the app is open. */
     val foregroundService: Boolean = true,
 )
@@ -94,6 +98,10 @@ internal class Store(context: Context) {
                 smallIcon = prefs.getString("smallIcon", null),
                 channels = readMap("channels") { json, id -> json.optString(id) },
                 channelImportance = readMap("channelImportance") { json, id -> json.optInt(id) },
+                channelSound = readMap("channelSound") { json, id -> json.optString(id) },
+                channelVibration = readMap("channelVibration") { json, id ->
+                    json.optJSONArray(id)?.let { pattern -> List(pattern.length()) { pattern.optLong(it) } }.orEmpty()
+                },
                 foregroundService = prefs.getBoolean("foregroundService", true),
             )
         }
@@ -109,6 +117,8 @@ internal class Store(context: Context) {
                 .putString("smallIcon", value?.smallIcon)
                 .putString("channels", value?.channels?.let { JSONObject(it).toString() })
                 .putString("channelImportance", value?.channelImportance?.let { JSONObject(it).toString() })
+                .putString("channelSound", value?.channelSound?.let { JSONObject(it).toString() })
+                .putString("channelVibration", value?.channelVibration?.let { JSONObject(it).toString() })
                 .putBoolean("foregroundService", value?.foregroundService ?: true)
                 .commit()
         }

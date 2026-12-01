@@ -284,6 +284,22 @@ internal class ServiceTest {
     }
 
     @Test
+    fun startKeepsEachChannelsSoundAndVibration() {
+        SupabaseRealtimePushPlugin().also { it.context = context }.call(
+            "start",
+            mapOf(
+                "supabaseUrl" to "https://x.supabase.co", "publishableKey" to "key", "snapshotFunction" to "snap", "foregroundService" to false,
+                "channels" to mapOf("tasks" to "Tasks"), "channelSound" to mapOf("tasks" to "new_task"),
+                // What Dart's codec sends: an Integer, or a Long past 32 bits.
+                "channelVibration" to mapOf("tasks" to listOf(0, 400, 5_000_000_000L)),
+            ),
+        )
+
+        assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
+        assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
+    }
+
+    @Test
     fun aFailedReportIsLoggedOnceAndLeavesTheShadeAndTheLastErrorAlone() {
         running(foregroundService = false)
         val reports = mutableListOf<JSONObject>()
