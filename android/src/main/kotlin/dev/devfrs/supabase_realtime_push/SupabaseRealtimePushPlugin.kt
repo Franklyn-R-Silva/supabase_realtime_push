@@ -151,9 +151,9 @@ class SupabaseRealtimePushPlugin :
             publishableKey = text("publishableKey") ?: return bad("publishableKey is required"),
             snapshotFunction = text("snapshotFunction")?.takeIf { FUNCTION_NAME.matches(it) }
                 ?: return bad("snapshotFunction must be a plain SQL function name"),
-            channelName = text("channelName") ?: return bad("channelName is required"),
-            connectedTitle = text("connectedTitle") ?: return bad("connectedTitle is required"),
-            connectedText = text("connectedText") ?: return bad("connectedText is required"),
+            channelName = text("channelName"),
+            connectedTitle = text("connectedTitle"),
+            connectedText = text("connectedText"),
             smallIcon = text("smallIcon"),
             channels = call.argument<Map<String, String>>("channels").orEmpty()
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },

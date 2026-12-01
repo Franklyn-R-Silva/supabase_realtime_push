@@ -101,14 +101,14 @@ internal open class Shade(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         fun messages(id: String, name: String) =
             NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) }
-        manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: appLabel()))
+        manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: context.getString(R.string.supabase_realtime_push_channel)))
         config?.channels?.forEach { (id, name) -> manager.createNotificationChannel(messages(channelId(id), name)) }
         if (config != null) {
             manager.notificationChannels
                 .filter { it.id.startsWith("$MESSAGES_CHANNEL.") && it.id.removePrefix("$MESSAGES_CHANNEL.") !in config.channels }
                 .forEach { manager.deleteNotificationChannel(it.id) }
         }
-        val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: appLabel(), NotificationManager.IMPORTANCE_LOW)
+        val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: context.getString(R.string.supabase_realtime_push_connected_title), NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
         manager.createNotificationChannel(connection)
     }
@@ -126,8 +126,8 @@ internal open class Shade(private val context: Context) {
     fun connectedNotification(config: Config?): Notification =
         NotificationCompat.Builder(context, CONNECTION_CHANNEL)
             .setSmallIcon(smallIcon(config))
-            .setContentTitle(config?.connectedTitle ?: appLabel())
-            .setContentText(config?.connectedText)
+            .setContentTitle(config?.connectedTitle ?: context.getString(R.string.supabase_realtime_push_connected_title))
+            .setContentText(config?.connectedText ?: context.getString(R.string.supabase_realtime_push_connected_text))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setShowWhen(false)
@@ -330,6 +330,4 @@ internal open class Shade(private val context: Context) {
         if (id == 0) Log.w(TAG, "small icon '$name' not found, using the app icon")
         return if (id != 0) id else context.applicationInfo.icon
     }
-
-    private fun appLabel(): String = context.applicationInfo.loadLabel(context.packageManager).toString()
 }
