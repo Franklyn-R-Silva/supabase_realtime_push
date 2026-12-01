@@ -966,7 +966,8 @@ testWidgets('shows the unread count', (tester) async {
   `notificationsEnabled`, `ignoringBatteryOptimizations`, `launchTap`,
   `lastSnapshot`. `start` and `stop` change `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
-  does. A tap while nothing listens to `taps` becomes the next `launchTap`.
+  does: a snapshot also clears `lastError`, and a tap while nothing listens to
+  `taps` becomes the next `launchTap`.
 - The package calls it on Android only, the platform `flutter test` runs as
   unless a test sets `debugDefaultTargetPlatformOverride`.
 

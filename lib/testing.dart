@@ -53,7 +53,8 @@ class FakeSupabaseRealtimePush {
   /// `stopped`, or `unregistered` with `forgetDevice`.
   PushStatus status = PushStatus.unregistered;
 
-  /// What [SupabaseRealtimePush.lastError] returns.
+  /// What [SupabaseRealtimePush.lastError] returns, `null` again after
+  /// [emitSnapshot], as on Android.
   PushError? lastError;
 
   /// What [SupabaseRealtimePush.areNotificationsEnabled] and
@@ -71,9 +72,10 @@ class FakeSupabaseRealtimePush {
   PushSnapshot? lastSnapshot;
 
   /// Sends [snapshot] to [SupabaseRealtimePush.snapshots], as the service does
-  /// after it applies one, and keeps it as [lastSnapshot].
+  /// after it applies one, keeps it as [lastSnapshot] and clears [lastError].
   Future<void> emitSnapshot(PushSnapshot snapshot) async {
     lastSnapshot = snapshot;
+    lastError = null;
     await _fromAndroid('snapshot', _snapshotMap(snapshot));
   }
 

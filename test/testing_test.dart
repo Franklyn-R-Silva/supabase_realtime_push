@@ -52,6 +52,10 @@ void main() {
       push.lastError = PushError(reason: 'join refused', at: DateTime(2026));
       final error = await SupabaseRealtimePush.lastError();
       expect([error?.reason, error?.at], ['join refused', DateTime(2026)]);
+
+      // A snapshot that works clears it, as on Android.
+      await push.emitSnapshot(const PushSnapshot());
+      expect(await SupabaseRealtimePush.lastError(), isNull);
     },
     'setFocus': () async {
       await SupabaseRealtimePush.setFocus('chat:42');
