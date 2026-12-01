@@ -213,7 +213,8 @@ create index if not exists realtime_push_notifications_unread
   on public.realtime_push_notifications (user_id, key, id desc)
   where read_at is null;
 
--- Users read their own rows; every write goes through the functions below.
+-- Users read their own rows, once due (an app listing its inbox must not show
+-- a reminder early); every write goes through the functions below.
 alter table public.realtime_push_notifications enable row level security;
 revoke all on table public.realtime_push_notifications from public, anon, authenticated;
 grant select on table public.realtime_push_notifications to authenticated;
@@ -221,7 +222,7 @@ grant select on table public.realtime_push_notifications to authenticated;
 drop policy if exists realtime_push_notifications_own on public.realtime_push_notifications;
 create policy realtime_push_notifications_own on public.realtime_push_notifications
   for select to authenticated
-  using (user_id = (select auth.uid()));
+  using (user_id = (select auth.uid()) and (send_at is null or send_at <= now()));
 
 -- With one more argument, create or replace would add an overload, and every
 -- call that leaves out the defaults would be ambiguous: the old ones go first.

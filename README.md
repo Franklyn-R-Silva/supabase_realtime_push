@@ -384,8 +384,8 @@ select realtime_push_send('9f3c…'::uuid, 'appointment:7', 'Dentist at 9:00', '
 select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()');
 ```
 
-The app's own reads of `realtime_push_notifications` see it before then:
-filter on `send_at` there.
+The app's own `select` on `realtime_push_notifications` does not see it
+before then either, so an inbox screen cannot show it early.
 
 From any backend, over HTTP, with a secret key (`sb_secret_…`):
 

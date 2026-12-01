@@ -3,12 +3,13 @@
 ## 0.2.0 - Unreleased
 
 - Scheduled notifications: `realtime_push_send` and `realtime_push_send_many`
-  take a `p_send_at`. Until then the inbox leaves the row out of the snapshot
-  and the badge, an older one of the same key stays, and marking read leaves
-  it alone. `realtime_push_signal_due()`, run every minute by a `pg_cron` job
-  (README §5), wakes the phones when it is due; without it they show it at
-  their next periodic check. Calls without it work as before. If you never
-  replaced them, `drop function public.realtime_push_snapshot_for(uuid);` and
+  take a `p_send_at`. Until then the inbox leaves the row out of the snapshot,
+  the badge and the app's own `select` on the table, an older one of the same
+  key stays, and marking read leaves it alone. `realtime_push_signal_due()`,
+  run every minute by a `pg_cron` job (README §5), wakes the phones when it is
+  due; without it they show it at their next periodic check. Calls without it
+  work as before. If you never replaced them,
+  `drop function public.realtime_push_snapshot_for(uuid);` and
   `drop function public.realtime_push_read_for(uuid, text);` first, since the
   script keeps existing ones. Run the script again to get it.
 - `realtime_push_send_many(p_users, ...)` sends one notification to many

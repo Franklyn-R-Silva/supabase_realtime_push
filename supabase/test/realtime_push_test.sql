@@ -101,6 +101,10 @@ values (md5('alice')::uuid), (md5('bob')::uuid), (md5('carol')::uuid), (md5('dav
 \ir ../realtime_push.sql
 
 \echo '== an install of 0.1.0 gets expires_at and send_at, and its 6-argument realtime_push_send is replaced'
+-- Their select policy, without send_at, which the script replaces.
+drop policy realtime_push_notifications_own on public.realtime_push_notifications;
+create policy realtime_push_notifications_own on public.realtime_push_notifications
+  for select to authenticated using (user_id = (select auth.uid()));
 alter table public.realtime_push_notifications drop column expires_at, drop column send_at;
 drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
 drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
@@ -111,6 +115,10 @@ returns bigint language sql as $$ select null::bigint $$;
 \ir ../realtime_push.sql
 
 \echo '== an install from before send_at gets the column, and its 7-argument send and send_many are replaced'
+-- Their select policy, without send_at, which the script replaces.
+drop policy realtime_push_notifications_own on public.realtime_push_notifications;
+create policy realtime_push_notifications_own on public.realtime_push_notifications
+  for select to authenticated using (user_id = (select auth.uid()));
 alter table public.realtime_push_notifications drop column send_at;
 drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
 drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
@@ -619,6 +627,10 @@ begin
          format('only the due row, which the newer row of its key does not hide before it is due, got %s', v);
   assert public.realtime_push_snapshot_for(md5('carol')::uuid) = '{"badge": 0, "more": 0, "notifications": []}'::jsonb,
          'send_many waits too';
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  assert (select array_agg(id) from public.realtime_push_notifications) = array[v_booked],
+         'alice''s select on the table shows her due row, not the ones not due yet';
+  perform test.act_as('postgres');
 
   -- Reading now would cancel what the user has not seen yet.
   perform test.act_as('authenticated', md5('alice')::uuid);
@@ -658,6 +670,11 @@ begin
      and (v #>> '{notifications,1,time}')::bigint = v_due and (v #>> '{notifications,0,time}')::bigint = v_due,
          format('the scheduled row replaces the older one of its key, with its due time as time, got %s', v);
   assert (v ->> 'badge')::int = 3, format('the badge counts both rows of appt and pay, got %s', v);
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  assert (select count(*) from public.realtime_push_notifications) = 4
+     and exists (select 1 from public.realtime_push_notifications where id = v_soon),
+         'once due, her select shows all four';
+  perform test.act_as('postgres');
 
   update public.realtime_push_notifications set send_at = now() - interval '2 minutes' where send_at is not null;
   truncate realtime.sent;
