@@ -1146,7 +1146,8 @@ begin
   -- Every field of contract section 3, of the right type, or null when optional.
   perform test.expect_check(test.entries(
     ok || '{"body": "b", "silent": true, "reply": true, "markRead": true, "channel": "c",
-            "largeIcon": "https://example.com/a.png", "time": 1, "expiresAt": 2, "lockScreen": "redacted",
+            "largeIcon": "https://example.com/a.png", "image": "https://example.com/map.png",
+            "time": 1, "expiresAt": 2, "lockScreen": "redacted",
             "publicTitle": "New message", "data": {"route": "/"}}',
     '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "data": null}'), '{}');
 
@@ -1165,6 +1166,8 @@ begin
                             array['a: unknown key "largeicon": ignored']);
   perform test.expect_check(test.entries(ok || '{"largeIcon": "http://example.com/a.png"}'),
                             array['a: largeIcon is not https://: ignored']);
+  perform test.expect_check(test.entries(ok || '{"image": "http://example.com/map.png"}'),
+                            array['a: image is not https://: ignored']);
   perform test.expect_check(test.entries(ok || jsonb_build_object('data', jsonb_build_object('x', repeat('x', 4096)))),
                             array['a: data is over 4 KB: entry skipped']);
   perform test.expect_check(test.entries(ok || '{"lockScreen": "secret"}'),
