@@ -108,6 +108,15 @@
   returns null. Run the script again to get it.
 - README: a `pg_cron` job that deletes devices unseen for 90 days, which
   nothing else cleans up for users who never register again.
+- Security: `start` refuses a secret key (`sb_secret_…`) or a `service_role`
+  JWT as `publishableKey`, with an `ArgumentError` (`bad_arguments` on the
+  Android side). Such a key bypasses RLS, and it was shipped in the APK,
+  backed up with the app's settings and sent in the WebSocket URL.
+- Security: `start` takes an `http://` URL only for local development
+  (`localhost`, `127.0.0.1`, `::1`, `10.0.2.2`). Over cleartext anyone on the
+  network read the device secret, every notification and the topic. Use
+  `https://`, or the new, insecure `allowCleartext: true`. A self-hosted
+  server on the LAN reached over `http` now fails until one of the two.
 - Without the battery exemption, when Android refuses the foreground (the
   periodic check or a restart after the app was killed), the service now
   stays started until its snapshot read ends. It stopped at once, and
