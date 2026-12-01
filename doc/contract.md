@@ -395,6 +395,7 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
   is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
   the phone's clock, and the repost times out when the original would have.
+  One that expired while the reply was in flight is removed, not reposted.
   This stays until the snapshot changes or removes that notification, or it
   expires. Android
   cannot put the text back in the field. Nothing is retried on its

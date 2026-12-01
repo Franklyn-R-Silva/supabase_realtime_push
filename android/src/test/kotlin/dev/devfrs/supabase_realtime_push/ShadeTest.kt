@@ -194,6 +194,24 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aReplyThatFailsAfterTheExpiryRemovesTheNotification() {
+        // The server's clock is an hour ahead; the entry expires a minute from now.
+        val hour = 3_600_000L
+        val chat = SnapshotNotification("chat", 1, "Ana", "Code 4821", false, null, reply = true, expiresAt = System.currentTimeMillis() + hour + 60_000)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat), clockOffset = hour), config)
+        val replied = repliedTo(shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent)!!
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
+        shade.replyFailed(replied, "on my way", config)
+        assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(31))
+        shade.replyFailed(replied, "on my way", config)
+        assertNull(shown()["chat"])
+    }
+
+    @Test
     fun postsNothingOnceStopped() {
         store.status = Store.STOPPED
         Shade(context).apply(n("a"))

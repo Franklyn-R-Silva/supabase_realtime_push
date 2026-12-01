@@ -194,10 +194,16 @@ internal open class Shade(private val context: Context) {
      * The reply typed under [n] did not reach the server. Posted again, alerting, with "Not sent"
      * in the header, the text under it and the Reply action to try again. Posted even if a
      * snapshot removed [n] meanwhile: the next snapshot takes it away, the text is not lost silently.
+     * Not if [n] expired meanwhile: it is removed, as reconciling does.
      */
     fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
         if (store.status != Store.RUNNING) return
+        // On the phone's clock, as the Reply intent keeps it. Reposted, it would alert and vanish at once.
+        if ((n.expiresAt ?: Long.MAX_VALUE) <= System.currentTimeMillis()) {
+            manager.cancel(n.id, NOTIFICATION_ID)
+            return
+        }
         // The badge rides on one notification, and a snapshot may have moved it while the reply was in flight: keep what shows now.
         val badge = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == n.id }
             ?.notification?.number?.takeIf { it > 0 }
