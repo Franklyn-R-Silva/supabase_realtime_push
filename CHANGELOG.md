@@ -2,6 +2,18 @@
 
 ## 0.2.0 - Unreleased
 
+- A `publishableKey` with spaces or a newline around it, as read from a file
+  or remote config, is sent trimmed; it failed every snapshot read, and with
+  the service not running it crashed the app at each watch. A key with any
+  other character outside printable ASCII throws an `ArgumentError`. A key
+  saved that way by an older version is now `lastError`
+  `snapshot failed: IllegalArgumentException`: call `start` again.
+- A `supabaseUrl` Android cannot parse, such as `https://x.supabase.co:70000`,
+  makes `start` throw a `PlatformException` with code `bad_arguments`; it was
+  saved and crashed the app on every launch and boot. One saved by an older
+  version no longer crashes: the connection fails with
+  `socket failed: IllegalArgumentException` until `start` runs again with a
+  valid URL.
 - A channel's own sound and vibration:
   `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
   plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,

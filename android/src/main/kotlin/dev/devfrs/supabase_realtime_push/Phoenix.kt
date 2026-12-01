@@ -166,8 +166,15 @@ internal class PhoenixSocket(
         val current = ++generation
         this.topic = topic
         this.accessToken = accessToken
+        val request = try {
+            Request.Builder().url(url).build()
+        } catch (e: IllegalArgumentException) {
+            // A URL saved before start checked it (port 70000, say). A retry will not fix it, but it must not crash.
+            handler.post { if (current == generation) listener.onDropped("socket failed: ${e.javaClass.simpleName}", 0L, refused = true) }
+            return
+        }
         socket = factory.newWebSocket(
-            Request.Builder().url(url).build(),
+            request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     handler.post { if (current == generation) join() }

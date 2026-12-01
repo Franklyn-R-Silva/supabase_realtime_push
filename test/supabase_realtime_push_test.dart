@@ -228,6 +228,41 @@ void main() {
       );
     });
 
+    test('sends the key trimmed, as read from a file', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: ' sb_publishable_abc\n',
+      );
+
+      expect(
+        (calls.single.arguments as Map)['publishableKey'],
+        'sb_publishable_abc',
+      );
+    });
+
+    test(
+      'refuses a key Android cannot send as a header, never echoing it',
+      () async {
+        for (final key in ['sb_publishable_a\nb', 'sb_publishable_é']) {
+          await expectLater(
+            SupabaseRealtimePush.start(
+              supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+              publishableKey: key,
+            ),
+            throwsA(
+              isA<ArgumentError>().having(
+                (e) => e.toString(),
+                'message',
+                isNot(contains('sb_publishable_')),
+              ),
+            ),
+            reason: key,
+          );
+        }
+        expect(calls, isEmpty);
+      },
+    );
+
     // Built here: a JWT literal in the repo trips the secret scanner.
     String part(String json) =>
         base64Url.encode(utf8.encode(json)).replaceAll('=', '');

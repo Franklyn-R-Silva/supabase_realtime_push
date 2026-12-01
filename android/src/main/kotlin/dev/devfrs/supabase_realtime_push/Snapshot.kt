@@ -195,9 +195,9 @@ internal fun failureReason(response: Response): String {
 /** Blocking: call it off the main thread. Never put the response body in a log. */
 internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Credentials): SnapshotResult {
     val body = JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret)
-    val request = rpcRequest(config, config.snapshotFunction, body)
     return try {
-        client.newCall(request).execute().use { response ->
+        // Built in here: a URL or key OkHttp refuses throws IllegalArgumentException, a failure and not a crash.
+        client.newCall(rpcRequest(config, config.snapshotFunction, body)).execute().use { response ->
             if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response), Phoenix.snapshotRetryable(response.code))
             val source = response.body?.source()
             // request() is true only when more than the limit is there; otherwise the whole body is buffered.

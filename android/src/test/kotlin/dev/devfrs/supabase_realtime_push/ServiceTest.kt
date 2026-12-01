@@ -227,6 +227,41 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aKeyOkHttpCannotSendIsTheLastErrorNotACrash() {
+        running(foregroundService = false)
+        // Saved by a version that did not trim it: OkHttp refuses a newline in a header.
+        store.config = store.config!!.copy(publishableKey = "key\n")
+
+        RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[]}"""))
+
+        assertEquals("snapshot failed: IllegalArgumentException", store.lastError()?.reason)
+    }
+
+    @Test
+    fun startRefusesAUrlOkHttpCannotParse() {
+        var code: String? = null
+        SupabaseRealtimePushPlugin().also { it.context = context }.onMethodCall(
+            MethodCall("start", mapOf("supabaseUrl" to "https://abc.supabase.co:70000", "publishableKey" to "key", "snapshotFunction" to "snap")),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    fail("started")
+                }
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                    code = errorCode
+                }
+
+                override fun notImplemented() {
+                    fail("start not implemented")
+                }
+            },
+        )
+
+        assertEquals("bad_arguments", code)
+        assertNull(store.config)
+    }
+
+    @Test
     fun aFailedSnapshotIsTheLastErrorUntilOneWorks() {
         running(foregroundService = false)
 
