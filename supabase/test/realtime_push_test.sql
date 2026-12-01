@@ -625,6 +625,31 @@ begin
 end
 $$;
 
+\echo '== an infinite expires_at or send_at does not fail the snapshot'
+do $$
+declare
+  v_time bigint := (extract(epoch from now()) * 1000)::bigint;
+  v      jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'hi');
+  perform public.realtime_push_send(md5('alice')::uuid, 'offer', 'No end date', p_expires_at => 'infinity');
+  perform public.realtime_push_send_many(array[md5('alice')::uuid], 'gone', 'Already over', p_expires_at => '-infinity');
+  perform public.realtime_push_send(md5('alice')::uuid, 'late', 'Due since ever', p_send_at => '-infinity');
+  perform public.realtime_push_send(md5('alice')::uuid, 'never', 'Never due', p_send_at => 'infinity');
+  perform test.act_as('postgres');
+
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].id') = '["late", "offer", "chat:42"]'::jsonb
+     and (v ->> 'badge')::int = 3,
+         format('expires_at infinity is kept, -infinity left out; send_at -infinity is due, infinity never; got %s', v);
+  assert v #> '{notifications,1,expiresAt}' = 'null'::jsonb, format('''infinity'' never expires, got %s', v);
+  assert (v #>> '{notifications,0,time}')::bigint = v_time,
+         format('send_at ''-infinity'' takes the time the row was written, got %s', v);
+end
+$$;
+
 \echo '== a row not due yet is in neither the snapshot nor the badge, signals nobody, and is signalled once due'
 do $$
 declare
@@ -757,6 +782,64 @@ begin
   truncate realtime.sent;
   delete from public.realtime_push_notifications where read_at is not null;
   assert (select count(*) from realtime.sent) = 0, 'trimming read rows wakes nobody';
+end
+$$;
+
+\echo '== deleting an expired or not yet due row signals nobody, deleting live unread rows signals once'
+do $$
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Your code', p_expires_at => now() - interval '1 second');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appt', 'Dentist at 9:00', p_send_at => now() + interval '1 hour');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'one');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'two');
+  perform test.act_as('postgres');
+
+  truncate realtime.sent;
+  delete from public.realtime_push_notifications where key = 'code';
+  assert not exists (select 1 from realtime.sent), 'deleting an expired unread row signals nobody';
+  delete from public.realtime_push_notifications where key = 'appt';
+  assert not exists (select 1 from realtime.sent), 'nor does deleting one not due yet';
+  delete from public.realtime_push_notifications where key = 'chat:42';
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'deleting two live unread rows signals each of alice''s devices once';
+end
+$$;
+
+\echo '== the README''s trim deletes old read and expired rows, but not one hiding an older unread row, and wakes nobody'
+do $$
+declare
+  v_before jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'old', 'Read long ago');
+  perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Your code', p_expires_at => now() - interval '31 days');
+  perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Being prepared');
+  perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Driver arriving',
+                                    p_expires_at => now() - interval '31 days');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'hi');
+  perform test.act_as('postgres');
+  update public.realtime_push_notifications set read_at = now() - interval '31 days' where key = 'old';
+  v_before := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  truncate realtime.sent;
+
+  -- Verbatim from README.md, "5. Send a notification": keep the two in sync.
+  delete from public.realtime_push_notifications n
+   where n.read_at < now() - interval '30 days'
+      or (n.expires_at < now() - interval '30 days'
+          -- Not while it hides an older unread row of its key, which would come back.
+          and not exists (select 1 from public.realtime_push_notifications o
+                           where o.user_id = n.user_id and o.key = n.key
+                             and o.id < n.id and o.read_at is null));
+
+  assert (select array_agg(title order by id) from public.realtime_push_notifications)
+         = array['Being prepared', 'Driver arriving', 'Ana'],
+         'the old read row and the old expired one go; the one hiding Being prepared stays';
+  assert public.realtime_push_snapshot_for(md5('alice')::uuid) = v_before, 'the snapshot is the same';
+  assert not exists (select 1 from realtime.sent), 'and nobody is signalled';
 end
 $$;
 

@@ -62,10 +62,9 @@
 --   - "Mark as read" from the notification: the inbox offers it. With your
 --     own data, add 'markRead', true and replace realtime_push_read_for (it
 --     gets the user id and the notification id) the same way.
---   - Read rows stay, so an app can show its history. Trim them on a
---     schedule, for example with pg_cron:
---       delete from public.realtime_push_notifications
---        where read_at < now() - interval '30 days';
+--   - Read rows stay, so an app can show its history, and so do expired
+--     ones. Trim them on a schedule with the delete in README "5. Send a
+--     notification", which wakes no phone.
 --   - Which phones will miss notifications, and why (as service_role, or in
 --     the SQL editor):
 --       select * from public.realtime_push_device_health where problem is not null;
@@ -204,7 +203,7 @@ create table if not exists public.realtime_push_notifications (
 
 -- When the notification stops being true (a sign-in code, an offer that
 -- ends): the snapshot leaves it out from then on, and the phone removes it by
--- itself. Null never expires.
+-- itself. Null and 'infinity' never expire.
 alter table public.realtime_push_notifications
   add column if not exists expires_at timestamptz;
 
@@ -401,7 +400,9 @@ begin
                     'data', s.data,
                     -- A scheduled one happened when it became due.
                     'time', (extract(epoch from greatest(s.created_at, s.send_at)) * 1000)::bigint,
-                    'expiresAt', (extract(epoch from s.expires_at) * 1000)::bigint,
+                    -- 'infinity' never expires, and its cast to bigint would fail every snapshot.
+                    'expiresAt', case when isfinite(s.expires_at)
+                                      then (extract(epoch from s.expires_at) * 1000)::bigint end,
                     'markRead', true
                   ) order by s.id desc)
              from shown s),
@@ -652,9 +653,11 @@ $$;
 
 -- One signal per statement, not per row: marking ten rows read sends one.
 -- Inserts and updates can change the snapshot, and so can deleting an unread
--- row. Deleting rows already read changes nothing, so a nightly trim of the
--- inbox wakes no phone. Neither does inserting rows not due yet:
--- realtime_push_signal_due signals them then.
+-- row that is due and has not expired. Deleting a row read, expired or not
+-- due yet does not (the README's trim keeps an expired one that hides an
+-- older row of its key), so a nightly trim of the inbox wakes no phone.
+-- Neither does inserting rows not due yet: realtime_push_signal_due signals
+-- them then.
 create or replace function public.realtime_push_notifications_changed()
 returns trigger
 language plpgsql
@@ -666,6 +669,8 @@ begin
     select distinct c.user_id from changed c
      where case tg_op
              when 'DELETE' then c.read_at is null
+                                and (c.send_at is null or c.send_at <= now())
+                                and (c.expires_at is null or c.expires_at > now())
              when 'INSERT' then c.send_at is null or c.send_at <= now()
              else true
            end

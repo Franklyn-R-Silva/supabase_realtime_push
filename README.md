@@ -531,12 +531,19 @@ await supabase.rpc('realtime_push_send_test');
 With the app open it shows in a second or two. With the screen off it can take
 minutes (see [Battery](#battery-and-the-connected-notification)).
 
-Read rows stay so the app can show a history. Trim them on a schedule, for
-example with `pg_cron`:
+Read rows stay so the app can show a history, and so do expired ones, which
+nobody reads. Trim them on a schedule, for example with `pg_cron`. Deleting a
+row that is read, expired or not due yet changes no snapshot, so this wakes
+no phone:
 
 ```sql
-delete from public.realtime_push_notifications
- where read_at < now() - interval '30 days';
+delete from public.realtime_push_notifications n
+ where n.read_at < now() - interval '30 days'
+    or (n.expires_at < now() - interval '30 days'
+        -- Not while it hides an older unread row of its key, which would come back.
+        and not exists (select 1 from public.realtime_push_notifications o
+                         where o.user_id = n.user_id and o.key = n.key
+                           and o.id < n.id and o.read_at is null));
 ```
 
 Devices go stale too: an app that was uninstalled, or a phone that was reset
