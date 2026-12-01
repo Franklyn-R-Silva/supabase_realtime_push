@@ -406,8 +406,9 @@ begin
   end if;
 
   -- null means "unknown device" and stops the service for good; a replaced
-  -- snapshot_for that finds no rows must mean an empty shade instead.
-  return coalesce(public.realtime_push_snapshot_for(v_user), '{"notifications": []}'::jsonb);
+  -- snapshot_for that finds no rows must mean an empty shade instead. So must
+  -- a JSON null (a jsonb column holding null): PostgREST sends it as null too.
+  return coalesce(nullif(public.realtime_push_snapshot_for(v_user), 'null'::jsonb), '{"notifications": []}'::jsonb);
 end;
 $$;
 
