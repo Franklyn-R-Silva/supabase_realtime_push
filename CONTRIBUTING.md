@@ -66,11 +66,15 @@ the example app, against a real project, before tagging:
    ```
 
 3. The tag runs [`release.yaml`](.github/workflows/release.yaml): analyze and
-   tests, a check that the tag matches `pubspec.yaml`, the upload to pub.dev,
-   then the GitHub Release with the CHANGELOG section. pub.dev only accepts the
-   upload from this repository, for a `v{{version}}` tag, from the `pub.dev`
-   environment, which only `v*` tags can use. Its OIDC token lives for the
-   run, so no publish secret is stored.
+   the Dart tests, the Kotlin tests and lint
+   ([`android.yaml`](.github/workflows/android.yaml)), the SQL tests
+   ([`sql.yaml`](.github/workflows/sql.yaml)), and a check that the tag matches
+   `pubspec.yaml` and that step 1's README line and dated CHANGELOG heading name
+   that version. Only when all of them pass does it upload to pub.dev, then
+   create the GitHub Release with the CHANGELOG section. pub.dev only accepts
+   the upload from this repository, for a `v{{version}}` tag, from the
+   `pub.dev` environment, which only `v*` tags can use. Its OIDC token lives
+   for the run, so no publish secret is stored.
 
 ## Commits and PR titles
 

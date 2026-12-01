@@ -13,12 +13,16 @@ on:
       - android/**
       - example/android/**
       - .github/workflows/android.yaml
+  # release.yaml runs it on every version tag, path filter or not.
+  workflow_call:
 
 permissions:
   contents: read
 
+# Called from release.yaml, github.workflow is the caller's name: the prefix
+# keeps this group apart from the other workflow it calls.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The example APK, then the JVM tests and lint of the Kotlin side. Gradle runs
