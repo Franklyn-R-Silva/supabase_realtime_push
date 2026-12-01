@@ -89,6 +89,18 @@ internal class ShadeTest {
     }
 
     @Test
+    fun anExpiringEntryTimesOutOnTheServersClock() {
+        // The server's clock is an hour ahead of the phone's; the entry expires a minute from the server's now.
+        val hour = 3_600_000L
+        val expiresAt = System.currentTimeMillis() + hour + 60_000
+        Shade(context).apply(Snapshot(null, listOf(n("a").copy(expiresAt = expiresAt), n("b")), clockOffset = hour), config)
+
+        val timeout = shown().getValue("a").timeoutAfter
+        assertTrue(timeout in 50_000L..60_000L, "$timeout")
+        assertEquals(0L, shown().getValue("b").timeoutAfter)
+    }
+
+    @Test
     fun offersMarkAsReadOnlyWhenTheSnapshotAsks() {
         Shade(context).apply(n("a").copy(markRead = true), n("b"))
 
