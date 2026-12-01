@@ -2,6 +2,7 @@ name: 🐛 Bug report
 description: A notification that did not arrive, arrived twice, or never went away
 title: "[Bug]: "
 labels: ["bug"]
+type: Bug
 assignees: ["Franklyn-R-Silva"]
 body:
   - type: markdown
