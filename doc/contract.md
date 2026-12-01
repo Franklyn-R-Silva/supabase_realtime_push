@@ -372,7 +372,9 @@ it for good, even once read. A key whose newest due row was read or has
 expired is left out, and a row that expires before it is due is never
 shown. An older row of an expired key does not come back; one of a read key
 only as below. Newest first, at most 20; `badge` counts the unread rows that
-are due, have not expired and are not left out as below, of the keys left. It sets
+are due, have not expired and are not left out as below, of the keys left,
+except a scheduled row that a newer row of its key replaced while it waited:
+it was never shown. It sets
 `markRead` and never sets `reply`, `actions`, `channel`, `largeIcon`, `image`
 or `lockScreen`.
 

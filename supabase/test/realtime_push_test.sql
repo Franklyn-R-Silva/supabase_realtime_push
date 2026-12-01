@@ -808,6 +808,40 @@ begin
 end
 $$;
 
+\echo '== the badge leaves out a scheduled row that a newer row of its key replaced while it waited'
+do $$
+declare
+  v jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  -- 8:00: the reminder for 9:00, a newer row of its key, and a bill for 9:00.
+  perform public.realtime_push_send(md5('alice')::uuid, 'appointment:7', 'Dentist at 9:00',
+                                    p_send_at => now() + interval '1 hour');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appointment:7', 'Moved to 10:30');
+  perform public.realtime_push_send(md5('alice')::uuid, 'pay', 'Payment due today', p_send_at => now() + interval '1 hour');
+  perform test.act_as('postgres');
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert v #>> '{notifications,0,title}' = 'Moved to 10:30' and (v ->> 'badge')::int = 1,
+         format('before 9:00 only the newer row counts, got %s', v);
+
+  -- 9:00: the rows were written an hour ago, and the scheduled ones are due.
+  update public.realtime_push_notifications
+     set created_at = created_at - interval '1 hour', send_at = send_at - interval '1 hour 30 seconds';
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].title') = '["Payment due today", "Moved to 10:30"]'::jsonb
+     and (v ->> 'badge')::int = 2,
+         format('the replaced reminder, never shown, does not raise the badge; the bill does, got %s', v);
+
+  -- A newer row of the bill's key, after the bill was shown: like a chat, both count.
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'pay', 'Still due today');
+  perform test.act_as('postgres');
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert (v ->> 'badge')::int = 3, format('a scheduled row that was shown still counts, got %s', v);
+end
+$$;
+
 \echo '== mark_read clears a key, for its owner only, with one signal'
 do $$
 declare
