@@ -199,9 +199,16 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
             // restart, the watch). A background service would be stopped within a minute anyway.
             // The status stays running: the next app launch starts it again.
             Log.w(TAG, "foreground not allowed from the background: waiting for the app to open")
-            // Until then the watch reads the snapshot without the service.
-            thread(name = "supabase-realtime-push-watch") { readWithoutService(applicationContext) }
-            stopSelf()
+            // Until then the watch reads the snapshot without the service, kept started for the
+            // read: a cached process is frozen on Android 14+, read half done.
+            thread(name = "supabase-realtime-push-watch") {
+                try {
+                    readWithoutService(applicationContext)
+                } finally {
+                    // Does nothing once a later start came in (the app opened, say): that one keeps the service.
+                    stopSelf(startId)
+                }
+            }
             return START_NOT_STICKY
         }
         stopped = false

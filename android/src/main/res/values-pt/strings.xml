@@ -3,4 +3,7 @@
     <string name="supabase_realtime_push_reply">Responder</string>
     <string name="supabase_realtime_push_reply_failed">Não enviada</string>
     <string name="supabase_realtime_push_mark_read">Marcar como lida</string>
+    <string name="supabase_realtime_push_channel">Notificações</string>
+    <string name="supabase_realtime_push_connected_title">Conectado</string>
+    <string name="supabase_realtime_push_connected_text">Aguardando novas notificações</string>
 </resources>
