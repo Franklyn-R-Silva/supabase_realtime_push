@@ -3,7 +3,6 @@ package dev.devfrs.supabase_realtime_push
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -103,7 +102,8 @@ internal object Phoenix {
  * that thread.
  */
 internal class PhoenixSocket(
-    private val client: OkHttpClient,
+    // OkHttpClient in the service; the tests pass a fake that records the frames.
+    private val factory: WebSocket.Factory,
     private val handler: Handler,
     private val listener: Listener,
 ) {
@@ -151,7 +151,7 @@ internal class PhoenixSocket(
         val current = ++generation
         this.topic = topic
         this.accessToken = accessToken
-        socket = client.newWebSocket(
+        socket = factory.newWebSocket(
             Request.Builder().url(url).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
