@@ -1,5 +1,6 @@
 package dev.devfrs.supabase_realtime_push
 
+import okhttp3.Headers
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -7,6 +8,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -147,6 +149,22 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsExpiresAtOnlyFromANumber() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "expiresAt": 1796054400000},
+              {"id": "b", "revision": 1, "title": "T", "expiresAt": "1796054400000"},
+              {"id": "c", "revision": 1, "title": "T", "expiresAt": null},
+              {"id": "d", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf(1796054400000L, null, null, null), snapshot.notifications.map { it.expiresAt })
+    }
+
+    @Test
     fun optionalFieldsHaveDefaults() {
         val snapshot = parseSnapshot("""{"notifications":[{"id":"a","revision":1,"title":"T","body":null,"data":null}]}""")!!
 
@@ -248,10 +266,10 @@ internal class SnapshotTest {
         assertEquals(1, dropped)
     }
 
-    /** Answers the snapshot call with [body], without a network. */
-    private fun fetch(body: String) = fetchSnapshot(
+    /** Answers the snapshot call with [body] and [headers], without a network. */
+    private fun fetch(body: String, headers: Headers = Headers.headersOf()) = fetchSnapshot(
         OkHttpClient.Builder().addInterceptor { chain ->
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("").headers(headers)
                 .body(body.toResponseBody()).build()
         }.build(),
         Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", null),
@@ -264,5 +282,15 @@ internal class SnapshotTest {
 
         assertEquals(SnapshotResult.Failed("snapshot too large"), fetch("""{"notifications":[],"padding":"$padding"}"""))
         assertEquals(SnapshotResult.Ok(Snapshot(1, emptyList())), fetch("""{"badge":1,"notifications":[]}"""))
+    }
+
+    @Test
+    fun theClockOffsetIsTheServersDateHeaderMinusThePhonesClock() {
+        // A phone an hour behind its server. The header has whole seconds, so up to 1 s is lost.
+        val date = Headers.Builder().add("Date", Date(System.currentTimeMillis() + 3_600_000)).build()
+        val offset = (fetch("""{"notifications":[]}""", date) as SnapshotResult.Ok).snapshot.clockOffset
+
+        assertTrue(offset in 3_598_000L..3_600_000L, "$offset")
+        assertEquals(0L, (fetch("""{"notifications":[]}""") as SnapshotResult.Ok).snapshot.clockOffset)
     }
 }

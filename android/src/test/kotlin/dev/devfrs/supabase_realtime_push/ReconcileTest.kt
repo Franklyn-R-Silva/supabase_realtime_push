@@ -237,4 +237,24 @@ internal class ReconcileTest {
         assertEquals(listOf("chat"), after.posts())
         assertTrue(after.alerts().isEmpty())
     }
+
+    @Test
+    fun anEntryPastItsExpiryIsSkippedAndCancelledIfShown() {
+        val listed = snapshot(n("expired", 1).copy(expiresAt = 1_000), n("later", 1).copy(expiresAt = 1_001), n("never", 1), badge = 2)
+        val plan = reconcile(listed, shown = setOf("expired"), memory = Memory(), now = 1_000)
+
+        assertEquals(setOf("expired"), plan.cancel)
+        assertEquals(listOf("later", "never"), plan.posts())
+        assertEquals(listOf(2, null), plan.post.map { it.badge })
+    }
+
+    @Test
+    fun anExpiryIsAbsoluteSoTimePassingRepostsNothingAndAChangedOneIsAQuietUpdate() {
+        val first = reconcile(snapshot(n("a", 1).copy(expiresAt = 5_000)), emptySet(), Memory(), now = 1_000)
+
+        assertTrue(reconcile(snapshot(n("a", 1).copy(expiresAt = 5_000)), setOf("a"), first.memory, now = 2_000).post.isEmpty())
+        val moved = reconcile(snapshot(n("a", 1).copy(expiresAt = 9_000)), setOf("a"), first.memory, now = 2_000)
+        assertEquals(listOf("a"), moved.posts())
+        assertTrue(moved.alerts().isEmpty())
+    }
 }

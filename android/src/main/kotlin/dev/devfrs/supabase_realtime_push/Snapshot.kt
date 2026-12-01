@@ -26,10 +26,15 @@ internal data class SnapshotNotification(
     val time: Long? = null,
     /** Offer a "Mark as read" action; it goes to `realtime_push_read`. */
     val markRead: Boolean = false,
+    /** When it stops being true, in milliseconds since the epoch on the server's clock. */
+    val expiresAt: Long? = null,
 )
 
-/** [more]: how many notifications the snapshot left out, shown as one "+N more". */
-internal data class Snapshot(val badge: Int?, val notifications: List<SnapshotNotification>, val more: Int = 0)
+/**
+ * [more]: how many notifications the snapshot left out, shown as one "+N more". [clockOffset]: the
+ * server's clock minus the phone's, in milliseconds, from the response's `Date` header; 0 without one.
+ */
+internal data class Snapshot(val badge: Int?, val notifications: List<SnapshotNotification>, val more: Int = 0, val clockOffset: Long = 0)
 
 internal sealed class SnapshotResult {
     data class Ok(val snapshot: Snapshot) : SnapshotResult()
@@ -92,6 +97,7 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) },
         time = (json.opt("time") as? Number)?.toLong(),
         markRead = json.opt("markRead") as? Boolean ?: false,
+        expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
     )
 }
 
@@ -138,7 +144,9 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
             if (source?.request(MAX_BODY + 1) == true) return SnapshotResult.Failed("snapshot too large")
             // Never which entry: its id or title can name a person.
             val snapshot = parseSnapshot(source?.buffer?.readUtf8().orEmpty()) { Log.w(TAG, "snapshot entry dropped: data over 4 KB") }
-            if (snapshot == null) SnapshotResult.Rejected else SnapshotResult.Ok(snapshot)
+            // Fleet phones often have a wrong clock: expiresAt is measured against the server's.
+            val offset = response.headers.getDate("Date")?.let { it.time - System.currentTimeMillis() } ?: 0L
+            if (snapshot == null) SnapshotResult.Rejected else SnapshotResult.Ok(snapshot.copy(clockOffset = offset))
         }
     } catch (e: Exception) {
         SnapshotResult.Failed(e.javaClass.simpleName)
