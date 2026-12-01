@@ -99,6 +99,9 @@
   HMAC keyed by a per-install secret, and a reply whose extras were changed is
   ignored. Anyone using the Reply action on 0.0.1 is affected and should
   update.
+- The example app registers and starts again on launch when the status is
+  `unregistered` or `rejected`, as the README asks, marks a tapped
+  notification read, and has a "Send test notification" button.
 - `realtime_push_mark_all_read()` reads every unread inbox row of the
   signed-in user in one call, for a "Mark all as read" button; one signal
   clears every device. Run the script again to get it.

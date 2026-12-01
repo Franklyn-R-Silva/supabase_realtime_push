@@ -57,6 +57,16 @@ class _PushDemoState extends State<PushDemo> {
     SupabaseRealtimePush.launchTap().then((tap) {
       if (tap != null) _showTap(tap);
     });
+    // README "3. Register and start": on every launch, without the prompts.
+    // Never restart a `stopped` service: the user turned it off.
+    SupabaseRealtimePush.status().then((status) {
+      if (mounted &&
+          _signedIn &&
+          (status == PushStatus.unregistered ||
+              status == PushStatus.rejected)) {
+        _run(_registerAndStart);
+      }
+    });
     _refresh();
   }
 
@@ -67,8 +77,17 @@ class _PushDemoState extends State<PushDemo> {
     super.dispose();
   }
 
-  void _showTap(PushTap tap) {
+  Future<void> _showTap(PushTap tap) async {
     if (mounted) setState(() => _lastTap = '${tap.id} ${tap.data}');
+    try {
+      // Inbox ids are keys; with your own realtime_push_snapshot_for, map them.
+      await _supabase.rpc<void>(
+        'realtime_push_mark_read',
+        params: {'p_key': tap.id},
+      );
+    } on Object {
+      // Offline: it stays unread, so it still counts on the badge.
+    }
   }
 
   Future<void> _refresh() async {
@@ -99,8 +118,6 @@ class _PushDemoState extends State<PushDemo> {
     );
   });
 
-  // The order matters: the database must know the device before the service
-  // asks it for a snapshot, or the first answer is `rejected`.
   Future<void> _turnOn() => _run(() async {
     await SupabaseRealtimePush.requestNotificationPermission();
     // Asked once, while turning on: exempt, the service needs no "connected"
@@ -109,6 +126,12 @@ class _PushDemoState extends State<PushDemo> {
     if (!await SupabaseRealtimePush.isIgnoringBatteryOptimizations()) {
       await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
     }
+    await _registerAndStart();
+  });
+
+  // The order matters: the database must know the device before the service
+  // asks it for a snapshot, or the first answer is `rejected`.
+  Future<void> _registerAndStart() async {
     final device = await SupabaseRealtimePush.device();
     await _supabase.rpc<void>(
       'realtime_push_register',
@@ -118,7 +141,7 @@ class _PushDemoState extends State<PushDemo> {
       supabaseUrl: Uri.parse(_supabaseUrl),
       publishableKey: _publishableKey,
     );
-  });
+  }
 
   // Unregister while the session is still valid, then forget the pair so the
   // next user of this phone gets a new one.
@@ -208,6 +231,12 @@ class _PushDemoState extends State<PushDemo> {
             FilledButton(
               onPressed: _status == PushStatus.running ? null : _turnOn,
               child: const Text('Turn on notifications'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () =>
+                  _run(() => _supabase.rpc<void>('realtime_push_send_test')),
+              child: const Text('Send test notification'),
             ),
             const SizedBox(height: 8),
             OutlinedButton(onPressed: _signOut, child: const Text('Sign out')),
