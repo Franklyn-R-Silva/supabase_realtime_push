@@ -53,8 +53,10 @@ address). Debug builds of this example allow cleartext `http`
    ```
 
    Swipe the app away from recents and send again: the notification still
-   arrives, because the service keeps its own connection.
-4. Tap the notification. The app opens and **Last tap** shows its id and data.
+   arrives, because the service keeps its own connection. **Send test
+   notification** sends one to yourself without the SQL editor.
+4. Tap the notification. The app opens, **Last tap** shows its id and data,
+   and the app marks it read, so it leaves your other phones too.
 5. **Battery exemption:** if you refused it, Android keeps a "connected"
    notification on screen. Tap **Ask** to grant it after all, or **Settings**
    on the row below to turn that notification off while the service keeps

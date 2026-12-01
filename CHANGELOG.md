@@ -93,6 +93,9 @@
   HMAC keyed by a per-install secret, and a reply whose extras were changed is
   ignored. Anyone using the Reply action on 0.0.1 is affected and should
   update.
+- The example app registers and starts again on launch when the status is
+  `unregistered` or `rejected`, as the README asks, marks a tapped
+  notification read, and has a "Send test notification" button.
 
 ## 0.0.1 - 2026-11-28
 
