@@ -171,6 +171,29 @@ internal class ShadeTest {
     }
 
     @Test
+    fun theReplyIntentCarriesEveryFieldOfTheEntry() {
+        // Every field set, so a field the intent forgets fails here instead of vanishing from "Not sent".
+        val offset = 5_000L
+        val chat = SnapshotNotification(
+            "chat", 7, "Ana", "Hi", false, """{"room":1}""", reply = true, channel = "chats",
+            largeIcon = "https://example.com/ana.png", time = 1_700_000_000_000, markRead = true,
+            lockScreen = "redacted", publicTitle = "New message", expiresAt = System.currentTimeMillis() + 3_600_000,
+        )
+        // apply leaves out an icon that is not downloaded yet.
+        LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat), clockOffset = offset), config)
+        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+
+        // The expiry comes back on the phone's clock, since replyFailed posts without the offset.
+        val replied = repliedTo(intent)!!
+        assertEquals(chat.copy(expiresAt = chat.expiresAt!! - offset), replied)
+
+        shade.replyFailed(replied, "on my way", config)
+        assertTrue(shown().getValue("chat").timeoutAfter > 0)
+    }
+
+    @Test
     fun postsNothingOnceStopped() {
         store.status = Store.STOPPED
         Shade(context).apply(n("a"))

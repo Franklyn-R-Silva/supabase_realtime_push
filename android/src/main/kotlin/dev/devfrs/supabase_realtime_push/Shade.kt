@@ -50,6 +50,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
         const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
         const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
+        const val EXTRA_EXPIRES_AT = "dev.devfrs.supabase_realtime_push.EXPIRES_AT"
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
@@ -294,7 +295,7 @@ internal open class Shade(private val context: Context) {
         post.badge?.let { builder.setNumber(it) }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
-        if (n.reply) builder.addAction(replyAction(n))
+        if (n.reply) builder.addAction(replyAction(n, clockOffset))
         if (n.markRead) builder.addAction(readAction(n))
         when (n.lockScreen) {
             "hidden" -> builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -357,7 +358,7 @@ internal open class Shade(private val context: Context) {
      * Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile,
      * sealed ([seal]) because the intent is mutable.
      */
-    private fun replyAction(n: SnapshotNotification): NotificationCompat.Action {
+    private fun replyAction(n: SnapshotNotification, clockOffset: Long): NotificationCompat.Action {
         val label = context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
             .setAction(ACTION_REPLY)
@@ -375,6 +376,8 @@ internal open class Shade(private val context: Context) {
             // Or the "Not sent" repost loses "Mark as read", and reconciling, which sees no change, never brings it back.
             .putExtra(EXTRA_MARK_READ, n.markRead)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
+        // On the phone's clock: replyFailed posts without the snapshot's clock offset.
+        n.expiresAt?.let { intent.putExtra(EXTRA_EXPIRES_AT, it - clockOffset) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.
         intent.putExtra(EXTRA_SEAL, seal(intent.extras, store.tapKey()))

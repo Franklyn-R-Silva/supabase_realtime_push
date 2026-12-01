@@ -121,6 +121,7 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
         lockScreen = intent.getStringExtra(Shade.EXTRA_LOCK_SCREEN),
         publicTitle = intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE),
         markRead = intent.getBooleanExtra(Shade.EXTRA_MARK_READ, false),
+        expiresAt = intent.getLongExtra(Shade.EXTRA_EXPIRES_AT, 0).takeIf { intent.hasExtra(Shade.EXTRA_EXPIRES_AT) },
     )
 }
 
