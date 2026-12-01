@@ -184,9 +184,9 @@ internal class ShadeTest {
             "chat", 7, "Ana", "Hi", false, """{"room":1}""", reply = true, channel = "chats",
             largeIcon = "https://example.com/ana.png", time = 1_700_000_000_000, markRead = true,
             lockScreen = "redacted", publicTitle = "New message", expiresAt = System.currentTimeMillis() + 3_600_000,
-            group = "chats",
+            image = "https://example.com/map.png", group = "chats",
         )
-        // apply leaves out an icon that is not downloaded yet.
+        // apply leaves out an icon or an image that is not downloaded yet.
         LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)
         val shade = Shade(context)
         shade.apply(Snapshot(null, listOf(chat), clockOffset = offset), config)

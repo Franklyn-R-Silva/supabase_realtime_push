@@ -298,6 +298,18 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aReportAnswered503IsSentAgainAfterTheNextSnapshot() {
+        running(foregroundService = false)
+        val reports = mutableListOf<JSONObject>()
+
+        // A gateway hiccup, a deploy: then the database stores it, and nothing changes after.
+        RealtimePushService.readWithoutService(context, reporting(reports, code = 503))
+        repeat(2) { RealtimePushService.readWithoutService(context, reporting(reports)) }
+
+        assertEquals(2, reports.size)
+    }
+
+    @Test
     fun aDropBeforeTheJoinIsTheLastErrorOneAfterIsNot() {
         val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
         val service = controller.get()

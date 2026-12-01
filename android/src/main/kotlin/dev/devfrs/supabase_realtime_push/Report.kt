@@ -39,9 +39,11 @@ internal fun reportIfChanged(context: Context, http: OkHttpClient, config: Confi
         val body = JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret).put("p_info", info)
         http.newCall(rpcRequest(config, REPORT_FUNCTION, body)).execute().use { response ->
             if (!response.isSuccessful) Log.w(TAG, "report not stored: ${failureReason(response)}")
+            // A 5xx, 408 or 429 may pass, as for the snapshot: tried again after the next snapshot.
+            if (Phoenix.snapshotRetryable(response.code)) return
         }
-        // Any answer counts as sent: a database without the function (the script not run again) would
-        // otherwise cost a request, and a log line, on every snapshot.
+        // Any other answer counts as sent: a database without the function (the script not run again)
+        // would otherwise cost a request, and a log line, on every snapshot.
         store.reported = info.toString()
     } catch (e: Exception) {
         // No answer: tried again after the next snapshot.
