@@ -152,6 +152,11 @@
   stays started until its snapshot read ends. It stopped at once, and
   Android 14+ could freeze the read halfway until the next check, minutes
   later.
+- A channel in `start(channels: ...)` can be quieter than the default:
+  `PushChannel('Offers', importance: PushImportance.low)` shows without a
+  sound, `PushImportance.medium` rings without popping up. A plain name still
+  works and stays high. Android keeps a channel's importance once created, so
+  changing it later needs a new channel id.
 
 ## 0.0.1 - 2026-11-28
 

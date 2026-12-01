@@ -1,5 +1,6 @@
 package dev.devfrs.supabase_realtime_push
 
+import android.app.NotificationManager
 import android.content.Context
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -17,7 +18,10 @@ internal class StoreTest {
 
     @Test
     fun keepsTheWholeConfigUntilCleared() {
-        val config = Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"), foregroundService = false)
+        val config = Config(
+            "https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"),
+            channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW), foregroundService = false,
+        )
 
         store.config = config
         assertEquals(config, Store(context).config)
@@ -26,6 +30,17 @@ internal class StoreTest {
         assertEquals(unnamed, Store(context).config)
         store.config = null
         assertNull(store.config)
+    }
+
+    @Test
+    fun aConfigSavedBeforeChannelImportanceReadsAllHigh() {
+        val config = Config("https://x.supabase.co", "key", "snap", null, null, null, null, mapOf("offers" to "Offers"))
+        store.config = config.copy(channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW))
+        // What an older version of the plugin saved.
+        context.getSharedPreferences("dev.devfrs.supabase_realtime_push", Context.MODE_PRIVATE)
+            .edit().remove("channelImportance").commit()
+
+        assertEquals(config, Store(context).config)
     }
 
     @Test

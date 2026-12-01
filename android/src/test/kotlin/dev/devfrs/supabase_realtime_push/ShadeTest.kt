@@ -212,6 +212,26 @@ internal class ShadeTest {
     }
 
     @Test
+    @Suppress("DEPRECATION") // Notification.priority: what Android 7, which has no channels, goes by.
+    fun eachChannelGetsItsImportance() {
+        val quiet = config.copy(
+            channels = mapOf("chat" to "Chat", "news" to "News", "offers" to "Offers"),
+            channelImportance = mapOf("news" to NotificationManager.IMPORTANCE_DEFAULT, "offers" to NotificationManager.IMPORTANCE_LOW),
+        )
+        Shade(context).apply(Snapshot(null, listOf(n("a", channel = "chat"), n("b", channel = "news"), n("c", channel = "offers"))), quiet)
+
+        fun importance(id: String) = manager.getNotificationChannel(id).importance
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, importance(Shade.MESSAGES_CHANNEL))
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, importance(Shade.channelId("chat")))
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance(Shade.channelId("news")))
+        assertEquals(NotificationManager.IMPORTANCE_LOW, importance(Shade.channelId("offers")))
+        assertEquals(
+            listOf(Notification.PRIORITY_HIGH, Notification.PRIORITY_DEFAULT, Notification.PRIORITY_LOW),
+            listOf("a", "b", "c").map { shown().getValue(it).priority },
+        )
+    }
+
+    @Test
     @org.robolectric.annotation.Config(qualifiers = "pt")
     fun withoutNamesTheChannelsAndTheConnectedNotificationUseTheStringsInThePhonesLanguage() {
         val unnamed = config.copy(channelName = null, connectedTitle = null, connectedText = null)
