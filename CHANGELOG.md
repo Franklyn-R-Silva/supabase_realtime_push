@@ -2,6 +2,11 @@
 
 ## 0.2.0 - Unreleased
 
+- Group notifications: a snapshot entry's optional `"group"` bundles the
+  entries that share it in the shade, apart from other groups, such as chats
+  and orders. Each group with two or more entries shown gets one quiet summary,
+  without the badge number, whose tap opens the app. Swiping it swipes the
+  whole group, and each entry counts as swiped. The inbox does not set it.
 - A big picture under the text: a snapshot entry's `"image"` (`https://` only,
   like `largeIcon`) shows when the notification is expanded, with the body as
   its caption. It is downloaded in the same 5 seconds, scaled to 1024 px, and

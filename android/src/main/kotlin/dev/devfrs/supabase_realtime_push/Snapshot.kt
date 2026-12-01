@@ -35,6 +35,8 @@ internal data class SnapshotNotification(
     val expiresAt: Long? = null,
     /** An https URL of a picture shown under the text when the notification is expanded. */
     val image: String? = null,
+    /** Entries that share it are bundled in the shade, under one summary of their own. */
+    val group: String? = null,
 )
 
 /**
@@ -111,6 +113,7 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         publicTitle = json.opt("publicTitle") as? String,
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
         image = pictureUrl(json.opt("image")),
+        group = json.opt("group") as? String,
     )
 }
 
