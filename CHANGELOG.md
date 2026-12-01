@@ -2,6 +2,26 @@
 
 ## 0.2.0 - Unreleased
 
+- If you scheduled 0.1.0's trim (`delete ... where read_at < now() -
+  interval '30 days'`, from its README and script header), replace it with
+  the trim in README §5. The old one deletes a read row that hides an older
+  scheduled row of its key, and that reminder comes back a month late, with a
+  signal, so the phone rings. With `pg_cron`:
+  ```sql
+  select cron.unschedule('your-trim-job');  -- its jobname, or its jobid, from cron.job
+  select cron.schedule('realtime-push-trim', '0 4 * * *', $$
+    delete from public.realtime_push_notifications n
+     where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
+       and not exists (select 1 from public.realtime_push_notifications o
+                        where o.user_id = n.user_id and o.key = n.key
+                          and o.id < n.id and o.read_at is null
+                          and (o.expires_at is null or o.expires_at > now()))
+  $$);
+  ```
+- An index on `realtime_push_notifications (user_id, id desc)` serves the
+  queries by user alone: `realtime_push_send_test`, which scanned the whole
+  table on every call, deleting a user, and an app listing its history. Run
+  the script again to get it.
 - A channel's own sound and vibration:
   `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
   plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,
