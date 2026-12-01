@@ -5,6 +5,10 @@
 - Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
   (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
   when this package is the wrong choice. Linked from README "Who it is for".
+- `realtime_push_send_many(p_users, ...)` sends one notification to many
+  users in one statement, so each of their devices gets one signal. README
+  "Limits" covers Realtime's messages per second and how to send a big fleet
+  in chunks. Run the script again to get it.
 - `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
   shade (its `badge` and notifications) reaches Dart while the app runs, for an
   unread badge without a Realtime connection of the app's own. Kept in memory

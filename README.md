@@ -167,6 +167,7 @@ It creates, in `public`:
 | `realtime_push_unregister(p_topic)` | the app, signed in | Unlinks it (on sign-out) |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service (`anon`) | Returns the snapshot, or `null` for an unknown device |
 | `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent, p_expires_at)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
+| `realtime_push_send_many(p_users, p_key, p_title, p_body, p_data, p_silent, p_expires_at)` | your backend (`service_role`) | The same, to many users in one statement; returns the row ids |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Clears that notification on every device |
 | `realtime_push_mark_all_read()` | the app, signed in | Clears all of the user's notifications on every device |
 | `realtime_push_send_test(p_title, p_body)` | the app, signed in | Sends the user a test notification |
@@ -434,6 +435,60 @@ create trigger notify_new_message after insert on public.messages
 `service_role` only, so a trigger running as the signed-in user would be
 refused and fail their insert; with `search_path = ''`, qualify every name with
 its schema.
+
+To many users at once, such as a new route for every driver of a region
+(`drivers` stands for your table):
+
+```sql
+select realtime_push_send_many(
+  array(select user_id from public.drivers where region = 'north'),
+  'route:2026-12-02',
+  'New route for tomorrow',
+  'Open the app to see your stops',
+  '{"route": "/routes/tomorrow"}'
+);
+```
+
+One call and one statement instead of one per user: the trigger runs once and
+signals each device of those users once, and a user listed twice gets one
+row. It answers with the row ids. Each device still gets one Realtime
+message, and they all leave together when the transaction commits: Realtime
+reads `realtime.send` from the database's write-ahead log, which shows a
+transaction only once it has committed. Past your plan's messages per second,
+Realtime can disconnect the phones ([Limits](#limits)). For a big fleet,
+commit in chunks with a pause between them, from outside the database, such
+as an Edge Function:
+
+```ts
+// supabase/functions/notify-many/index.ts, with verify_jwt = false for it in supabase/config.toml
+import { withSupabase } from 'npm:@supabase/server@1'
+
+const LIMIT = 100 // your plan's Realtime messages per second (see Limits)
+// One signal per phone, which Realtime may count twice (when it reads it and
+// when it delivers it), and half the limit left for the rest of the project.
+const CHUNK = Math.floor(LIMIT / 4) // users per commit, one commit a second
+
+export default {
+  fetch: withSupabase({ auth: 'secret' }, async (req, ctx) => {
+    const { users, key, title, body, data } = await req.json()
+    for (let sent = 0; sent < users.length; sent += CHUNK) {
+      if (sent > 0) await new Promise((resolve) => setTimeout(resolve, 1000))
+      const { error } = await ctx.supabaseAdmin.rpc('realtime_push_send_many', {
+        p_users: users.slice(sent, sent + CHUNK), p_key: key, p_title: title, p_body: body, p_data: data,
+      })
+      // The failed chunk was rolled back and the ones before it went out: retry from `sent`.
+      if (error) return Response.json({ error, sent }, { status: 500 })
+    }
+    return Response.json({ sent: users.length })
+  }),
+}
+```
+
+Each `rpc` call is its own transaction, so each chunk goes out as its call
+returns. A loop with `pg_sleep` inside one function, `do` block or
+transaction spreads nothing: it keeps the transaction, its locks and its
+connection open longer, and every signal still leaves at the one commit.
+Users with more than one phone (up to 10) take more of the limit.
 
 When the user opens it in the app, clear it everywhere:
 
@@ -843,6 +898,35 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   self-hosted limit above).
 - Supabase Cloud closes public Realtime connections after 24 hours; the service
   reconnects at once.
+- **Realtime messages per second.** A notification is one Realtime message to
+  each device of its user, and Supabase limits them per project: 100 on Free,
+  500 on Pro, 2,500 on Pro without the spend cap and on Team
+  ([Realtime limits](https://supabase.com/docs/guides/realtime/limits)). Past
+  it, that page says, Realtime disconnects the project's connections
+  (`tenant_events`): the phones, and the app's own subscriptions too. Nothing
+  is lost, since each phone reads the snapshot once it is back, but the
+  rejoins can then hit the joins per second limit (`too_many_joins`). So send
+  to a whole fleet in chunks, as in
+  [Send a notification](#5-send-a-notification). The page does not say
+  whether a broadcast from the database counts. Realtime's source does:
+  - Up to [v2.180.4](https://github.com/supabase/realtime/tree/v2.180.4), each
+    `realtime.send` counted once when Realtime read it from the database
+    ([replication_connection.ex](https://github.com/supabase/realtime/blob/v2.180.4/lib/realtime/tenants/replication_connection.ex#L440-L442))
+    and once more for each socket it reached
+    ([message_dispatcher.ex](https://github.com/supabase/realtime/blob/v2.180.4/lib/realtime_web/channels/realtime_channel/message_dispatcher.ex#L26-L33)).
+    The count is averaged over the last minute in 5-second steps
+    ([tenants.ex](https://github.com/supabase/realtime/blob/v2.180.4/lib/realtime/tenants.ex#L217-L237)).
+    Once that average reached the limit, every channel that got a message
+    was closed with "Too many messages per second"
+    ([realtime_channel.ex](https://github.com/supabase/realtime/blob/v2.180.4/lib/realtime_web/channels/realtime_channel.ex#L325-L331)),
+    which the service handles as any other drop.
+  - [v2.180.5](https://github.com/supabase/realtime/pull/2686), released on
+    December 1, 2026, still counts them but only logs
+    `MessagePerSecondRateLimitReached`: no channel is closed.
+
+  Not verified: which version Supabase Cloud runs (the limits page still says
+  connections are disconnected), and how many signals in one commit set the
+  limit off: nobody has measured it yet.
 - The topic must be public: projects that disabled public Realtime channels
   cannot use this package.
 
