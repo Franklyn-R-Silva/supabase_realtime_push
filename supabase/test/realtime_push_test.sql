@@ -1241,7 +1241,7 @@ declare
 begin
   -- The snapshot as a whole.
   perform test.expect_check(null, array['-: null: the phone shows no notifications']);
-  perform test.expect_check('null', array['-: a JSON null, not an object: the phone stops, as for an unknown device']);
+  perform test.expect_check('null', array['-: a JSON null, not an object: the phone shows no notifications']);
   perform test.expect_check('[]', array['-: a JSON array, not an object: the phone fails to read it']);
   perform test.expect_check('{"notifications": [], "bagde": 1}', array['-: unknown key "bagde": ignored']);
   perform test.expect_check('{"badge": "3"}', array['-: badge is not a number: ignored']);
