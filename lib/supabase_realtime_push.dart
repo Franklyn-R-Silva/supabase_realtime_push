@@ -167,9 +167,12 @@ abstract final class SupabaseRealtimePush {
   /// - [publishableKey]: the project's publishable key (`sb_publishable_…`),
   ///   or the legacy anon key. Never a secret or service-role key.
   /// - [snapshotFunction]: the SQL function that returns the snapshot.
-  /// - [channelName]: the notification channel name users see in settings.
+  /// - [channelName]: the notification channel name users see in settings;
+  ///   the plugin's "Notifications", in the phone's language, when null.
   /// - [connectedTitle] and [connectedText]: the "connected" notification
-  ///   Android requires while the app is not exempt from battery optimization.
+  ///   Android requires while the app is not exempt from battery optimization;
+  ///   the plugin's "Connected" and "Waiting for new notifications", in the
+  ///   phone's language, when null.
   /// - [smallIcon]: a drawable resource name for the status bar; the app icon
   ///   when null.
   /// - [channels]: more notification channels, id to the name users see in
@@ -186,9 +189,9 @@ abstract final class SupabaseRealtimePush {
     required Uri supabaseUrl,
     required String publishableKey,
     String snapshotFunction = 'realtime_push_snapshot',
-    String channelName = 'Notifications',
-    String connectedTitle = 'Connected',
-    String connectedText = 'Waiting for new notifications',
+    String? channelName,
+    String? connectedTitle,
+    String? connectedText,
     String? smallIcon,
     Map<String, String> channels = const {},
     bool foregroundService = true,

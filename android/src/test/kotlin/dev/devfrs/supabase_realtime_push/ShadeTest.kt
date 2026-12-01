@@ -212,6 +212,21 @@ internal class ShadeTest {
     }
 
     @Test
+    @org.robolectric.annotation.Config(qualifiers = "pt")
+    fun withoutNamesTheChannelsAndTheConnectedNotificationUseTheStringsInThePhonesLanguage() {
+        val unnamed = config.copy(channelName = null, connectedTitle = null, connectedText = null)
+        val shade = Shade(context)
+
+        shade.createChannels(unnamed)
+        val connected = shade.connectedNotification(unnamed)
+
+        assertEquals("Notificações", manager.getNotificationChannel(Shade.MESSAGES_CHANNEL).name)
+        assertEquals("Conectado", manager.getNotificationChannel(Shade.CONNECTION_CHANNEL).name)
+        assertEquals("Conectado", connected.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Aguardando novas notificações", connected.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test
     fun notEnabledOnceTheUserTurnsTheAppsNotificationsOff() {
         val shade = Shade(context)
         shade.createChannels(config)
