@@ -511,6 +511,11 @@ transaction spreads nothing: it keeps the transaction, its locks and its
 connection open longer, and every signal still leaves at the one commit.
 Users with more than one phone (up to 10) take more of the limit.
 
+Chunks with a `p_send_at` are signalled when they become due, not as each
+call returns: `realtime_push_signal_due()` signals every user due in the
+last minute at one commit. So give each chunk a later `p_send_at`, at least
+a minute apart.
+
 When the user opens it in the app, clear it everywhere:
 
 ```dart
@@ -532,18 +537,16 @@ With the app open it shows in a second or two. With the screen off it can take
 minutes (see [Battery](#battery-and-the-connected-notification)).
 
 Read rows stay so the app can show a history, and so do expired ones, which
-nobody reads. Trim them on a schedule, for example with `pg_cron`. Deleting a
-row that is read, expired or not due yet changes no snapshot, so this wakes
-no phone:
+nobody reads. Trim them on a schedule, for example with `pg_cron`. It
+deletes no row that a snapshot depends on, so it wakes no phone:
 
 ```sql
 delete from public.realtime_push_notifications n
- where n.read_at < now() - interval '30 days'
-    or (n.expires_at < now() - interval '30 days'
-        -- Not while it hides an older unread row of its key, which would come back.
-        and not exists (select 1 from public.realtime_push_notifications o
-                         where o.user_id = n.user_id and o.key = n.key
-                           and o.id < n.id and o.read_at is null));
+ where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
+   -- Not while it hides an older unread row of its key, which would come back.
+   and not exists (select 1 from public.realtime_push_notifications o
+                    where o.user_id = n.user_id and o.key = n.key
+                      and o.id < n.id and o.read_at is null);
 ```
 
 Devices go stale too: an app that was uninstalled, or a phone that was reset
@@ -991,7 +994,8 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   is lost, since each phone reads the snapshot once it is back, but the
   rejoins can then hit the joins per second limit (`too_many_joins`). So send
   to a whole fleet in chunks, as in
-  [Send a notification](#5-send-a-notification). The page does not say
+  [Send a notification](#5-send-a-notification), and a scheduled one with its
+  chunks' `p_send_at` a minute apart. The page does not say
   whether a broadcast from the database counts. Realtime's source does:
   - Up to [v2.180.4](https://github.com/supabase/realtime/tree/v2.180.4), each
     `realtime.send` counted once when Realtime read it from the database
