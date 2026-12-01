@@ -229,8 +229,8 @@ internal class ServiceTest {
     @Test
     fun aKeyOkHttpCannotSendIsTheLastErrorNotACrash() {
         running(foregroundService = false)
-        // Saved by a version that did not trim it: OkHttp refuses a newline in a header.
-        store.config = store.config!!.copy(publishableKey = "key\n")
+        // OkHttp refuses a newline in a header; one around the key is trimmed when read, so inside it.
+        store.config = store.config!!.copy(publishableKey = "ke\ny")
 
         RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[]}"""))
 
