@@ -741,7 +741,8 @@ $$;
 -- Inserts and updates can change the snapshot, and so can deleting an unread
 -- row that is due and has not expired. Deleting a row read, expired or not
 -- due yet does not (the README's trim keeps one that hides an older unread
--- row of its key), so a nightly trim of the inbox wakes no phone.
+-- row of its key that has not expired), so a nightly trim of the inbox wakes
+-- no phone.
 -- Neither does inserting rows not due yet: realtime_push_signal_due signals
 -- them then.
 create or replace function public.realtime_push_notifications_changed()
