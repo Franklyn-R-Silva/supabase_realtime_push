@@ -33,6 +33,25 @@ Every change in behaviour comes with a test that fails without it: Dart in
 `test/`, Kotlin in `android/src/test/`, SQL in `supabase/test/`. A bug fix
 starts with the test that shows the bug.
 
+## Changelog
+
+A change an app or its database would notice adds a bullet to `CHANGELOG.md`,
+flat under `## x.y.z - Unreleased`, so open PRs don't conflict. The release PR
+sorts that version's bullets under these subheadings, in this order, leaving
+out empty ones:
+
+- `### Breaking changes`: what makes an existing app or database fail or
+  behave differently after upgrading. Each bullet says what to do.
+- `### Security`
+- `### New features`
+- `### Fixes`
+- `### Documentation`
+
+They are the category names in [`release.yml`](.github/release.yml), which
+groups the PR list of each GitHub Release by label; rename both together. A
+bullet that needs `realtime_push.sql` run again stays in its category and says
+"Run the script again to get it."
+
 ## Before a release
 
 The service's lifecycle runs only on a real Android, so check it by hand on
@@ -53,8 +72,8 @@ the example app, against a real project, before tagging:
 ## Releasing
 
 1. In one PR, titled `chore: release x.y.z`, set `version:` in `pubspec.yaml`,
-   date the top `CHANGELOG.md` section (`## x.y.z - YYYY-MM-DD`) and update the
-   README's `supabase_realtime_push: ^x.y.z` and the tag in
+   date the top `CHANGELOG.md` section (`## x.y.z - YYYY-MM-DD`), sort its
+   bullets into the [categories](#changelog), and update the README's `supabase_realtime_push: ^x.y.z` and the tag in
    `https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/vx.y.z/supabase/realtime_push.sql`
    (README "1. Database" and `example/README.md`).
    `flutter pub publish --dry-run` must report 0 warnings.
