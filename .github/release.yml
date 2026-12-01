@@ -1,5 +1,7 @@
 # Groups the auto-generated part of each GitHub Release by the PR's label.
 # A PR with several labels lands in the first category that matches.
+# The first four titles are the CHANGELOG's subheadings (CONTRIBUTING.md,
+# "Changelog"): rename both together.
 changelog:
   categories:
     - title: Breaking changes
