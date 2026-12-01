@@ -52,6 +52,19 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
 
+      # The NDK that Flutter pins, as in android.yaml.
+      - if: matrix.build-mode == 'manual'
+        id: ndk
+        run: |
+          v=$(grep -oP 'val ndkVersion: String = "\K[^"]+' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt" || true)
+          [ -n "$v" ] && { echo "version=$v"; echo "dir=$ANDROID_HOME/ndk/$v"; } >> "$GITHUB_OUTPUT" || echo "::warning::NDK version not found in FlutterExtension.kt: not cached"
+
+      - if: matrix.build-mode == 'manual' && steps.ndk.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.ndk.outputs.dir }}
+          key: ndk-${{ steps.ndk.outputs.version }}
+
       # The same build as android.yaml: the example app is the only Android
       # project that includes the plugin, so its APK build compiles the Kotlin
       # CodeQL extracts.
