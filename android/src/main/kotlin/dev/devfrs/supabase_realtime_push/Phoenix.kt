@@ -114,9 +114,10 @@ internal class PhoenixSocket(
 
         /**
          * The socket closed, the join was refused or a heartbeat went unanswered. [joinedForMs]
-         * is how long the channel had been joined (0 if it never was). Not called after [disconnect].
+         * is how long the channel had been joined (0 if it never was). [refused]: the server said
+         * no (HTTP 429, a refused join), which a quick retry will not change. Not called after [disconnect].
          */
-        fun onDropped(reason: String, joinedForMs: Long)
+        fun onDropped(reason: String, joinedForMs: Long, refused: Boolean = false)
     }
 
     private companion object {
@@ -172,7 +173,9 @@ internal class PhoenixSocket(
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     val http = response?.code?.let { " HTTP $it" } ?: ""
-                    handler.post { if (current == generation) fail("socket failed$http: ${t.javaClass.simpleName}") }
+                    // 429: the project is at its Realtime connection limit.
+                    val refused = response?.code == 429
+                    handler.post { if (current == generation) fail("socket failed$http: ${t.javaClass.simpleName}", refused) }
                 }
             },
         )
@@ -221,7 +224,7 @@ internal class PhoenixSocket(
                 pendingHeartbeat -> pendingHeartbeat = null
                 joinRef -> {
                     joinRef = null
-                    if (frame.status != "ok") return fail("join refused (${frame.status})")
+                    if (frame.status != "ok") return fail("join refused (${frame.status})", refused = true)
                     joined = true
                     joinedAt = SystemClock.elapsedRealtime()
                     handler.removeCallbacks(beat)
@@ -251,13 +254,13 @@ internal class PhoenixSocket(
         if (socket?.send(frame) != true) Log.w(TAG, "socket refused to send $event")
     }
 
-    private fun fail(reason: String) {
+    private fun fail(reason: String, refused: Boolean = false) {
         if (socket == null) return
         Log.w(TAG, "realtime dropped: $reason")
         val joinedFor = if (joined) SystemClock.elapsedRealtime() - joinedAt else 0L
         generation++
         closeSocket()
-        listener.onDropped(reason, joinedFor)
+        listener.onDropped(reason, joinedFor, refused)
     }
 
     private fun closeSocket() {

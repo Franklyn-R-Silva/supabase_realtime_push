@@ -63,6 +63,12 @@ one, and the database needs no queue.
   backs off. It starts over after a session of 60 s or more, and when the
   screen turns on, the network changes, `start` runs or the periodic check
   finds no socket.
+- A refusal a quick retry will not fix (`HTTP 429` on the socket, the
+  connection limit, or a refused join, public channels turned off): after
+  three in a row the next reconnect waits 5 min, the watchdog interval, and
+  the watchdog reads the snapshot meanwhile. A successful join starts the
+  count over; the screen turning on, a network change or `start` still
+  reconnect at once.
 - Supabase Cloud closes a public Realtime connection after at most 24 hours.
   A server close after a long healthy session reconnects after a random 0 to
   5 s, without growing the backoff.

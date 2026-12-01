@@ -17,6 +17,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.assertEquals
@@ -161,6 +162,24 @@ internal class ServiceTest {
 
             service.onDropped("closed", joinedForMs = Phoenix.LONG_SESSION_MS)
             assertEquals(0, service.attempt)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun threeRefusalsInARowWaitTheWatchIntervalUntilAJoin() {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val service = controller.get()
+        try {
+            repeat(3) { service.onDropped("socket failed HTTP 429: ProtocolException", 0L, refused = true) }
+            service.onJoined()
+            service.onDropped("socket failed HTTP 429: ProtocolException", 0L, refused = true)
+
+            val delays = ShadowLog.getLogsForTag(TAG).filter { it.msg.startsWith("reconnecting in ") }.map { it.msg.split(" ")[2].toLong() }
+            // The third waits the 5 min watch interval; after the join the count starts over.
+            assertEquals(listOf(false, false, true, false), delays.map { it == 5 * 60_000L })
         } finally {
             controller.destroy()
         }

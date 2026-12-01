@@ -14,6 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import java.io.IOException
+import java.net.ProtocolException
 import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -57,6 +58,7 @@ internal class PhoenixSocketTest {
 
     private var joins = 0
     private val drops = mutableListOf<Pair<String, Long>>()
+    private val refusals = mutableListOf<String>()
     private val socket = PhoenixSocket(
         factory,
         Handler(Looper.getMainLooper()),
@@ -67,19 +69,22 @@ internal class PhoenixSocketTest {
 
             override fun onChanged() = Unit
 
-            override fun onDropped(reason: String, joinedForMs: Long) {
+            override fun onDropped(reason: String, joinedForMs: Long, refused: Boolean) {
                 drops += reason to joinedForMs
+                if (refused) refusals += reason
             }
         },
     )
 
-    /** Connects and opens the socket, which sends the join. */
-    private fun open(): FakeSocket {
+    private fun connect(): FakeSocket {
         socket.connect("ws://localhost/realtime/v1/websocket", topic, "key")
-        val server = sockets.last()
-        server.listener.onOpen(server, server.response(101))
+        return sockets.last()
+    }
+
+    /** Connects and opens the socket, which sends the join. */
+    private fun open(): FakeSocket = connect().also {
+        it.listener.onOpen(it, it.response(101))
         looper.idle()
-        return server
     }
 
     private fun joined(): FakeSocket = open().also { it.receive(reply(it.ref("phx_join"), "ok")) }
@@ -118,6 +123,7 @@ internal class PhoenixSocketTest {
         server.receive(reply(server.ref("phx_join"), "error"))
 
         assertEquals(listOf("join refused (error)" to 0L), drops)
+        assertEquals(listOf("join refused (error)"), refusals)
         assertTrue(server.cancelled)
         assertFalse(socket.active)
         assertEquals(0, joins)
@@ -132,6 +138,19 @@ internal class PhoenixSocketTest {
         idleFor(1)
 
         assertEquals(listOf("join unanswered" to 0L), drops)
+        assertTrue(refusals.isEmpty())
+    }
+
+    @Test
+    fun anHttp429IsARefusalAndAnotherStatusIsNot() {
+        for (code in listOf(429, 503)) {
+            val server = connect()
+            server.listener.onFailure(server, ProtocolException("Expected HTTP 101 response but was '$code'"), server.response(code))
+            looper.idle()
+        }
+
+        assertEquals(listOf("socket failed HTTP 429: ProtocolException", "socket failed HTTP 503: ProtocolException"), drops.map { it.first })
+        assertEquals(listOf("socket failed HTTP 429: ProtocolException"), refusals)
     }
 
     @Test
