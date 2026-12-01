@@ -95,8 +95,8 @@ internal class ReplyReceiver : BroadcastReceiver() {
         // The shade sends a Reply as a foreground broadcast: past 10 s Android calls the app not responding and,
         // without the service, kills it, the repost with it. The call takes at most 5 s, but the shade can be held
         // longer by a snapshot being posted; the broadcast then ends here, and the service or the watch posting
-        // that snapshot keeps the process alive for the repost.
-        Handler(Looper.getMainLooper()).postDelayed(finish, 8_000)
+        // that snapshot keeps the process alive for the repost. A button's broadcast has 60 s: it ends with its work.
+        if (action == null) Handler(Looper.getMainLooper()).postDelayed(finish, 8_000)
         thread(name = "supabase-realtime-push-reply") {
             try {
                 val store = Store(context)
@@ -106,7 +106,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
                 val shade = Shade(context)
                 // Sent counts as a dismissal, like a tap: the user has read it, and the next snapshot would put it back.
                 val sent = if (action != null) {
-                    sendReply(actionRequest(config, credentials, n.id, action), what = "action")
+                    sendReply(actionRequest(config, credentials, n.id, action), actionHttp, what = "action")
                 } else {
                     sendReply(replyRequest(config, credentials, n.id, text.toString()))
                 }

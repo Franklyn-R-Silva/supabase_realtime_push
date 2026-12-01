@@ -9,11 +9,14 @@ import java.util.concurrent.TimeUnit
 /** The SQL function that takes a reply typed in the shade (contract §9). */
 internal const val REPLY_FUNCTION = "realtime_push_reply"
 
+/** A button or Mark as read is sent from a receiver, where the service's client may not exist: the snapshot's timeout. */
+internal val actionHttp = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+
 /**
- * A reply is sent from a receiver, where the service's client may not exist. The shade sends a Reply as a
- * foreground broadcast, which Android calls not responding past 10 s: this leaves time for the repost.
+ * The shade sends a Reply as a foreground broadcast, which Android calls not responding past 10 s: this leaves
+ * time for the repost. A button's intent is immutable, so its broadcast is a background one, with 60 s.
  */
-private val replyHttp = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
+private val replyHttp = actionHttp.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
 
 internal fun replyRequest(config: Config, credentials: Credentials, id: String, text: String): Request = rpcRequest(
     config,
@@ -57,7 +60,7 @@ internal fun readRequest(config: Config, credentials: Credentials, id: String): 
 /** Blocking: call it off the main thread. A failure is only logged; the shade already let it go. */
 internal fun sendRead(request: Request) {
     try {
-        replyHttp.newCall(request).execute().use { response ->
+        actionHttp.newCall(request).execute().use { response ->
             if (!response.isSuccessful || response.body?.string()?.trim() != "true") Log.w(TAG, "read not sent: ${failureReason(response)}")
         }
     } catch (e: Exception) {

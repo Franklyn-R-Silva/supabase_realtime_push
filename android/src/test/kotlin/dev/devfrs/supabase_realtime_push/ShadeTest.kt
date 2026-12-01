@@ -671,6 +671,43 @@ internal class ShadeTest {
         assertNotNull(shown().getValue("chat").getLargeIcon())
     }
 
+    /**
+     * Sends [intent] to [ReplyReceiver] while a snapshot that lists [listed] holds the shade, as 50 new entries
+     * 250 ms apart do for over 12 s, then lets the snapshot and the receiver finish: whether its broadcast ended within 8 s.
+     */
+    private fun endedWithin8SecondsWhileTheShadeWasHeld(intent: Intent, listed: SnapshotNotification): Boolean {
+        val posting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = object : Shade(context) {
+            override fun openApp(n: SnapshotNotification?): PendingIntent? {
+                if (n?.id == "new") {
+                    posting.countDown()
+                    release.await()
+                }
+                return super.openApp(n)
+            }
+        }
+        val snapshot = thread { slow.apply(Snapshot(null, listOf(n("new"), listed)), config) }
+        posting.await()
+
+        val ended = try {
+            context.sendBroadcast(intent)
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idle()
+            val receiver = shadowOf(RuntimeEnvironment.getApplication()).registeredReceivers.single { it.broadcastReceiver is ReplyReceiver }.broadcastReceiver
+            val broadcast = shadowOf(shadowOf(receiver).originalPendingResult).future
+            assertFalse(broadcast.isDone)
+            looper.idleFor(Duration.ofSeconds(8))
+            broadcast.isDone
+        } finally {
+            // Held, the shade would block every test after this one.
+            release.countDown()
+        }
+        snapshot.join()
+        Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" }.forEach { it.join(5_000) }
+        return ended
+    }
+
     @Test
     fun aReplyHeldUpByASnapshotEndsItsBroadcastWithin8SecondsAndStillPostsNotSent() {
         // A closed port: the reply fails at once, nothing leaves the machine.
@@ -684,38 +721,22 @@ internal class ShadeTest {
                 Bundle().apply { putCharSequence(Shade.KEY_REPLY_TEXT, "on my way") },
             )
         }
-        // A snapshot that holds the shade, as 50 new entries 250 ms apart do for over 12 s.
-        val posting = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val slow = object : Shade(context) {
-            override fun openApp(n: SnapshotNotification?): PendingIntent? {
-                if (n?.id == "new") {
-                    posting.countDown()
-                    release.await()
-                }
-                return super.openApp(n)
-            }
-        }
-        val snapshot = thread { slow.apply(Snapshot(null, listOf(n("new"), chat)), config) }
-        posting.await()
 
-        try {
-            context.sendBroadcast(typed)
-            val looper = shadowOf(Looper.getMainLooper())
-            looper.idle()
-            val receiver = shadowOf(RuntimeEnvironment.getApplication()).registeredReceivers.single { it.broadcastReceiver is ReplyReceiver }.broadcastReceiver
-            val broadcast = shadowOf(shadowOf(receiver).originalPendingResult).future
-            assertFalse(broadcast.isDone)
-            // Android's limit for the shade's Reply, a foreground broadcast, is 10 s.
-            looper.idleFor(Duration.ofSeconds(8))
-            assertTrue(broadcast.isDone)
-        } finally {
-            // Held, the shade would block every test after this one.
-            release.countDown()
-        }
-        snapshot.join()
-        Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" }.forEach { it.join(5_000) }
+        // Android's limit for the shade's Reply, a foreground broadcast, is 10 s.
+        assertTrue(endedWithin8SecondsWhileTheShadeWasHeld(typed, chat))
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    }
+
+    @Test
+    fun aButtonHeldUpByASnapshotKeepsItsBroadcastUntilItsWorkIsDone() {
+        store.config = config.copy(supabaseUrl = "http://127.0.0.1:9")
+        val leave = SnapshotNotification("leave", 1, "Leave", null, false, null, actions = listOf(SnapshotAction("approve", "Approve")))
+        Shade(context).apply(Snapshot(null, listOf(leave)), config)
+        val approve = shadowOf(shown().getValue("leave").actions.single().actionIntent).savedIntent
+
+        // A button's intent is immutable, so its broadcast is a background one, with 60 s: ended early, a cached process could be frozen before the repost.
+        assertFalse(endedWithin8SecondsWhileTheShadeWasHeld(approve, leave))
+        assertEquals("Not sent", shown().getValue("leave").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
     }
 
     @Test
