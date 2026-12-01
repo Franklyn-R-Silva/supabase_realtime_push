@@ -187,6 +187,12 @@ create table if not exists public.realtime_push_notifications (
   read_at    timestamptz
 );
 
+-- When the notification stops being true (a sign-in code, an offer that
+-- ends): the snapshot leaves it out from then on, and the phone removes it by
+-- itself. Null never expires.
+alter table public.realtime_push_notifications
+  add column if not exists expires_at timestamptz;
+
 -- Serves both the snapshot and realtime_push_mark_read.
 create index if not exists realtime_push_notifications_unread
   on public.realtime_push_notifications (user_id, key, id desc)
@@ -202,13 +208,18 @@ create policy realtime_push_notifications_own on public.realtime_push_notificati
   for select to authenticated
   using (user_id = (select auth.uid()));
 
+-- With one more argument, create or replace would add an overload, and every
+-- call that leaves out the defaults would be ambiguous: the old one goes first.
+drop function if exists public.realtime_push_send(uuid, text, text, text, jsonb, boolean);
+
 create or replace function public.realtime_push_send(
-  p_user   uuid,
-  p_key    text,
-  p_title  text,
-  p_body   text default '',
-  p_data   jsonb default '{}',
-  p_silent boolean default false
+  p_user       uuid,
+  p_key        text,
+  p_title      text,
+  p_body       text default '',
+  p_data       jsonb default '{}',
+  p_silent     boolean default false,
+  p_expires_at timestamptz default null
 )
 returns bigint
 language sql
@@ -216,9 +227,10 @@ volatile
 security definer
 set search_path = ''
 as $$
-  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent)
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at)
   -- A trigger passing a null column must not fail, and roll back, the write it was called from.
-  values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false))
+  values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
+          p_expires_at)
   returning id;
 $$;
 
@@ -227,12 +239,13 @@ $$;
 -- see README "Limits" before sending to a whole fleet. A user listed twice
 -- gets one row; a null user is skipped, like a null or empty list.
 create or replace function public.realtime_push_send_many(
-  p_users  uuid[],
-  p_key    text,
-  p_title  text,
-  p_body   text default '',
-  p_data   jsonb default '{}',
-  p_silent boolean default false
+  p_users      uuid[],
+  p_key        text,
+  p_title      text,
+  p_body       text default '',
+  p_data       jsonb default '{}',
+  p_silent     boolean default false,
+  p_expires_at timestamptz default null
 )
 returns setof bigint
 language sql
@@ -240,8 +253,9 @@ volatile
 security definer
 set search_path = ''
 as $$
-  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent)
-  select u.user_id, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false)
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at)
+  select u.user_id, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
+         p_expires_at
     from (select distinct unnest(p_users)) as u (user_id)
    where u.user_id is not null
   returning id;
@@ -305,9 +319,10 @@ $$;
 -- =============================================================================
 
 -- The default reads the inbox: one notification per key (its newest unread
--- row), newest first, at most 20; badge = every unread row; more = the unread
--- keys past those 20. Created only when missing, so a version you wrote
--- survives running this file again.
+-- row; a key whose newest row expired is gone), newest first, at most 20;
+-- badge = the unexpired unread rows of the keys left; more = the keys past
+-- those 20. Created only when missing, so a version you wrote survives
+-- running this file again.
 do $do$
 begin
   if to_regprocedure('public.realtime_push_snapshot_for(uuid)') is null then
@@ -318,7 +333,7 @@ begin
     set search_path = ''
     as $fn$
       with unread as (
-        select n.id, n.key, n.title, n.body, n.data, n.silent, n.created_at
+        select n.id, n.key, n.title, n.body, n.data, n.silent, n.created_at, n.expires_at
           from public.realtime_push_notifications n
          where n.user_id = p_user
            and n.read_at is null
@@ -328,12 +343,18 @@ begin
           from unread u
          order by u.key, u.id desc
       ),
+      -- Same key = replaced in place: an older row must not come back once the newest expires.
+      live as (
+        select * from newest w where w.expires_at is null or w.expires_at > now()
+      ),
       shown as (
-        select * from newest order by id desc limit 20
+        select * from live order by id desc limit 20
       )
       select jsonb_build_object(
-        'badge', (select count(*) from unread),
-        'more', greatest((select count(*) from newest) - 20, 0),
+        'badge', (select count(*) from unread u
+                   where u.key in (select l.key from live l)
+                     and (u.expires_at is null or u.expires_at > now())),
+        'more', greatest((select count(*) from live) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
                     'id', s.key,
@@ -343,6 +364,7 @@ begin
                     'silent', s.silent,
                     'data', s.data,
                     'time', (extract(epoch from s.created_at) * 1000)::bigint,
+                    'expiresAt', (extract(epoch from s.expires_at) * 1000)::bigint,
                     'markRead', true
                   ) order by s.id desc)
              from shown s),
@@ -603,8 +625,8 @@ create trigger realtime_push_devices_deleted
 -- default, so revoking from public alone is not enough.
 revoke all on function public.realtime_push_register(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_unregister(text) from public, anon, authenticated;
-revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean) from public, anon, authenticated;
-revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean) from public, anon, authenticated;
+revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) from public, anon, authenticated;
+revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_read(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_all_read() from public, anon, authenticated;
 revoke all on function public.realtime_push_send_test(text, text) from public, anon, authenticated;
@@ -626,6 +648,6 @@ grant execute on function public.realtime_push_send_test(text, text) to authenti
 grant execute on function public.realtime_push_snapshot(text, text) to anon, authenticated;
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
-grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean) to service_role;
-grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean) to service_role;
+grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) to service_role;
+grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;

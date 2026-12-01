@@ -100,6 +100,14 @@ values (md5('alice')::uuid), (md5('bob')::uuid), (md5('carol')::uuid), (md5('dav
 \ir ../realtime_push.sql
 \ir ../realtime_push.sql
 
+\echo '== an install from before expires_at gets the column, and its 6-argument realtime_push_send is replaced'
+alter table public.realtime_push_notifications drop column expires_at;
+drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz);
+create function public.realtime_push_send(p_user uuid, p_key text, p_title text, p_body text default '',
+                                          p_data jsonb default '{}', p_silent boolean default false)
+returns bigint language sql as $$ select null::bigint $$;
+\ir ../realtime_push.sql
+
 do $$
 begin
   assert (select count(*) from pg_proc
@@ -217,8 +225,8 @@ begin
         ('public.realtime_push_snapshot(text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
-        ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean)', array[]::text[]),
-        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean)', array[]::text[]),
+        ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
+        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
         ('public.realtime_push_signal(uuid[])', array[]::text[]),
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
@@ -231,10 +239,11 @@ begin
     assert has_function_privilege(r.who, r.fn, 'execute') = (r.who = any (r.allowed)),
            format('%s execute on %s', r.who, r.fn);
   end loop;
-  assert has_function_privilege('service_role', 'public.realtime_push_send(uuid, text, text, text, jsonb, boolean)',
+  assert has_function_privilege('service_role', 'public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)',
                                 'execute'), 'service_role execute on send';
   assert has_function_privilege('service_role',
-                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean)', 'execute'),
+                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)',
+                                'execute'),
          'service_role execute on send_many';
   assert has_function_privilege('service_role', 'public.realtime_push_signal(uuid[])', 'execute'),
          'service_role execute on signal';
@@ -356,7 +365,8 @@ begin
            'badge', 1, 'more', 0,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'chat:42', 'revision', v_id, 'title', 'Ana', 'body', 'See you at 3',
-             'silent', false, 'data', '{"route": "/chat/42"}'::jsonb, 'time', v_time, 'markRead', true))),
+             'silent', false, 'data', '{"route": "/chat/42"}'::jsonb, 'time', v_time, 'expiresAt', null,
+             'markRead', true))),
          format('snapshot shape, got %s', v);
 
   assert (select count(*) from realtime.sent) = 2, 'one signal per device of alice';
@@ -377,7 +387,7 @@ begin
            'badge', 1, 'more', 0,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'hello', 'revision', v_id, 'title', 'Hi', 'body', '', 'silent', false, 'data', '{}'::jsonb,
-             'time', v_time, 'markRead', true))),
+             'time', v_time, 'expiresAt', null, 'markRead', true))),
          format('defaults for body, data and silent, got %s', v);
   assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
          'only bob''s device is signalled';
@@ -440,6 +450,18 @@ begin
   assert not exists (select 1 from public.realtime_push_notifications where key = 'route:9'),
          'null or empty users insert nothing';
   assert not exists (select 1 from realtime.sent), 'and signal nobody';
+
+  perform test.act_as('service_role');
+  v_ids := array(select public.realtime_push_send_many(
+             array[md5('alice')::uuid, md5('bob')::uuid], 'route:10', 'Expired route', '', '{}', false,
+             now() - interval '1 minute'));
+  perform test.act_as('postgres');
+  assert (select bool_and(expires_at = now() - interval '1 minute')
+            from public.realtime_push_notifications where id = any (v_ids)) and cardinality(v_ids) = 2,
+         'p_expires_at is stored on every row';
+  assert not (public.realtime_push_snapshot_for(md5('alice')::uuid) -> 'notifications') @> '[{"id": "route:10"}]'
+     and not (public.realtime_push_snapshot_for(md5('bob')::uuid) -> 'notifications') @> '[{"id": "route:10"}]',
+         'an expired send_many is in nobody''s snapshot';
 end
 $$;
 
@@ -467,9 +489,11 @@ begin
            'badge', 4, 'more', 0,
            'notifications', jsonb_build_array(
              jsonb_build_object('id', 'chat:42', 'revision', a3, 'title', 'Ana', 'body', 'three',
-                                'silent', false, 'data', '{}'::jsonb, 'time', v_time, 'markRead', true),
+                                'silent', false, 'data', '{}'::jsonb, 'time', v_time, 'expiresAt', null,
+                                'markRead', true),
              jsonb_build_object('id', 'chat:7', 'revision', b1, 'title', 'Bruno', 'body', 'hey',
-                                'silent', true, 'data', '{}'::jsonb, 'time', v_time, 'markRead', true))),
+                                'silent', true, 'data', '{}'::jsonb, 'time', v_time, 'expiresAt', null,
+                                'markRead', true))),
          format('grouped by key, got %s', v);
 
   update public.realtime_push_notifications set read_at = now() where id = a3;
@@ -507,6 +531,36 @@ begin
          'the newest key first';
   assert v #>> '{notifications,19,id}' = 'k6', 'the oldest five keys are left out';
   assert (v ->> 'more')::int = 5, format('more, got %s', v ->> 'more');
+end
+$$;
+
+\echo '== an expired row is in neither the snapshot nor the badge, and does not bring back an older row of its key'
+do $$
+declare
+  v_ends bigint := (extract(epoch from now() + interval '1 hour') * 1000)::bigint;
+  v      jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Being prepared');
+  perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Driver arriving, code 1234',
+                                    p_expires_at => now() - interval '1 second');
+  perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Your code', '', '{}', false, now() - interval '1 second');
+  perform public.realtime_push_send(md5('alice')::uuid, 'offer', 'Old offer',
+                                    p_expires_at => now() - interval '1 second');
+  perform public.realtime_push_send(md5('alice')::uuid, 'offer', 'Ends tonight',
+                                    p_expires_at => now() + interval '1 hour');
+  -- The calls from before p_expires_at still work.
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'one', '{}', false);
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'two');
+  perform test.act_as('postgres');
+
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].id') = '["chat:42", "offer"]'::jsonb,
+         format('a key whose newest row expired is left out, older rows included, got %s', v);
+  assert (v ->> 'badge')::int = 3, format('the badge counts neither those nor an expired older row, got %s', v);
+  assert v #> '{notifications,0,expiresAt}' = 'null'::jsonb and (v #>> '{notifications,1,expiresAt}')::bigint = v_ends,
+         format('expiresAt in milliseconds, null without one, got %s', v);
 end
 $$;
 
