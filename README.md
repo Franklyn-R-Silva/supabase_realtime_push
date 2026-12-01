@@ -484,7 +484,7 @@ await SupabaseRealtimePush.start(
 
 ```sql
 'channel', 'offers',
-'largeIcon', 'https://example.com/avatars/' || c.sender_id || '.png'
+'largeIcon', 'https://<ref>.supabase.co/storage/v1/object/public/avatars/' || c.sender_id || '.png'
 ```
 
 - A notification without `channel`, or with one `start` did not declare, goes
@@ -493,6 +493,13 @@ await SupabaseRealtimePush.start(
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
   shows without it.
+- Build `largeIcon` only from storage you control, such as your project's
+  Supabase Storage, never from a URL a user typed (a profile's `avatar_url`).
+  The phone downloads it with the app closed, so the owner of that server
+  learns each recipient's IP address and when the notification arrived, and
+  a URL to a private address makes the phone send requests inside its own
+  network. The device skips a host that is a private, loopback or link-local
+  IP address.
 - Android keeps a channel's sound and importance as the user set them. A
   channel you stop declaring stays in the app's settings until a reinstall.
 - The ready-made inbox sets neither.

@@ -84,7 +84,7 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         data = json.optJSONObject("data")?.toString(),
         reply = json.opt("reply") as? Boolean ?: false,
         channel = json.opt("channel") as? String,
-        largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") },
+        largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) },
         time = (json.opt("time") as? Number)?.toLong(),
         markRead = json.opt("markRead") as? Boolean ?: false,
     )
