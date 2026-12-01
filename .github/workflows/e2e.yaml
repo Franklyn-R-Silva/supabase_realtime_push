@@ -27,6 +27,9 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Both emulator steps and the snapshot's cache key.
+      API_LEVEL: 34
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -73,12 +76,12 @@ jobs:
           path: |
             ~/.android/avd/*
             ~/.android/adb*
-          key: avd-34-default-x86_64
+          key: avd-${{ env.API_LEVEL }}-default-x86_64
 
       - if: steps.avd.outputs.cache-hit != 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ env.API_LEVEL }}
           target: default
           arch: x86_64
           force-avd-creation: false
@@ -101,7 +104,7 @@ jobs:
 
       - uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
-          api-level: 34
+          api-level: ${{ env.API_LEVEL }}
           target: default
           arch: x86_64
           force-avd-creation: false
