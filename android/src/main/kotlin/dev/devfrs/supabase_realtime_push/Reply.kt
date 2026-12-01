@@ -9,8 +9,11 @@ import java.util.concurrent.TimeUnit
 /** The SQL function that takes a reply typed in the shade (contract §9). */
 internal const val REPLY_FUNCTION = "realtime_push_reply"
 
-/** A reply is sent from a receiver, where the service's client may not exist: the snapshot's timeout. */
-private val replyHttp = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
+/**
+ * A reply is sent from a receiver, where the service's client may not exist. The shade sends a Reply as a
+ * foreground broadcast, which Android calls not responding past 10 s: this leaves time for the repost.
+ */
+private val replyHttp = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build()
 
 internal fun replyRequest(config: Config, credentials: Credentials, id: String, text: String): Request = rpcRequest(
     config,

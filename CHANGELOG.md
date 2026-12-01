@@ -2,6 +2,14 @@
 
 ## 0.2.0 - Unreleased
 
+- A reply from the shade no longer runs into Android's 10 s limit, past
+  which the app is "not responding" and, without the foreground service,
+  killed with the "Not sent" repost and the typed text. The reply, button and
+  Mark as read calls time out after 5 s instead of 10 s.
+- A reply that fails while a snapshot posts a newer revision of its
+  notification no longer leaves the older one in the shade for good: the next
+  snapshot puts the newer one back. The "Not sent" repost also keeps its large
+  icon when the reply runs in a new process.
 - A channel's own sound and vibration:
   `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
   plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,

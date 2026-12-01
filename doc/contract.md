@@ -465,7 +465,7 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   the next snapshot would otherwise put it back. It comes back when its
   revision grows, so a reply handler that bumps the revision without clearing
   the notification makes the user's own reply alert.
-- **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
+- **Not sent**: anything else, an HTTP error, a timeout (5 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
@@ -474,9 +474,10 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
   the phone's clock, and the repost times out when the original would have.
   One that expired while the reply was in flight is removed, not reposted.
-  Its `image` picture, `progress` and `ongoing` stay too.
+  Its `largeIcon` and `image` pictures, `progress` and `ongoing` stay too.
   This stays until the snapshot changes or removes that notification, or it
-  expires. Android
+  expires; a newer revision a snapshot posted while the reply was in flight
+  comes back with the next snapshot. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.
@@ -512,7 +513,7 @@ it does not open the app and, unlike Reply, does not ask to unlock the phone.
    `POST <supabaseUrl>/rest/v1/rpc/realtime_push_read`, the snapshot's headers
    (`apikey`, `Content-Profile: public`), body
    `{"p_topic": "...", "p_secret": "...", "p_id": "<the notification's id>"}`,
-   under the same rules as a reply (section 9), with a 10 s timeout. What it
+   under the same rules as a reply (section 9), with a 5 s timeout. What it
    does is up to `realtime_push_read_for` (section 7); the default marks the
    inbox rows read, so the notification leaves the user's other devices too.
 
@@ -542,7 +543,7 @@ A tap sends, off the main thread:
 `POST <supabaseUrl>/rest/v1/rpc/realtime_push_action`, the snapshot's headers
 (`apikey`, `Content-Profile: public`), body
 `{"p_topic": "...", "p_secret": "...", "p_id": "<the notification's id>", "p_action": "<the button's id>"}`,
-under the same rules as a reply (section 9), with a 10 s timeout.
+under the same rules as a reply (section 9), with a 5 s timeout.
 
 `p_id` and `p_action` come from the phone, so the function hands them to
 `realtime_push_action_for` (section 7) only when `realtime_push_snapshot_for`,
@@ -555,7 +556,7 @@ The outcome works like a reply's (section 9):
 
 - **Sent**: the server answered `true`. The notification is removed and
   counts as dismissed at its shown revision.
-- **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`. The
+- **Not sent**: anything else, an HTTP error, a timeout (5 s), or `null`. The
   notification is posted again, alerting, with "Not sent" in its header (the
   string resource of a failed reply, `supabase_realtime_push_reply_failed`)
   and every field it had, its buttons, Reply and "Mark as read" included, so
