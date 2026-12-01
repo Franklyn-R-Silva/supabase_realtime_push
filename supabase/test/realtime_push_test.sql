@@ -157,8 +157,8 @@ begin
   assert (select count(*) from pg_constraint
            where conrelid = 'public.realtime_push_devices'::regclass and contype = 'f') = 2,
          'two foreign keys on devices, to the user and to the session';
-  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 3,
-         'three indexes on notifications';
+  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 4,
+         'four indexes on notifications';
   assert not exists (select 1 from pg_proc
                       where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%'
                         and prosecdef and not ('search_path=""' = any (coalesce(proconfig, '{}')))),
@@ -551,9 +551,13 @@ begin
 
   update public.realtime_push_notifications set read_at = now() where id = a3;
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
-  assert (v ->> 'badge')::int = 3, format('badge after one read, got %s', v);
-  assert (v #>> '{notifications,0,revision}')::bigint = a2 and v #>> '{notifications,0,body}' = 'two',
-         format('the newest unread row of the key takes over, got %s', v);
+  assert jsonb_path_query_array(v, '$.notifications[*].id') = '["chat:7"]'::jsonb and (v ->> 'badge')::int = 1,
+         format('reading the newest row of a key reads the key: its older unread rows do not come back, got %s', v);
+  update public.realtime_push_notifications set read_at = now() where id = a1;
+  update public.realtime_push_notifications set read_at = null where id = a3;
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert (v ->> 'badge')::int = 3 and (v #>> '{notifications,0,revision}')::bigint = a3,
+         format('an older read row hides nothing newer, got %s', v);
 
   perform test.act_as('service_role');
   b2 := public.realtime_push_send(md5('alice')::uuid, 'chat:7', 'Bruno', 'again');
@@ -744,6 +748,40 @@ begin
 end
 $$;
 
+\echo '== a newer row of its key read before a scheduled one is due replaced it for good'
+do $$
+declare
+  v_reminder bigint;
+  v          jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  -- 7:00, the reminder for 9:00; 8:00, a newer row of its key, which the user reads.
+  v_reminder := public.realtime_push_send(md5('alice')::uuid, 'appointment:7', 'Dentist at 9:00',
+                                          p_send_at => now() + interval '1 hour');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appointment:7', 'Moved to 10:30');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'hi');
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_mark_read('appointment:7');
+  perform test.act_as('postgres');
+  assert (select read_at is null from public.realtime_push_notifications where id = v_reminder),
+         'marking read leaves the reminder not due yet unread';
+
+  -- 9:00: the reminder is due.
+  update public.realtime_push_notifications set send_at = now() - interval '30 seconds' where id = v_reminder;
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].id') = '["chat:42"]'::jsonb and (v ->> 'badge')::int = 1,
+         format('the key stays hidden and uncounted, got %s', v);
+
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appointment:7', 'Starts in 5 minutes');
+  perform test.act_as('postgres');
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert v #>> '{notifications,0,title}' = 'Starts in 5 minutes' and (v ->> 'badge')::int = 2,
+         format('a newer row shows, and the badge still leaves the replaced reminder out, got %s', v);
+end
+$$;
+
 \echo '== mark_read clears a key, for its owner only, with one signal'
 do $$
 declare
@@ -814,7 +852,7 @@ begin
 end
 $$;
 
-\echo '== the README''s trim deletes old read and expired rows, but not one hiding an older unread row, and wakes nobody'
+\echo '== the README''s trim deletes old read and expired rows, but not those hiding an older unread row, and wakes nobody'
 do $$
 declare
   v_before jsonb;
@@ -826,24 +864,26 @@ begin
   perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Being prepared');
   perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Driver arriving',
                                     p_expires_at => now() - interval '31 days');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appt', 'Dentist at 9:00');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appt', 'Moved to 10:30');
   perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'hi');
   perform test.act_as('postgres');
-  update public.realtime_push_notifications set read_at = now() - interval '31 days' where key = 'old';
+  update public.realtime_push_notifications set read_at = now() - interval '31 days'
+   where key = 'old' or title = 'Moved to 10:30';
   v_before := public.realtime_push_snapshot_for(md5('alice')::uuid);
   truncate realtime.sent;
 
   -- Verbatim from README.md, "5. Send a notification": keep the two in sync.
   delete from public.realtime_push_notifications n
-   where n.read_at < now() - interval '30 days'
-      or (n.expires_at < now() - interval '30 days'
-          -- Not while it hides an older unread row of its key, which would come back.
-          and not exists (select 1 from public.realtime_push_notifications o
-                           where o.user_id = n.user_id and o.key = n.key
-                             and o.id < n.id and o.read_at is null));
+   where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
+     -- Not while it hides an older unread row of its key, which would come back.
+     and not exists (select 1 from public.realtime_push_notifications o
+                      where o.user_id = n.user_id and o.key = n.key
+                        and o.id < n.id and o.read_at is null);
 
   assert (select array_agg(title order by id) from public.realtime_push_notifications)
-         = array['Being prepared', 'Driver arriving', 'Ana'],
-         'the old read row and the old expired one go; the one hiding Being prepared stays';
+         = array['Being prepared', 'Driver arriving', 'Dentist at 9:00', 'Moved to 10:30', 'Ana'],
+         'the old read row and the old expired one go; the ones hiding Being prepared and Dentist at 9:00 stay';
   assert public.realtime_push_snapshot_for(md5('alice')::uuid) = v_before, 'the snapshot is the same';
   assert not exists (select 1 from realtime.sent), 'and nobody is signalled';
 end

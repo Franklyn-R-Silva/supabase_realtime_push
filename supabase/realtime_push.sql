@@ -226,6 +226,11 @@ create index if not exists realtime_push_notifications_unread
   on public.realtime_push_notifications (user_id, key, id desc)
   where read_at is null;
 
+-- The snapshot looks up whether a newer row of a key was read.
+create index if not exists realtime_push_notifications_read
+  on public.realtime_push_notifications (user_id, key, id desc)
+  where read_at is not null;
+
 -- Users read their own rows, once due (an app listing its inbox must not show
 -- a reminder early); every write goes through the functions below.
 alter table public.realtime_push_notifications enable row level security;
@@ -355,11 +360,11 @@ $$;
 -- The snapshot
 -- =============================================================================
 
--- The default reads the inbox: one notification per key (its newest unread
--- row that is due; a key whose newest row expired is gone), newest first, at
--- most 20; badge = the unexpired unread rows of the keys left; more = the
--- keys past those 20. Created only when missing, so a version you wrote
--- survives running this file again.
+-- The default reads the inbox: one notification per key (its newest row that
+-- is due; a key whose newest due row was read or expired is gone), newest
+-- first, at most 20; badge = the unexpired unread rows of the keys left,
+-- newer than any read one; more = the keys past those 20. Created only when
+-- missing, so a version you wrote survives running this file again.
 do $do$
 begin
   if to_regprocedure('public.realtime_push_snapshot_for(uuid)') is null then
@@ -376,6 +381,11 @@ begin
            and n.read_at is null
            -- Not due yet: not sent, so the row it will replace stays until then.
            and (n.send_at is null or n.send_at <= now())
+           -- Replaced for good by a newer row of its key that was read: a reminder
+           -- that waited must not come back once due.
+           and not exists (select 1 from public.realtime_push_notifications r
+                            where r.user_id = p_user and r.key = n.key and r.id > n.id
+                              and r.read_at is not null)
       ),
       newest as (
         select distinct on (u.key) u.*
@@ -730,8 +740,8 @@ $$;
 -- One signal per statement, not per row: marking ten rows read sends one.
 -- Inserts and updates can change the snapshot, and so can deleting an unread
 -- row that is due and has not expired. Deleting a row read, expired or not
--- due yet does not (the README's trim keeps an expired one that hides an
--- older row of its key), so a nightly trim of the inbox wakes no phone.
+-- due yet does not (the README's trim keeps one that hides an older unread
+-- row of its key), so a nightly trim of the inbox wakes no phone.
 -- Neither does inserting rows not due yet: realtime_push_signal_due signals
 -- them then.
 create or replace function public.realtime_push_notifications_changed()
@@ -776,7 +786,9 @@ create trigger realtime_push_notifications_deleted
 -- Signals the users with rows that became due in the last minute: run it
 -- every minute (pg_cron, see the top of this file). A row that falls between
 -- two runs shows at the phone's next periodic check; one signalled twice
--- costs one more snapshot read.
+-- costs one more snapshot read. Every user due in that minute is signalled
+-- at one commit: spread a fleet's send_at over several minutes (README
+-- "Limits").
 create or replace function public.realtime_push_signal_due()
 returns void
 language sql
