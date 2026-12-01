@@ -136,8 +136,8 @@ returns setof bigint language sql as $$ select null::bigint $$;
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 17,
-         'seventeen functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 18,
+         'eighteen functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -259,7 +259,8 @@ begin
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
         ('public.realtime_push_read_for(uuid, text)', array[]::text[]),
         ('public.realtime_push_notifications_changed()', array[]::text[]),
-        ('public.realtime_push_devices_deleted()', array[]::text[])
+        ('public.realtime_push_devices_deleted()', array[]::text[]),
+        ('public.realtime_push_check(uuid)', array[]::text[])
       ) as t (fn, allowed),
       unnest(array['anon', 'authenticated']) as who
   loop
@@ -277,6 +278,8 @@ begin
          'service_role execute on signal';
   assert has_function_privilege('service_role', 'public.realtime_push_signal_due()', 'execute'),
          'service_role execute on signal_due';
+  assert has_function_privilege('service_role', 'public.realtime_push_check(uuid)', 'execute'),
+         'service_role execute on check';
 
   foreach priv in array array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
     assert not has_table_privilege('anon', 'public.realtime_push_devices', priv), 'anon ' || priv || ' on devices';
@@ -594,6 +597,20 @@ begin
   assert (v ->> 'badge')::int = 3, format('the badge counts neither those nor an expired older row, got %s', v);
   assert v #> '{notifications,0,expiresAt}' = 'null'::jsonb and (v #>> '{notifications,1,expiresAt}')::bigint = v_ends,
          format('expiresAt in milliseconds, null without one, got %s', v);
+end
+$$;
+
+\echo '== realtime_push_check finds nothing to report in the default inbox'
+do $$
+declare
+  v text[];
+begin
+  perform test.act_as('service_role');
+  v := array(select coalesce(c.id, '-') || ': ' || c.problem from public.realtime_push_check(md5('carol')::uuid) c);
+  assert v = '{}', format('twenty notifications and more, got %s', v);
+  v := array(select coalesce(c.id, '-') || ': ' || c.problem from public.realtime_push_check(md5('alice')::uuid) c);
+  assert v = '{}', format('expiresAt, as a number and as null, got %s', v);
+  perform test.act_as('postgres');
 end
 $$;
 
@@ -1195,6 +1212,105 @@ begin
   assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('wrong')) is null,
          'a wrong pair still gets null';
   perform test.act_as('postgres');
+end
+$$;
+
+\echo '== a replacement that returns a JSON null is an empty shade too'
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable as $$
+  select 'null'::jsonb
+$$;
+
+do $$
+begin
+  perform test.act_as('anon');
+  assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
+         = '{"notifications": []}'::jsonb, 'a JSON null from the replacement becomes an empty snapshot';
+  perform test.act_as('postgres');
+end
+$$;
+
+-- =============================================================================
+-- realtime_push_check
+-- =============================================================================
+
+\echo '== realtime_push_check reports what the phone would skip or ignore'
+-- Returns what test.snapshot holds, or SQL null when it is empty.
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable as $$
+  select nullif(current_setting('test.snapshot', true), '')::jsonb
+$$;
+
+-- Fails unless realtime_push_check reports exactly p_expected, each row as
+-- 'id: problem' ('-' for a null id), for a snapshot_for returning p_snapshot.
+create function test.expect_check(p_snapshot jsonb, p_expected text[]) returns void language plpgsql as $$
+declare
+  v_got text[];
+begin
+  perform set_config('test.snapshot', coalesce(p_snapshot::text, ''), true);
+  v_got := array(select coalesce(c.id, '-') || ': ' || c.problem
+                   from public.realtime_push_check(md5('alice')::uuid) c);
+  if v_got is distinct from p_expected then
+    raise exception 'for %: expected % but got %', p_snapshot, p_expected, v_got;
+  end if;
+end
+$$;
+
+create function test.entries(variadic p_entries jsonb[]) returns jsonb language sql immutable as $$
+  select jsonb_build_object('notifications', to_jsonb(p_entries))
+$$;
+
+do $$
+declare
+  ok jsonb := '{"id": "a", "revision": 1, "title": "t"}';
+begin
+  -- The snapshot as a whole.
+  perform test.expect_check(null, array['-: null: the phone shows no notifications']);
+  perform test.expect_check('null', array['-: a JSON null, not an object: the phone stops, as for an unknown device']);
+  perform test.expect_check('[]', array['-: a JSON array, not an object: the phone fails to read it']);
+  perform test.expect_check('{"notifications": [], "bagde": 1}', array['-: unknown key "bagde": ignored']);
+  perform test.expect_check('{"badge": "3"}', array['-: badge is not a number: ignored']);
+  perform test.expect_check('{"badge": -1, "more": -2}',
+                            array['-: badge is negative: read as 0', '-: more is negative: read as 0']);
+  perform test.expect_check('{"badge": null, "more": null, "notifications": null}', '{}');
+  perform test.expect_check('{"notifications": {}}', array['-: notifications is not an array: the phone shows none']);
+  perform test.expect_check(
+    jsonb_build_object('notifications', (select jsonb_agg(ok || jsonb_build_object('id', 'k' || i))
+                                           from generate_series(1, 21) i)),
+    array['-: 21 notifications: return at most 20, the rest in more (the phone keeps 50)']);
+
+  -- Every field of contract section 3, of the right type, or null when optional.
+  perform test.expect_check(test.entries(
+    ok || '{"body": "b", "silent": true, "reply": true, "markRead": true, "channel": "c",
+            "largeIcon": "https://example.com/a.png", "time": 1, "expiresAt": 2, "lockScreen": "redacted",
+            "publicTitle": "New message", "data": {"route": "/"}}',
+    '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "data": null}'), '{}');
+
+  -- One entry each.
+  perform test.expect_check(test.entries('"a"'), array['notifications[0]: not a JSON object: entry skipped']);
+  perform test.expect_check(test.entries(ok - 'id'), array['notifications[0]: id is missing: entry skipped']);
+  perform test.expect_check(test.entries(ok || '{"id": ""}'), array['notifications[0]: id is empty: entry skipped']);
+  perform test.expect_check(test.entries(ok || '{"revision": "1"}'),
+                            array['a: revision is not a JSON number: entry skipped']);
+  perform test.expect_check(test.entries(ok || '{"title": null}'), array['a: title is not a JSON string: entry skipped']);
+  perform test.expect_check(test.entries(ok || '{"silent": "true"}'), array['a: silent is not a JSON boolean: ignored']);
+  perform test.expect_check(test.entries(ok || '{"data": "x"}'), array['a: data is not a JSON object: ignored']);
+  perform test.expect_check(test.entries(ok || '{"expiresAt": "2026-12-01"}'),
+                            array['a: expiresAt is not a JSON number: ignored']);
+  perform test.expect_check(test.entries(ok || '{"largeicon": "https://example.com/a.png"}'),
+                            array['a: unknown key "largeicon": ignored']);
+  perform test.expect_check(test.entries(ok || '{"largeIcon": "http://example.com/a.png"}'),
+                            array['a: largeIcon is not https://: ignored']);
+  perform test.expect_check(test.entries(ok || jsonb_build_object('data', jsonb_build_object('x', repeat('x', 4096)))),
+                            array['a: data is over 4 KB: entry skipped']);
+  perform test.expect_check(test.entries(ok || '{"lockScreen": "secret"}'),
+                            array['a: lockScreen is not "hidden" or "redacted": read as "hidden"']);
+  perform test.expect_check(test.entries(ok || '{"publicTitle": "New message"}'),
+                            array['a: publicTitle without lockScreen "redacted": ignored']);
+
+  -- The phone keeps the first entry of an id that it does not skip.
+  perform test.expect_check(test.entries(ok, ok || '{"revision": 2}'), array['a: duplicate id: entry skipped']);
+  perform test.expect_check(test.entries(ok - 'title', ok), array['a: title is missing: entry skipped']);
 end
 $$;
 

@@ -12,6 +12,19 @@
   `drop function public.realtime_push_snapshot_for(uuid);` and
   `drop function public.realtime_push_read_for(uuid, text);` first, since the
   script keeps existing ones. Run the script again to get it.
+- A snapshot read that fails with a network error, a timeout, HTTP 5xx (the
+  `57014` statement timeout too), 408 or 429 is retried while the screen is
+  on: up to 3 times, after about 2, 4 and 8 s, randomly spread like
+  reconnects. Before, it waited for the next signal or the 5-minute watchdog.
+  A 401, 404, 406 or other 4xx is not retried.
+- A `realtime_push_snapshot_for` that returns a JSON `null` (a jsonb column
+  holding `null`) now gives an empty snapshot, like a SQL `null`. It reached
+  the phone as `null`, which stopped the service as `rejected` for a device
+  that was still registered. Run the script again to get it.
+- `realtime_push_check(user_id)` lists what the phone would skip or ignore in
+  a user's snapshot (a missing title, a duplicate id, a typo such as
+  `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
+  editor. Run the script again to get it.
 - `realtime_push_send_many(p_users, ...)` sends one notification to many
   users in one statement, so each of their devices gets one signal. README
   "Limits" covers Realtime's messages per second and how to send a big fleet
@@ -34,6 +47,9 @@
   key. Calls without it work as before. Run the script again to get it,
   after `drop function public.realtime_push_snapshot_for(uuid);` if you never
   replaced the default: the script keeps an existing one, as for `"time"`.
+- Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
+  (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
+  when this package is the wrong choice. Linked from README "Who it is for".
 
 ## 0.1.0 - 2026-12-01
 

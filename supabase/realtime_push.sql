@@ -45,7 +45,8 @@
 --     in doc/contract.md section 3). It runs inside realtime_push_snapshot,
 --     whose search_path is empty: give yours `set search_path = public` or
 --     schema-qualify every name, or it fails with "relation does not exist"
---     and the phones show nothing. Then call
+--     and the phones show nothing. select * from realtime_push_check(user_id)
+--     lists what the phone would skip in it. Then call
 --     realtime_push_signal(array[user_id]) from your own triggers. Make that
 --     trigger function `security definer set search_path = ''`: the signal is
 --     granted to service_role only, so a trigger running as the signed-in
@@ -432,8 +433,9 @@ begin
   end if;
 
   -- null means "unknown device" and stops the service for good; a replaced
-  -- snapshot_for that finds no rows must mean an empty shade instead.
-  return coalesce(public.realtime_push_snapshot_for(v_user), '{"notifications": []}'::jsonb);
+  -- snapshot_for that finds no rows must mean an empty shade instead. So must
+  -- a JSON null (a jsonb column holding null): PostgREST sends it as null too.
+  return coalesce(nullif(public.realtime_push_snapshot_for(v_user), 'null'::jsonb), '{"notifications": []}'::jsonb);
 end;
 $$;
 
@@ -671,6 +673,127 @@ create trigger realtime_push_devices_deleted
   for each statement execute function public.realtime_push_devices_deleted();
 
 -- =============================================================================
+-- Checking a snapshot
+-- =============================================================================
+
+-- What the phone would skip or ignore in p_user's snapshot, one row per
+-- problem: id is the entry's id (or notifications[n] without one), null for
+-- the snapshot as a whole. No rows: the phone shows all of it. Run it in the
+-- SQL editor after replacing realtime_push_snapshot_for; it reads any user's
+-- snapshot, so only service_role may call it.
+-- Mirrors parseSnapshot in android/src/main/kotlin/dev/devfrs/supabase_realtime_push/Snapshot.kt: change the two together.
+create or replace function public.realtime_push_check(p_user uuid)
+returns table (id text, problem text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with snap (v) as (
+    select public.realtime_push_snapshot_for(p_user)
+  ),
+  entries (pos, e) as (
+    select t.pos - 1, t.e
+      from snap,
+           jsonb_array_elements(case when jsonb_typeof(v -> 'notifications') = 'array'
+                                     then v -> 'notifications' end) with ordinality as t (e, pos)
+  ),
+  -- An entry's fields in doc/contract.md section 3, with their JSON types
+  -- (none for lockScreen, which reads any value).
+  known (key, type, required) as (
+    values ('id', 'string', true), ('revision', 'number', true), ('title', 'string', true),
+           ('body', 'string', false), ('silent', 'boolean', false), ('reply', 'boolean', false),
+           ('markRead', 'boolean', false), ('channel', 'string', false),
+           ('largeIcon', 'string', false), ('time', 'number', false), ('expiresAt', 'number', false),
+           ('lockScreen', null, false), ('publicTitle', 'string', false), ('data', 'object', false)
+  ),
+  -- skipped: the phone leaves the whole entry out, not only the field.
+  entry_problems (pos, problem, skipped) as (
+    select pos, 'not a JSON object: entry skipped', true
+      from entries
+     where jsonb_typeof(e) <> 'object'
+    union all
+    select pos, k.key || case when e ? k.key then ' is not a JSON ' || k.type else ' is missing' end
+                || case when k.required then ': entry skipped' else ': ignored' end, k.required
+      from entries, known k
+     where jsonb_typeof(e) = 'object'
+       and case when k.required then jsonb_typeof(e -> k.key) is distinct from k.type
+                else jsonb_typeof(e -> k.key) not in (k.type, 'null') end
+    union all
+    select pos, 'id is empty: entry skipped', true
+      from entries
+     where e ->> 'id' = ''
+    union all
+    select pos, format('unknown key "%s": ignored', k), false
+      from entries, jsonb_object_keys(case when jsonb_typeof(e) = 'object' then e end) k
+     where k not in (select key from known)
+    union all
+    -- Not checked: a host that is a private, loopback or link-local IP address, which the phone ignores too.
+    select pos, 'largeIcon is not https://: ignored', false
+      from entries
+     where jsonb_typeof(e -> 'largeIcon') = 'string' and e ->> 'largeIcon' not like 'https://%'
+    union all
+    -- Close to the phone's count, not exact: jsonb's text has a space after each : and ,.
+    select pos, 'data is over 4 KB: entry skipped', true
+      from entries
+     where jsonb_typeof(e -> 'data') = 'object' and octet_length((e -> 'data')::text) > 4096
+    union all
+    select pos, 'lockScreen is not "hidden" or "redacted": read as "hidden"', false
+      from entries
+     where jsonb_typeof(e -> 'lockScreen') <> 'null' and e -> 'lockScreen' not in ('"hidden"', '"redacted"')
+    union all
+    select pos, 'publicTitle without lockScreen "redacted": ignored', false
+      from entries
+     where jsonb_typeof(e -> 'publicTitle') = 'string' and e -> 'lockScreen' is distinct from '"redacted"'
+  ),
+  -- Of the entries it does not skip, the phone keeps the first of each id.
+  duplicates (pos) as (
+    select d.pos
+      from (select n.pos, row_number() over (partition by n.e ->> 'id' order by n.pos) as nth
+              from entries n
+             where not exists (select 1 from entry_problems p where p.pos = n.pos and p.skipped)) d
+     where d.nth > 1
+  ),
+  found (pos, problem) as (
+    select null::bigint, 'null: the phone shows no notifications'
+      from snap
+     where v is null
+    union all
+    select null, format('a JSON %s, not an object: the phone %s', jsonb_typeof(v),
+                        case jsonb_typeof(v) when 'null' then 'stops, as for an unknown device'
+                                             else 'fails to read it' end)
+      from snap
+     where jsonb_typeof(v) <> 'object'
+    union all
+    select null, format('unknown key "%s": ignored', k)
+      from snap, jsonb_object_keys(case when jsonb_typeof(v) = 'object' then v end) k
+     where k not in ('badge', 'more', 'notifications')
+    union all
+    select null, k || case jsonb_typeof(v -> k) when 'number' then ' is negative: read as 0'
+                                                else ' is not a number: ignored' end
+      from snap, unnest(array['badge', 'more']) k
+     where case jsonb_typeof(v -> k) when 'number' then (v ->> k)::numeric < 0
+                                     else jsonb_typeof(v -> k) <> 'null' end
+    union all
+    select null, 'notifications is not an array: the phone shows none'
+      from snap
+     where jsonb_typeof(v -> 'notifications') not in ('array', 'null')
+    union all
+    select null, format('%s notifications: return at most 20, the rest in more (the phone keeps 50)', count(*))
+      from entries
+    having count(*) > 20
+    union all
+    select p.pos, p.problem from entry_problems p
+    union all
+    select pos, 'duplicate id: entry skipped' from duplicates
+  )
+  select coalesce(nullif(n.e ->> 'id', ''), 'notifications[' || f.pos || ']'), f.problem
+    from found f
+    left join entries n on n.pos = f.pos
+   order by f.pos nulls first, f.problem;
+$$;
+
+-- =============================================================================
 -- Who may call what
 -- =============================================================================
 
@@ -693,6 +816,7 @@ revoke all on function public.realtime_push_signal(uuid[]) from public, anon, au
 revoke all on function public.realtime_push_signal_due() from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
 revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
+revoke all on function public.realtime_push_check(uuid) from public, anon, authenticated;
 
 grant execute on function public.realtime_push_register(text, text, text) to authenticated;
 grant execute on function public.realtime_push_unregister(text) to authenticated;
@@ -706,3 +830,4 @@ grant execute on function public.realtime_push_send(uuid, text, text, text, json
 grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;
 grant execute on function public.realtime_push_signal_due() to service_role;
+grant execute on function public.realtime_push_check(uuid) to service_role;
