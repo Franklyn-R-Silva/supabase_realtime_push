@@ -57,16 +57,16 @@ internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, f
 private const val MAX_PACKAGE_NOTIFICATIONS = 50
 
 /**
- * The first entries that fit in [MAX_PACKAGE_NOTIFICATIONS] with a summary for each group of two or more,
- * the "connected" notification, "+N more" and the bundle Android makes of ungrouped ones.
+ * The first entries that fit in [MAX_PACKAGE_NOTIFICATIONS] with a summary for each group, the "connected"
+ * notification, "+N more" and the bundle Android makes of ungrouped ones.
  * shortcut: the app's own notifications count too and get no room; count the shade's others if apps mix both.
  */
 private fun List<SnapshotNotification>.fitting(): List<SnapshotNotification> {
     var room = MAX_PACKAGE_NOTIFICATIONS - 3
-    val groups = mutableMapOf<String, Int>()
+    val groups = mutableSetOf<String>()
     return takeWhile { n ->
-        // The second of a group brings its summary.
-        room -= if (n.group != null && groups.merge(n.group, 1, Int::plus) == 2) 2 else 1
+        // The first of a group keeps room for its summary, which stays while one entry of the group is left.
+        room -= if (n.group != null && groups.add(n.group)) 2 else 1
         room >= 0
     }
 }

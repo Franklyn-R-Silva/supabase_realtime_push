@@ -284,9 +284,14 @@ internal class ReconcileTest {
         assertEquals((1..47).map { "$it" }, ungrouped.posts())
         assertEquals(setOf("48"), ungrouped.cancel)
 
-        // The second of each group brings its summary: 15 pairs and the first of the 16th.
+        // Each group brings its summary: 15 pairs and the first of the 16th.
         val paired = planFor(Snapshot(null, fifty.map { it.copy(group = "g${(it.id.toInt() + 1) / 2}") }), shown = emptySet())
         assertEquals(31, paired.post.size)
+
+        // The user swiped "2": the summary of its group stays with "1", so "1" still counts it.
+        val grouped = listOf(n("1", 1).copy(group = "g"), n("2", 1).copy(group = "g")) + fifty.drop(2)
+        val alone = planFor(Snapshot(null, grouped), shown = emptySet(), dismissed = mapOf("2" to 1))
+        assertEquals(listOf("1") + (3..47).map { "$it" }, alone.posts())
 
         // One that is not shown takes no room.
         val dismissed = planFor(Snapshot(null, fifty), shown = emptySet(), dismissed = mapOf("1" to 1))

@@ -3,7 +3,7 @@
 ## 0.2.0 - Unreleased
 
 - A Realtime socket that connects but never opens, such as behind a captive
-  portal that takes the connection and never answers, is dropped after 20 s
+  portal that takes the connection and never answers, is dropped after 60 s
   and reconnected. Before, nothing reconnected it until TCP gave up, and
   signals were missed meanwhile.
 - A snapshot with more than 47 entries, or fewer with groups, no longer goes

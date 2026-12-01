@@ -57,7 +57,7 @@ one, and the database needs no queue.
   bulk insert cost two fetches, not 500.
 - A refused join, or a `phx_close` or `phx_error` on the topic while the
   socket is up, counts as a drop: close the socket and reconnect. So does a
-  socket still not open 20 s after connecting, such as a TLS handshake or
+  socket still not open 60 s after connecting, such as a TLS handshake or
   upgrade that never answers.
 - Reconnect backoff: 1, 2, 5, 10, 30 s, then every 30 s, each wait multiplied
   by a random factor between 0.5 and 1.5. A successful join does not reset it,
