@@ -2,6 +2,10 @@
 
 ## 0.2.0 - Unreleased
 
+- A `realtime_push_snapshot_for` that returns a JSON `null` (a jsonb column
+  holding `null`) now gives an empty snapshot, like a SQL `null`. It reached
+  the phone as `null`, which stopped the service as `rejected` for a device
+  that was still registered. Run the script again to get it.
 - `realtime_push_check(user_id)` lists what the phone would skip or ignore in
   a user's snapshot (a missing title, a duplicate id, a typo such as
   `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
