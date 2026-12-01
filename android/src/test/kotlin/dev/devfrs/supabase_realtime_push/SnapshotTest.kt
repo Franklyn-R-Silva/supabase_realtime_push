@@ -10,7 +10,9 @@ import org.json.JSONObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 internal class SnapshotTest {
     private fun response(code: Int, body: String, request: Request = Request.Builder().url("https://x.supabase.co/rest/v1/rpc/snap").build()) =
@@ -109,13 +111,24 @@ internal class SnapshotTest {
             {"notifications": [
               {"id": "a", "revision": 1, "title": "T", "channel": "offers", "largeIcon": "https://x/a.png"},
               {"id": "b", "revision": 1, "title": "T", "channel": 7, "largeIcon": "http://x/a.png"},
-              {"id": "c", "revision": 1, "title": "T", "largeIcon": "file:///sdcard/a.png"}
+              {"id": "c", "revision": 1, "title": "T", "largeIcon": "file:///sdcard/a.png"},
+              {"id": "d", "revision": 1, "title": "T", "largeIcon": "https://192.168.1.10/a.png"}
             ]}
             """,
         )!!
 
-        assertEquals(listOf("offers", null, null), snapshot.notifications.map { it.channel })
-        assertEquals(listOf("https://x/a.png", null, null), snapshot.notifications.map { it.largeIcon })
+        assertEquals(listOf("offers", null, null, null), snapshot.notifications.map { it.channel })
+        assertEquals(listOf("https://x/a.png", null, null, null), snapshot.notifications.map { it.largeIcon })
+    }
+
+    @Test
+    fun aLargeIconOnAPrivateLoopbackOrLinkLocalAddressIsSkipped() {
+        listOf(
+            "10.0.0.1", "172.16.0.1", "192.168.1.10", "127.0.0.1", "169.254.169.254", "0.0.0.0",
+            "[::1]", "[fe80::1]", "[fd00::1]", "[::ffff:192.168.1.10]",
+        ).forEach { assertTrue(isPrivateIpHost("https://$it/a.png"), it) }
+        listOf("x.supabase.co", "8.8.8.8", "172.32.0.1", "[2001:db8::1]", "10.0.0.1.example.com")
+            .forEach { assertFalse(isPrivateIpHost("https://$it/a.png"), it) }
     }
 
     @Test

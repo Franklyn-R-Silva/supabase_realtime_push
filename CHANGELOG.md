@@ -99,6 +99,12 @@
   HMAC keyed by a per-install secret, and a reply whose extras were changed is
   ignored. Anyone using the Reply action on 0.0.1 is affected and should
   update.
+- Security: a `largeIcon` whose host is a private, loopback or link-local IP
+  address is ignored, like a non-https one, so a snapshot cannot make the
+  phone send requests inside the network it is on. The README now says to
+  build `largeIcon` only from storage you control, never from a URL a user
+  typed, which lets its owner see when and from where each recipient got
+  the notification.
 - Security: `start` refuses a secret key (`sb_secret_…`) or a `service_role`
   JWT as `publishableKey`, with an `ArgumentError` (`bad_arguments` on the
   Android side). Such a key bypasses RLS, and it was shipped in the APK,
