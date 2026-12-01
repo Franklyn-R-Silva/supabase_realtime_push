@@ -163,13 +163,14 @@ It creates, in `public`:
 | `realtime_push_register(p_topic, p_secret, p_platform)` | the app, signed in | Links this device to `auth.uid()` |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Unlinks it (on sign-out) |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service (`anon`) | Returns the snapshot, or `null` for an unknown device |
-| `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent, p_expires_at)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
-| `realtime_push_send_many(p_users, p_key, p_title, p_body, p_data, p_silent, p_expires_at)` | your backend (`service_role`) | The same, to many users in one statement; returns the row ids |
+| `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent, p_expires_at, p_send_at)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
+| `realtime_push_send_many(p_users, p_key, p_title, p_body, p_data, p_silent, p_expires_at, p_send_at)` | your backend (`service_role`) | The same, to many users in one statement; returns the row ids |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Clears that notification on every device |
 | `realtime_push_mark_all_read()` | the app, signed in | Clears all of the user's notifications on every device |
 | `realtime_push_send_test(p_title, p_body)` | the app, signed in | Sends the user a test notification |
 | `realtime_push_snapshot_for(p_user)` | the snapshot | **Yours to replace** (see below) |
 | `realtime_push_signal(p_users)` | your triggers | Wakes those users' devices |
+| `realtime_push_signal_due()` | `pg_cron`, every minute | Wakes the users whose scheduled notifications just became due |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service (`anon`) | Takes a reply typed in the notification |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply | **Yours to replace** ([reply](#reply-from-the-notification)) |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service (`anon`) | Takes "Mark as read" tapped on the notification |
@@ -367,6 +368,24 @@ snapshot and the badge, without bringing back an older one of the same key:
 select realtime_push_send('9f3c…'::uuid, 'login-code', 'Your code is 482913', '',
                           p_expires_at => now() + interval '5 minutes');
 ```
+
+A reminder for later (an appointment tomorrow at 9:00, a payment due today)
+takes `p_send_at`. Until then it is in neither the snapshot nor the badge, an
+older notification of the same key stays as it is, and marking read leaves it
+alone; then it shows with that time. A notification sent with the same key
+in the meantime replaces it for good. To wake the phones at that time, run
+`realtime_push_signal_due()` every minute with `pg_cron`; without it, or for
+a minute it misses, the reminder shows at the phone's next periodic check
+(about every 5 minutes, longer in Doze):
+
+```sql
+select realtime_push_send('9f3c…'::uuid, 'appointment:7', 'Dentist at 9:00', 'In one hour',
+                          p_send_at => '2026-12-02 08:00-03');
+select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()');
+```
+
+The app's own reads of `realtime_push_notifications` see it before then:
+filter on `send_at` there.
 
 From any backend, over HTTP, with a secret key (`sb_secret_…`):
 

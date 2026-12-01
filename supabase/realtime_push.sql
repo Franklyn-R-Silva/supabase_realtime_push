@@ -32,6 +32,11 @@
 --                                 '{"route": "/chat/42"}');
 --     Same key = same notification, replaced in place. The same one to many
 --     users: realtime_push_send_many(array[...], 'route:7', 'New route').
+--   - Scheduled ones (p_send_at => tomorrow at 9:00) wait until then. To
+--     signal the phones at that time, with pg_cron:
+--       select cron.schedule('realtime-push-due', '* * * * *',
+--                            'select public.realtime_push_signal_due()');
+--     Without it they show at the phone's next periodic check.
 --   - The app clears it when the user has seen it:
 --       select realtime_push_mark_read('chat:42');
 --     or every unread one at once: select realtime_push_mark_all_read();
@@ -193,6 +198,16 @@ create table if not exists public.realtime_push_notifications (
 alter table public.realtime_push_notifications
   add column if not exists expires_at timestamptz;
 
+-- When it is due (a reminder for tomorrow at 9:00): until then the snapshot
+-- and the badge leave it out, as if it had not been sent. Null is now.
+alter table public.realtime_push_notifications
+  add column if not exists send_at timestamptz;
+
+-- realtime_push_signal_due reads it every minute.
+create index if not exists realtime_push_notifications_send_at
+  on public.realtime_push_notifications (send_at)
+  where send_at is not null;
+
 -- Serves both the snapshot and realtime_push_mark_read.
 create index if not exists realtime_push_notifications_unread
   on public.realtime_push_notifications (user_id, key, id desc)
@@ -209,8 +224,10 @@ create policy realtime_push_notifications_own on public.realtime_push_notificati
   using (user_id = (select auth.uid()));
 
 -- With one more argument, create or replace would add an overload, and every
--- call that leaves out the defaults would be ambiguous: the old one goes first.
+-- call that leaves out the defaults would be ambiguous: the old ones go first.
 drop function if exists public.realtime_push_send(uuid, text, text, text, jsonb, boolean);
+drop function if exists public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz);
+drop function if exists public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz);
 
 create or replace function public.realtime_push_send(
   p_user       uuid,
@@ -219,7 +236,8 @@ create or replace function public.realtime_push_send(
   p_body       text default '',
   p_data       jsonb default '{}',
   p_silent     boolean default false,
-  p_expires_at timestamptz default null
+  p_expires_at timestamptz default null,
+  p_send_at    timestamptz default null
 )
 returns bigint
 language sql
@@ -227,10 +245,10 @@ volatile
 security definer
 set search_path = ''
 as $$
-  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at)
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at, send_at)
   -- A trigger passing a null column must not fail, and roll back, the write it was called from.
   values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
-          p_expires_at)
+          p_expires_at, p_send_at)
   returning id;
 $$;
 
@@ -245,7 +263,8 @@ create or replace function public.realtime_push_send_many(
   p_body       text default '',
   p_data       jsonb default '{}',
   p_silent     boolean default false,
-  p_expires_at timestamptz default null
+  p_expires_at timestamptz default null,
+  p_send_at    timestamptz default null
 )
 returns setof bigint
 language sql
@@ -253,14 +272,16 @@ volatile
 security definer
 set search_path = ''
 as $$
-  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at)
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at, send_at)
   select u.user_id, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
-         p_expires_at
+         p_expires_at, p_send_at
     from (select distinct unnest(p_users)) as u (user_id)
    where u.user_id is not null
   returning id;
 $$;
 
+-- Rows not due yet are left alone: reading them now would cancel a reminder
+-- the user has not seen.
 create or replace function public.realtime_push_mark_read(p_key text)
 returns void
 language sql
@@ -272,7 +293,8 @@ as $$
      set read_at = now()
    where user_id = auth.uid()
      and key = p_key
-     and read_at is null;
+     and read_at is null
+     and (send_at is null or send_at <= now());
 $$;
 
 -- Not mark_read(null): a null key from an app bug must not clear everything.
@@ -286,7 +308,8 @@ as $$
   update public.realtime_push_notifications
      set read_at = now()
    where user_id = auth.uid()
-     and read_at is null;
+     and read_at is null
+     and (send_at is null or send_at <= now());
 $$;
 
 -- To the caller only. The previous test row goes first, so pressing a test
@@ -319,10 +342,10 @@ $$;
 -- =============================================================================
 
 -- The default reads the inbox: one notification per key (its newest unread
--- row; a key whose newest row expired is gone), newest first, at most 20;
--- badge = the unexpired unread rows of the keys left; more = the keys past
--- those 20. Created only when missing, so a version you wrote survives
--- running this file again.
+-- row that is due; a key whose newest row expired is gone), newest first, at
+-- most 20; badge = the unexpired unread rows of the keys left; more = the
+-- keys past those 20. Created only when missing, so a version you wrote
+-- survives running this file again.
 do $do$
 begin
   if to_regprocedure('public.realtime_push_snapshot_for(uuid)') is null then
@@ -333,10 +356,12 @@ begin
     set search_path = ''
     as $fn$
       with unread as (
-        select n.id, n.key, n.title, n.body, n.data, n.silent, n.created_at, n.expires_at
+        select n.id, n.key, n.title, n.body, n.data, n.silent, n.created_at, n.expires_at, n.send_at
           from public.realtime_push_notifications n
          where n.user_id = p_user
            and n.read_at is null
+           -- Not due yet: not sent, so the row it will replace stays until then.
+           and (n.send_at is null or n.send_at <= now())
       ),
       newest as (
         select distinct on (u.key) u.*
@@ -363,7 +388,8 @@ begin
                     'body', s.body,
                     'silent', s.silent,
                     'data', s.data,
-                    'time', (extract(epoch from s.created_at) * 1000)::bigint,
+                    -- A scheduled one happened when it became due.
+                    'time', (extract(epoch from greatest(s.created_at, s.send_at)) * 1000)::bigint,
                     'expiresAt', (extract(epoch from s.expires_at) * 1000)::bigint,
                     'markRead', true
                   ) order by s.id desc)
@@ -490,7 +516,8 @@ begin
          set read_at = now()
        where user_id = p_user
          and key = p_id
-         and read_at is null;
+         and read_at is null
+         and (send_at is null or send_at <= now());
     $fn$;
   end if;
 end
@@ -555,7 +582,8 @@ $$;
 -- One signal per statement, not per row: marking ten rows read sends one.
 -- Inserts and updates can change the snapshot, and so can deleting an unread
 -- row. Deleting rows already read changes nothing, so a nightly trim of the
--- inbox wakes no phone.
+-- inbox wakes no phone. Neither does inserting rows not due yet:
+-- realtime_push_signal_due signals them then.
 create or replace function public.realtime_push_notifications_changed()
 returns trigger
 language plpgsql
@@ -565,7 +593,11 @@ as $$
 begin
   perform public.realtime_push_signal(array(
     select distinct c.user_id from changed c
-     where tg_op <> 'DELETE' or c.read_at is null
+     where case tg_op
+             when 'DELETE' then c.read_at is null
+             when 'INSERT' then c.send_at is null or c.send_at <= now()
+             else true
+           end
   ));
   return null;
 end;
@@ -588,6 +620,26 @@ create trigger realtime_push_notifications_deleted
   after delete on public.realtime_push_notifications
   referencing old table as changed
   for each statement execute function public.realtime_push_notifications_changed();
+
+-- Signals the users with rows that became due in the last minute: run it
+-- every minute (pg_cron, see the top of this file). A row that falls between
+-- two runs shows at the phone's next periodic check; one signalled twice
+-- costs one more snapshot read.
+create or replace function public.realtime_push_signal_due()
+returns void
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  select public.realtime_push_signal(array(
+    select distinct n.user_id
+      from public.realtime_push_notifications n
+     where n.send_at > now() - interval '1 minute'
+       and n.send_at <= now()
+       and n.read_at is null
+  ));
+$$;
 
 -- A deleted device (unregistered, its session ended, its user deleted, your
 -- own cleanup) is told at once: it reads the snapshot, gets null, clears its
@@ -625,8 +677,8 @@ create trigger realtime_push_devices_deleted
 -- default, so revoking from public alone is not enough.
 revoke all on function public.realtime_push_register(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_unregister(text) from public, anon, authenticated;
-revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) from public, anon, authenticated;
-revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) from public, anon, authenticated;
+revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) from public, anon, authenticated;
+revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_read(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_all_read() from public, anon, authenticated;
 revoke all on function public.realtime_push_send_test(text, text) from public, anon, authenticated;
@@ -637,6 +689,7 @@ revoke all on function public.realtime_push_reply(text, text, text, text) from p
 revoke all on function public.realtime_push_read_for(uuid, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_read(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
+revoke all on function public.realtime_push_signal_due() from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
 revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
 
@@ -648,6 +701,7 @@ grant execute on function public.realtime_push_send_test(text, text) to authenti
 grant execute on function public.realtime_push_snapshot(text, text) to anon, authenticated;
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
-grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) to service_role;
-grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) to service_role;
+grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
+grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;
+grant execute on function public.realtime_push_signal_due() to service_role;
