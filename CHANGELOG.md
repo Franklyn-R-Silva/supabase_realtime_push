@@ -23,9 +23,10 @@
   the check.
 - An inbox row with `expires_at` `'infinity'` no longer fails every snapshot
   of its user: it never expires, and its `expiresAt` is null. Deleting a row
-  that is expired or not due yet no longer signals the phones, so the trim in
-  README §5, which now deletes expired rows too, wakes none. Run the script
-  again to get it.
+  that is expired or not due yet no longer signals the phones, unless it hid
+  an older unread row of its key, which comes back; so does deleting a read
+  row that hid one. The trim in README §5, which now deletes expired rows
+  too, keeps those and wakes none. Run the script again to get it.
 - Scheduled notifications: `realtime_push_send` and `realtime_push_send_many`
   take a `p_send_at`. Until then the inbox leaves the row out of the snapshot,
   the badge and the app's own `select` on the table, an older one of the same
