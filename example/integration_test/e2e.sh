@@ -99,6 +99,17 @@ status() {
 booted() { [[ $(adb shell getprop sys.boot_completed 2>/dev/null) == 1* ]]; }
 rebooting() { ! booted; }
 
+# A run stopped halfway leaves its renames and a forced Doze behind.
+sql "do \$\$ begin
+  if to_regprocedure('public.realtime_push_inbox_for(uuid)') is not null then
+    drop function public.realtime_push_snapshot_for(uuid);
+    alter function public.realtime_push_inbox_for(uuid) rename to realtime_push_snapshot_for;
+  end if;
+  drop function if exists public.realtime_push_snapshot_gone(text, text);
+end \$\$"
+adb shell dumpsys deviceidle unforce >/dev/null
+adb shell dumpsys battery reset
+
 sql "$(<../supabase/realtime_push.sql)"
 sql "delete from auth.users where email = '$email'"
 uid=$(curl -fsS "$API_URL/auth/v1/admin/users" \
@@ -141,10 +152,10 @@ sql "select realtime_push_read_for('$uid', 'e2e-2')"
 check 'Background: gone once read' 30 gone e2e-2
 
 # The 0.2.0 features, each against its dump line.
-send "'expiring', 'Expires', p_expires_at => now() + interval '20 seconds'"
+send "'expiring', 'Expires', p_expires_at => now() + interval '30 seconds'"
 check 'expiresAt: shown' 30 shown expiring
 never 'expiresAt: still shown 12 s later' 12 gone expiring
-check 'expiresAt: gone at expiry, with no send' 20 gone expiring
+check 'expiresAt: gone at expiry, with no send' 30 gone expiring
 
 send "'due', 'Scheduled', p_send_at => now() + interval '30 seconds'"
 never 'send_at: not shown before due' 25 shown due
@@ -250,6 +261,7 @@ adb shell input keyevent KEYCODE_SLEEP
 adb shell dumpsys deviceidle enable deep >/dev/null
 adb shell dumpsys deviceidle force-idle deep
 idle=$(adb shell dumpsys deviceidle get deep | tr -d '\r')
+[ "$idle" = IDLE ] || fail 'Doze: entered deep idle' "$idle"
 send "'dozing', 'In Doze'"
 check "Doze ($idle): shown" 180 shown dozing
 adb shell dumpsys deviceidle unforce >/dev/null
