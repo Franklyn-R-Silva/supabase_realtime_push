@@ -108,6 +108,11 @@
   returns null. Run the script again to get it.
 - README: a `pg_cron` job that deletes devices unseen for 90 days, which
   nothing else cleans up for users who never register again.
+- Without the battery exemption, when Android refuses the foreground (the
+  periodic check or a restart after the app was killed), the service now
+  stays started until its snapshot read ends. It stopped at once, and
+  Android 14+ could freeze the read halfway until the next check, minutes
+  later.
 
 ## 0.0.1 - 2026-11-28
 
