@@ -152,6 +152,18 @@ internal class TapTest {
     }
 
     @Test
+    fun aTapThatArrivesAfterSignOutIsNotKept() {
+        // stop(forgetDevice: true) ran between the user's tap and onNewIntent: no pair, before or after.
+        val dart = PendingReplies()
+        val plugin = plugin().also { it.channel = MethodChannel(dart, "supabase_realtime_push") }
+        plugin.onNewIntent(tapIntent())
+
+        dart.replies.single().reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("no_listener", null, null).apply { rewind() })
+
+        assertNull(plugin.launchTap())
+    }
+
+    @Test
     fun aTapDartRefusesIsTheNextLaunchTap() {
         Store(context).credentialsOrCreate()
         val dart = PendingReplies()

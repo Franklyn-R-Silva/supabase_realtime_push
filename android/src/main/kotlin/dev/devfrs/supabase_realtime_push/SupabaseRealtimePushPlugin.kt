@@ -320,8 +320,8 @@ class SupabaseRealtimePushPlugin :
         // to the package, Flutter holds the latest message and drops an older one (notImplemented). Either way it waits for launchTap.
         val pair = Store(context).credentials()
         val keep = {
-            // Held until the app's first call was stop(forgetDevice: true), it is the previous user's tap.
-            if (Store(context).credentials() == pair) launchTap = tap
+            // Held until the app's first call was stop(forgetDevice: true), or made as it ran (no pair), it is the previous user's tap.
+            if (pair != null && Store(context).credentials() == pair) launchTap = tap
         }
         channel.invokeMethod(
             "tap",
