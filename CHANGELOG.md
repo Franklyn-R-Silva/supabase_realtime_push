@@ -2,6 +2,10 @@
 
 ## 0.1.0 - Unreleased
 
+- `lastError()`: the service's latest failure (a snapshot that failed, a
+  connection refused before it joined, the foreground refused) and when it
+  happened, or `null` once a snapshot works. It tells an app why nothing
+  arrives while `status()` says `running`, without `adb logcat`.
 - The service reconnects as soon as the network comes back or changes (Wi-Fi
   to mobile data), instead of waiting up to 30 s for the next retry. The
   plugin now declares `ACCESS_NETWORK_STATE`.

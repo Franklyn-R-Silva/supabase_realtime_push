@@ -87,6 +87,25 @@ class PushTap {
   String toString() => 'PushTap(id: $id, data: $data)';
 }
 
+/// The service's latest failure, from [SupabaseRealtimePush.lastError].
+@immutable
+class PushError {
+  /// Creates an error from the values the platform returned.
+  const PushError({required this.reason, required this.at});
+
+  /// The short reason the service logs, such as
+  /// `snapshot failed: HTTP 404 (PGRST202)` or `join refused (error)`. Never a
+  /// key, the device secret or what a notification says. README
+  /// Troubleshooting lists what each one means.
+  final String reason;
+
+  /// When it happened.
+  final DateTime at;
+
+  @override
+  String toString() => 'PushError(reason: $reason, at: $at)';
+}
+
 /// What the service is doing.
 enum PushStatus {
   /// Turned off by [SupabaseRealtimePush.stop], with the device pair kept.
@@ -303,6 +322,26 @@ abstract final class SupabaseRealtimePush {
     if (!isSupported) return PushStatus.stopped;
     final name = await _channel.invokeMethod<String>('status');
     return PushStatus.values.asNameMap()[name] ?? PushStatus.stopped;
+  }
+
+  /// The service's latest failure, or `null` once a snapshot worked.
+  ///
+  /// [status] says `running` while the service is turned on, working or not.
+  /// This says why it is not: a snapshot that failed (wrong key,
+  /// `realtime_push.sql` not run), a connection refused before it joined
+  /// (the Realtime connection limit, public channels turned off), or Android
+  /// refusing the foreground. Show it on a support screen, say. Kept across
+  /// [stop] and [start] until the next snapshot that works.
+  static Future<PushError?> lastError() async {
+    if (!isSupported) return null;
+    final raw = await _channel.invokeMapMethod<String, Object?>('lastError');
+    final reason = raw?['reason'];
+    final at = raw?['at'];
+    if (reason is! String || at is! int) return null;
+    return PushError(
+      reason: reason,
+      at: DateTime.fromMillisecondsSinceEpoch(at),
+    );
   }
 
   /// Tells the service which notification the user is looking at, by its

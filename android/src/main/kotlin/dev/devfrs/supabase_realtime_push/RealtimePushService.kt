@@ -198,7 +198,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
             // Not exempt, and Android 12+ refused the foreground from the background (a sticky
             // restart, the watch). A background service would be stopped within a minute anyway.
             // The status stays running: the next app launch starts it again.
-            Log.w(TAG, "foreground not allowed from the background: waiting for the app to open")
+            val reason = "foreground not allowed from the background: waiting for the app to open"
+            Log.w(TAG, reason)
+            store.saveError(reason)
             // Until then the watch reads the snapshot without the service, kept started for the
             // read: a cached process is frozen on Android 14+, read half done.
             thread(name = "supabase-realtime-push-watch") {
@@ -298,6 +300,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 
     override fun onDropped(reason: String, joinedForMs: Long) {
         if (stopped) return
+        // Never joined: why nothing arrives (HTTP 429, join refused). A drop after a join is ordinary.
+        if (joinedForMs == 0L) store.saveError(reason)
         if (!interactive()) {
             Log.d(TAG, "screen off: reconnecting when it turns on, the watch reads the snapshot meanwhile")
             return
@@ -375,6 +379,7 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             // An https icon never redirects to http.
             LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize)
             shade.apply(result.snapshot, config)
+            store.clearError()
         }
         is SnapshotResult.Rejected -> {
             Log.w(TAG, "the server does not know this device: stopping")
@@ -382,7 +387,11 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             shade.clear()
             return false
         }
-        is SnapshotResult.Failed -> Log.w(TAG, "snapshot failed: ${result.reason}")
+        is SnapshotResult.Failed -> {
+            val reason = "snapshot failed: ${result.reason}"
+            Log.w(TAG, reason)
+            store.saveError(reason)
+        }
     }
     return true
 }
