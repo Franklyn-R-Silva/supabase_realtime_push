@@ -33,6 +33,7 @@ class _PushDemoState extends State<PushDemo> {
   final _email = TextEditingController();
   final _password = TextEditingController();
   PushStatus _status = PushStatus.stopped;
+  PushError? _lastError;
   bool _exempt = false;
   String _lastTap = '-';
   String? _error;
@@ -92,10 +93,12 @@ class _PushDemoState extends State<PushDemo> {
 
   Future<void> _refresh() async {
     final status = await SupabaseRealtimePush.status();
+    final lastError = await SupabaseRealtimePush.lastError();
     final exempt = await SupabaseRealtimePush.isIgnoringBatteryOptimizations();
     if (!mounted) return;
     setState(() {
       _status = status;
+      _lastError = lastError;
       _exempt = exempt;
     });
   }
@@ -197,7 +200,13 @@ class _PushDemoState extends State<PushDemo> {
             ),
             ListTile(
               title: const Text('Service'),
-              subtitle: Text(_status.name),
+              subtitle: Text(
+                [
+                  _status.name,
+                  if (_lastError case final error?)
+                    'Last error: ${error.reason} (${error.at})',
+                ].join('\n'),
+              ),
             ),
             ListTile(
               title: const Text('Battery exemption'),

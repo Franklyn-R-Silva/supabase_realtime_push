@@ -9,6 +9,7 @@ import org.robolectric.RuntimeEnvironment
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 internal class StoreTest {
@@ -64,6 +65,18 @@ internal class StoreTest {
         store.forgetDevice()
         assertNull(store.credentials())
         assertNotEquals(first, store.credentialsOrCreate())
+    }
+
+    @Test
+    fun keepsTheLastErrorWithItsTimeUntilCleared() {
+        val before = System.currentTimeMillis()
+        store.saveError("snapshot failed: HTTP 401")
+
+        val error = Store(context).lastError()
+        assertEquals("snapshot failed: HTTP 401", error?.reason)
+        assertTrue(error!!.at in before..System.currentTimeMillis())
+        store.clearError()
+        assertNull(store.lastError())
     }
 
     @Test

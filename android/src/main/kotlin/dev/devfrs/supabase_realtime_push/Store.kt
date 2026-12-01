@@ -38,6 +38,9 @@ internal data class Memory(
     val posted: Map<String, String> = emptyMap(),
 )
 
+/** A failure the service logged, and when, in milliseconds since the epoch. */
+internal data class LastError(val reason: String, val at: Long)
+
 /** The package's private storage. Never log what comes out of here. */
 internal class Store(context: Context) {
     companion object {
@@ -52,6 +55,8 @@ internal class Store(context: Context) {
         private const val ALERTED = "alerted"
         private const val DISMISSED = "dismissed"
         private const val POSTED = "posted"
+        private const val LAST_ERROR = "lastError"
+        private const val LAST_ERROR_AT = "lastErrorAt"
         private val LOCK = Any()
 
         private fun randomToken(): String {
@@ -131,6 +136,18 @@ internal class Store(context: Context) {
 
     fun clearMemory() {
         prefs.edit().remove(ALERTED).remove(DISMISSED).remove(POSTED).apply()
+    }
+
+    /** The latest failure, or null once a snapshot worked. */
+    fun lastError(): LastError? = LastError(prefs.getString(LAST_ERROR, null) ?: return null, prefs.getLong(LAST_ERROR_AT, 0))
+
+    /** [reason] reaches Dart: only the short reasons the service logs, never a key, the secret or what a notification says. */
+    fun saveError(reason: String) {
+        prefs.edit().putString(LAST_ERROR, reason).putLong(LAST_ERROR_AT, System.currentTimeMillis()).apply()
+    }
+
+    fun clearError() {
+        prefs.edit().remove(LAST_ERROR).remove(LAST_ERROR_AT).apply()
     }
 
     private fun <T> readMap(key: String, value: (JSONObject, String) -> T): Map<String, T> {

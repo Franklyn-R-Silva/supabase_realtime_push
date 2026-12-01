@@ -119,6 +119,7 @@ class SupabaseRealtimePushPlugin :
                     result.success(null)
                 }
                 "status" -> result.success(Store(context).status)
+                "lastError" -> result.success(Store(context).lastError()?.let { mapOf("reason" to it.reason, "at" to it.at) })
                 "setFocus" -> {
                     val id = call.argument<String>("id")
                     Focus.id = id
