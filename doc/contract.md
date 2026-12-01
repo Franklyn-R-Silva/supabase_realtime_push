@@ -341,8 +341,10 @@ Every device holds one connection while its screen is on, or while another app
 keeps its processor awake (§5: once the processor sleeps the socket drops and
 the service waits for the screen to reconnect), and an open app's own Supabase
 client holds another. Realtime refuses new connections past the tenant's
-`max_concurrent_users` with `429 Too many connected users`, and the refused
-device silently stops getting notifications.
+`max_concurrent_users` with `429 Too many connected users`. After three
+refusals in a row the device waits 5 minutes between tries and reads the
+snapshot meanwhile, so its notifications arrive late, and `lastError()`
+reports the refusal.
 
 - Supabase Cloud: the plan's quota (200 Free, 500 Pro, then billed per peak).
 - Self-hosted: `TENANT_MAX_CONCURRENT_USERS`, **200 by default**. With
