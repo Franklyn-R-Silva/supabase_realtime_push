@@ -2,6 +2,15 @@
 
 ## 0.2.0 - Unreleased
 
+- Device health: the service reports whether the phone is exempt from
+  battery optimization, whether its notifications or a channel are off,
+  `foregroundService`, the Android SDK level and the app's version to the new
+  `realtime_push_report`, after the first snapshot that follows `start` and
+  whenever one of them changes. The `realtime_push_device_health` view, for
+  `service_role` only, lists each device with a `problem` such as
+  `not exempt` or `unseen for 2 days`, so an admin finds the phones that
+  will miss notifications before someone misses a dispatch. Run the script
+  again to get it.
 - `realtime_push_send_many(p_users, ...)` sends one notification to many
   users in one statement, so each of their devices gets one signal. README
   "Limits" covers Realtime's messages per second and how to send a big fleet
