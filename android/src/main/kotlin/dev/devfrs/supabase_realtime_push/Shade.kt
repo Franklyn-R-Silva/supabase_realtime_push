@@ -50,6 +50,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
         const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
         const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
+        const val EXTRA_EXPIRES_AT = "dev.devfrs.supabase_realtime_push.EXPIRES_AT"
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
@@ -193,10 +194,16 @@ internal open class Shade(private val context: Context) {
      * The reply typed under [n] did not reach the server. Posted again, alerting, with "Not sent"
      * in the header, the text under it and the Reply action to try again. Posted even if a
      * snapshot removed [n] meanwhile: the next snapshot takes it away, the text is not lost silently.
+     * Not if [n] expired meanwhile: it is removed, as reconciling does.
      */
     fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
         if (store.status != Store.RUNNING) return
+        // On the phone's clock, as the Reply intent keeps it. Reposted, it would alert and vanish at once.
+        if ((n.expiresAt ?: Long.MAX_VALUE) <= System.currentTimeMillis()) {
+            manager.cancel(n.id, NOTIFICATION_ID)
+            return
+        }
         // The badge rides on one notification, and a snapshot may have moved it while the reply was in flight: keep what shows now.
         val badge = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == n.id }
             ?.notification?.number?.takeIf { it > 0 }
@@ -294,7 +301,7 @@ internal open class Shade(private val context: Context) {
         post.badge?.let { builder.setNumber(it) }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
-        if (n.reply) builder.addAction(replyAction(n))
+        if (n.reply) builder.addAction(replyAction(n, clockOffset))
         if (n.markRead) builder.addAction(readAction(n))
         when (n.lockScreen) {
             "hidden" -> builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -357,7 +364,7 @@ internal open class Shade(private val context: Context) {
      * Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile,
      * sealed ([seal]) because the intent is mutable.
      */
-    private fun replyAction(n: SnapshotNotification): NotificationCompat.Action {
+    private fun replyAction(n: SnapshotNotification, clockOffset: Long): NotificationCompat.Action {
         val label = context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
             .setAction(ACTION_REPLY)
@@ -375,6 +382,8 @@ internal open class Shade(private val context: Context) {
             // Or the "Not sent" repost loses "Mark as read", and reconciling, which sees no change, never brings it back.
             .putExtra(EXTRA_MARK_READ, n.markRead)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
+        // On the phone's clock: replyFailed posts without the snapshot's clock offset.
+        n.expiresAt?.let { intent.putExtra(EXTRA_EXPIRES_AT, it - clockOffset) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.
         intent.putExtra(EXTRA_SEAL, seal(intent.extras, store.tapKey()))
