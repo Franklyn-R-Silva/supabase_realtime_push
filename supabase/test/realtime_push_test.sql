@@ -1040,8 +1040,9 @@ begin
   -- Every field of contract section 3, of the right type, or null when optional.
   perform test.expect_check(test.entries(
     ok || '{"body": "b", "silent": true, "reply": true, "markRead": true, "channel": "c",
-            "largeIcon": "https://example.com/a.png", "time": 1, "data": {"route": "/"}}',
-    '{"id": "b", "revision": 2, "title": "t", "body": null, "data": null}'), '{}');
+            "largeIcon": "https://example.com/a.png", "time": 1, "lockScreen": "redacted",
+            "publicTitle": "New message", "data": {"route": "/"}}',
+    '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "data": null}'), '{}');
 
   -- One entry each.
   perform test.expect_check(test.entries('"a"'), array['notifications[0]: not a JSON object: entry skipped']);
@@ -1058,6 +1059,10 @@ begin
                             array['a: largeIcon is not https://: ignored']);
   perform test.expect_check(test.entries(ok || jsonb_build_object('data', jsonb_build_object('x', repeat('x', 4096)))),
                             array['a: data is over 4 KB: entry skipped']);
+  perform test.expect_check(test.entries(ok || '{"lockScreen": "secret"}'),
+                            array['a: lockScreen is not "hidden" or "redacted": read as "hidden"']);
+  perform test.expect_check(test.entries(ok || '{"publicTitle": "New message"}'),
+                            array['a: publicTitle without lockScreen "redacted": ignored']);
 
   -- The phone keeps the first entry of an id that it does not skip.
   perform test.expect_check(test.entries(ok, ok || '{"revision": 2}'), array['a: duplicate id: entry skipped']);

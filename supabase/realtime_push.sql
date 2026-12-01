@@ -596,42 +596,53 @@ as $$
            jsonb_array_elements(case when jsonb_typeof(v -> 'notifications') = 'array'
                                      then v -> 'notifications' end) with ordinality as t (e, pos)
   ),
-  -- An entry's fields in doc/contract.md section 3, with their JSON types.
+  -- An entry's fields in doc/contract.md section 3, with their JSON types
+  -- (none for lockScreen, which reads any value).
   known (key, type, required) as (
     values ('id', 'string', true), ('revision', 'number', true), ('title', 'string', true),
            ('body', 'string', false), ('silent', 'boolean', false), ('reply', 'boolean', false),
            ('markRead', 'boolean', false), ('channel', 'string', false),
-           ('largeIcon', 'string', false), ('time', 'number', false), ('data', 'object', false)
+           ('largeIcon', 'string', false), ('time', 'number', false), ('lockScreen', null, false),
+           ('publicTitle', 'string', false), ('data', 'object', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
   entry_problems (pos, problem, skipped) as (
-    select pos, 'not a JSON object', true
+    select pos, 'not a JSON object: entry skipped', true
       from entries
      where jsonb_typeof(e) <> 'object'
     union all
-    select pos, k.key || case when e ? k.key then ' is not a JSON ' || k.type else ' is missing' end, k.required
+    select pos, k.key || case when e ? k.key then ' is not a JSON ' || k.type else ' is missing' end
+                || case when k.required then ': entry skipped' else ': ignored' end, k.required
       from entries, known k
      where jsonb_typeof(e) = 'object'
        and case when k.required then jsonb_typeof(e -> k.key) is distinct from k.type
                 else jsonb_typeof(e -> k.key) not in (k.type, 'null') end
     union all
-    select pos, 'id is empty', true
+    select pos, 'id is empty: entry skipped', true
       from entries
      where e ->> 'id' = ''
     union all
-    select pos, format('unknown key "%s"', k), false
+    select pos, format('unknown key "%s": ignored', k), false
       from entries, jsonb_object_keys(case when jsonb_typeof(e) = 'object' then e end) k
      where k not in (select key from known)
     union all
     -- Not checked: a host that is a private, loopback or link-local IP address, which the phone ignores too.
-    select pos, 'largeIcon is not https://', false
+    select pos, 'largeIcon is not https://: ignored', false
       from entries
      where jsonb_typeof(e -> 'largeIcon') = 'string' and e ->> 'largeIcon' not like 'https://%'
     union all
     -- Close to the phone's count, not exact: jsonb's text has a space after each : and ,.
-    select pos, 'data is over 4 KB', true
+    select pos, 'data is over 4 KB: entry skipped', true
       from entries
      where jsonb_typeof(e -> 'data') = 'object' and octet_length((e -> 'data')::text) > 4096
+    union all
+    select pos, 'lockScreen is not "hidden" or "redacted": read as "hidden"', false
+      from entries
+     where jsonb_typeof(e -> 'lockScreen') <> 'null' and e -> 'lockScreen' not in ('"hidden"', '"redacted"')
+    union all
+    select pos, 'publicTitle without lockScreen "redacted": ignored', false
+      from entries
+     where jsonb_typeof(e -> 'publicTitle') = 'string' and e -> 'lockScreen' is distinct from '"redacted"'
   ),
   -- Of the entries it does not skip, the phone keeps the first of each id.
   duplicates (pos) as (
@@ -670,8 +681,9 @@ as $$
       from entries
     having count(*) > 20
     union all
-    select p.pos, p.problem || case when p.skipped then ': entry skipped' else ': ignored' end
-      from (select * from entry_problems union all select pos, 'duplicate id', true from duplicates) p
+    select p.pos, p.problem from entry_problems p
+    union all
+    select pos, 'duplicate id: entry skipped' from duplicates
   )
   select coalesce(nullif(n.e ->> 'id', ''), 'notifications[' || f.pos || ']'), f.problem
     from found f
