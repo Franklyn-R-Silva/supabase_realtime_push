@@ -376,6 +376,15 @@ newer than the key's newest read row. It sets
 `markRead` and never sets `reply`, `actions`, `channel`, `largeIcon`, `image`
 or `lockScreen`.
 
+Precisely: an unread row is left out for good once a newer row of its key
+was read before the row was due. The read functions read every due row of
+the key, so the only older rows a read leaves unread are those not due yet
+and one whose transaction was still open at the read and committed after it.
+The read could not see that one, so it is listed and counted once committed,
+at its lower `revision`: a phone that showed the newer one does not ring for
+it, and leaves it out of the shade if the user swiped, tapped or marked that
+one read there (section 4).
+
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
 

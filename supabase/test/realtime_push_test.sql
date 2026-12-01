@@ -551,8 +551,9 @@ begin
 
   update public.realtime_push_notifications set read_at = now() where id = a3;
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
-  assert jsonb_path_query_array(v, '$.notifications[*].id') = '["chat:7"]'::jsonb and (v ->> 'badge')::int = 1,
-         format('reading the newest row of a key reads the key: its older unread rows do not come back, got %s', v);
+  assert (v ->> 'badge')::int = 3, format('badge after one read, got %s', v);
+  assert (v #>> '{notifications,0,revision}')::bigint = a2 and v #>> '{notifications,0,body}' = 'two',
+         format('the newest unread row of the key takes over, got %s', v);
   update public.realtime_push_notifications set read_at = now() where id = a1;
   update public.realtime_push_notifications set read_at = null where id = a3;
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
@@ -767,7 +768,8 @@ begin
   assert (select read_at is null from public.realtime_push_notifications where id = v_reminder),
          'marking read leaves the reminder not due yet unread';
 
-  -- 9:00: the reminder is due.
+  -- 9:00: the reminder is due, 55 minutes after the read.
+  update public.realtime_push_notifications set read_at = now() - interval '55 minutes' where read_at is not null;
   update public.realtime_push_notifications set send_at = now() - interval '30 seconds' where id = v_reminder;
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
   assert jsonb_path_query_array(v, '$.notifications[*].id') = '["chat:42"]'::jsonb and (v ->> 'badge')::int = 1,
@@ -779,6 +781,30 @@ begin
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
   assert v #>> '{notifications,0,title}' = 'Starts in 5 minutes' and (v ->> 'badge')::int = 2,
          format('a newer row shows, and the badge still leaves the replaced reminder out, got %s', v);
+end
+$$;
+
+\echo '== a row whose transaction commits after a newer row of its key was read still shows'
+do $$
+declare
+  v_late bigint;
+  v      jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  -- Transaction A takes its id at insert and stays open. One session plays it
+  -- by taking the id now and writing the row only after the read, when A commits.
+  v_late := nextval(pg_get_serial_sequence('public.realtime_push_notifications', 'id'));
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'two');
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_mark_read('chat:42');
+  perform test.act_as('postgres');
+  insert into public.realtime_push_notifications (id, user_id, key, title, body)
+    overriding system value values (v_late, md5('alice')::uuid, 'chat:42', 'Ana', 'one');
+
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert (v #>> '{notifications,0,revision}')::bigint = v_late and (v ->> 'badge')::int = 1,
+         format('the read could not see it, so it is listed and counted, got %s', v);
 end
 $$;
 
