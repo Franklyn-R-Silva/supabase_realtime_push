@@ -1077,6 +1077,21 @@ begin
 end
 $$;
 
+\echo '== a replacement that returns a JSON null is an empty shade too'
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable as $$
+  select 'null'::jsonb
+$$;
+
+do $$
+begin
+  perform test.act_as('anon');
+  assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
+         = '{"notifications": []}'::jsonb, 'a JSON null from the replacement becomes an empty snapshot';
+  perform test.act_as('postgres');
+end
+$$;
+
 -- =============================================================================
 -- The README's trigger example
 -- =============================================================================

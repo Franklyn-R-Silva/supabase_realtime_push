@@ -2,6 +2,10 @@
 
 ## 0.2.0 - Unreleased
 
+- A `realtime_push_snapshot_for` that returns a JSON `null` (a jsonb column
+  holding `null`) now gives an empty snapshot, like a SQL `null`. It reached
+  the phone as `null`, which stopped the service as `rejected` for a device
+  that was still registered. Run the script again to get it.
 - `realtime_push_send_many(p_users, ...)` sends one notification to many
   users in one statement, so each of their devices gets one signal. README
   "Limits" covers Realtime's messages per second and how to send a big fleet
