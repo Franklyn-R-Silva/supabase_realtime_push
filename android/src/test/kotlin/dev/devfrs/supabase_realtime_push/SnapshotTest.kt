@@ -147,6 +147,26 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsTheLockScreenAndAnyOtherValueHidesIt() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "lockScreen": "hidden"},
+              {"id": "b", "revision": 1, "title": "T", "lockScreen": "redacted", "publicTitle": "New message"},
+              {"id": "c", "revision": 1, "title": "T", "lockScreen": "redacted"},
+              {"id": "d", "revision": 1, "title": "T", "lockScreen": "Redacted"},
+              {"id": "e", "revision": 1, "title": "T", "lockScreen": true},
+              {"id": "f", "revision": 1, "title": "T", "lockScreen": null},
+              {"id": "g", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf("hidden", "redacted", "redacted", "hidden", "hidden", null, null), snapshot.notifications.map { it.lockScreen })
+        assertEquals(listOf(null, "New message", null, null, null, null, null), snapshot.notifications.map { it.publicTitle })
+    }
+
+    @Test
     fun optionalFieldsHaveDefaults() {
         val snapshot = parseSnapshot("""{"notifications":[{"id":"a","revision":1,"title":"T","body":null,"data":null}]}""")!!
 
