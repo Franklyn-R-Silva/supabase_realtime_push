@@ -739,10 +739,11 @@ $$;
 
 -- One signal per statement, not per row: marking ten rows read sends one.
 -- Inserts and updates can change the snapshot, and so can deleting an unread
--- row that is due and has not expired. Deleting a row read, expired or not
--- due yet does not (the README's trim keeps one that hides an older unread
--- row of its key that has not expired), so a nightly trim of the inbox wakes
--- no phone.
+-- row that is due and has not expired, or a due one, read or expired, while
+-- an older unread row of its key that has not expired is left: it may have
+-- hidden that row, which comes back. Deleting any other row does not, and the
+-- README's trim keeps the ones that hide, so a nightly trim of the inbox
+-- wakes no phone.
 -- Neither does inserting rows not due yet: realtime_push_signal_due signals
 -- them then.
 create or replace function public.realtime_push_notifications_changed()
@@ -751,7 +752,25 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_uncovered uuid[];
 begin
+  -- Planned for each delete by execute: a cached plan keeps the size of the
+  -- first delete, then probes a big trim row by row, or scans every unread
+  -- row for a one-row delete.
+  if tg_op = 'DELETE' then
+    execute $q$
+      select array(
+        select distinct c.user_id from changed c
+         where (c.send_at is null or c.send_at <= now())
+           and exists (select 1 from public.realtime_push_notifications o
+                        where o.user_id = c.user_id and o.key = c.key and o.id < c.id
+                          and o.read_at is null
+                          and (o.send_at is null or o.send_at <= now())
+                          and (o.expires_at is null or o.expires_at > now())))
+    $q$ into v_uncovered;
+  end if;
+  -- A user in both arrays is still signalled once.
   perform public.realtime_push_signal(array(
     select distinct c.user_id from changed c
      where case tg_op
@@ -761,7 +780,7 @@ begin
              when 'INSERT' then c.send_at is null or c.send_at <= now()
              else true
            end
-  ));
+  ) || v_uncovered);
   return null;
 end;
 $$;
