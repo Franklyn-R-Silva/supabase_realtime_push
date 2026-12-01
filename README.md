@@ -138,8 +138,24 @@ you can keep one code path and check `SupabaseRealtimePush.isSupported`.
 
 ### 1. Database
 
-Run [`supabase/realtime_push.sql`](supabase/realtime_push.sql) as a migration.
-It is idempotent and creates, in `public`:
+Add `supabase/realtime_push.sql`, at the tag of the package version you
+depend on, as a migration with the
+[Supabase CLI](https://supabase.com/docs/guides/local-development), then push it:
+
+```sh
+curl -o "supabase/migrations/$(date +%Y%m%d%H%M%S)_realtime_push.sql" \
+  https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.1.0/supabase/realtime_push.sql
+supabase db push
+```
+
+Without the CLI, run that file in the SQL editor.
+
+To upgrade, when the CHANGELOG says the SQL changed, add a new migration with
+the new version's file the same way; do not edit the old one. The script is
+re-runnable and keeps your own `realtime_push_snapshot_for`,
+`realtime_push_reply_for` and `realtime_push_read_for`.
+
+It creates, in `public`:
 
 | Object | Called by | Does |
 |---|---|---|
@@ -148,6 +164,8 @@ It is idempotent and creates, in `public`:
 | `realtime_push_snapshot(p_topic, p_secret)` | the service (`anon`) | Returns the snapshot, or `null` for an unknown device |
 | `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Clears that notification on every device |
+| `realtime_push_mark_all_read()` | the app, signed in | Clears all of the user's notifications on every device |
+| `realtime_push_send_test(p_title, p_body)` | the app, signed in | Sends the user a test notification |
 | `realtime_push_snapshot_for(p_user)` | the snapshot | **Yours to replace** (see below) |
 | `realtime_push_signal(p_users)` | your triggers | Wakes those users' devices |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service (`anon`) | Takes a reply typed in the notification |
@@ -188,6 +206,31 @@ bigger. `TENANT_MAX_EVENTS_PER_SECOND` (also 100) counts every signal: an
 announcement to the whole fleet at once goes past it and Realtime drops
 broadcasts for a while, so raise it or spread such sends out.
 
+#### Self-hosted Supabase: serve it over https
+
+Over `http`, anyone on the phone's network reads the device secret (and with
+it that user's notifications, until the device is unregistered), every
+notification and the topic. So `start` takes `http://` only for local
+development. Put TLS in front of the gateway: a reverse proxy with a
+certificate (Caddy, nginx, Traefik) that also passes the WebSocket upgrade of
+`/realtime/v1/`. If the certificate comes from your company's internal CA,
+which Android does not trust, add that CA to the app's network security
+config:
+
+```xml
+<!-- android/app/src/main/res/xml/network_security_config.xml, with
+     android:networkSecurityConfig="@xml/network_security_config" on
+     <application>, and the CA's certificate in res/raw/internal_ca.pem -->
+<network-security-config>
+  <domain-config>
+    <domain includeSubdomains="true">supabase.example.internal</domain>
+    <trust-anchors>
+      <certificates src="@raw/internal_ca" />
+    </trust-anchors>
+  </domain-config>
+</network-security-config>
+```
+
 ### 2. Flutter
 
 ```yaml
@@ -203,12 +246,20 @@ Google Play's policy allows it for your app (see
 [Battery](#battery-and-the-connected-notification)). Without it,
 `requestIgnoreBatteryOptimizations()` opens the system list instead.
 
-An `http://` `supabaseUrl` (the local `supabase start`, a self-hosted server
-on the LAN) needs cleartext allowed for that host, which apps targeting
-Android 9+ block: in your debug build only, set
+`start` takes an `http://` `supabaseUrl` only for local development:
+`localhost`, `127.0.0.1`, `::1`, or `10.0.2.2` (the emulator reaching
+`supabase start` on your computer). Any other host needs `https://` (see
+[Self-hosted Supabase](#self-hosted-supabase-serve-it-over-https)) or the
+insecure `allowCleartext: true`. Cleartext must also be allowed for the host,
+which apps targeting Android 9+ block: in your debug build only, set
 `android:usesCleartextTraffic="true"` on `<application>` in
 `android/app/src/debug/AndroidManifest.xml`, or add a network security config
 there that names the host. Otherwise `start` throws `bad_arguments`.
+
+The notification channel and the "connected" notification get the plugin's
+names in the phone's language unless you pass `channelName`, `connectedTitle`
+or `connectedText` to `start`. They are Android strings, overridden like
+[Reply's](#reply-from-the-notification).
 
 ### 3. Register and start (after sign-in)
 
@@ -275,7 +326,7 @@ supabase.auth.onAuthStateChange.listen((state) {
 
 ### 5. Send a notification
 
-From SQL, an Edge Function with the service role, or a trigger:
+From SQL, any backend, an Edge Function, or a trigger:
 
 ```sql
 select realtime_push_send(
@@ -286,6 +337,44 @@ select realtime_push_send(
   '{"route": "/orders/42"}'     -- handed back to the app on tap
 );
 ```
+
+From any backend, over HTTP, with a secret key (`sb_secret_…`):
+
+```sh
+curl -X POST 'https://<ref>.supabase.co/rest/v1/rpc/realtime_push_send' \
+  -H "apikey: $SUPABASE_SECRET_KEY" \
+  -H 'Content-Profile: public' \
+  -H 'Content-Type: application/json' \
+  -d '{"p_user": "9f3c…", "p_key": "order:42", "p_title": "Order shipped",
+       "p_body": "It leaves the warehouse today", "p_data": {"route": "/orders/42"}}'
+```
+
+It answers with the row id. A secret key goes in `apikey` only, not in
+`Authorization: Bearer`. The legacy `service_role` key is a JWT and goes in
+both: `apikey: <key>` and `Authorization: Bearer <key>`.
+
+From an Edge Function, with
+[`@supabase/server`](https://www.npmjs.com/package/@supabase/server): it takes
+the secret key from the function's environment and lets in only callers that
+send it in `apikey`.
+
+```ts
+// supabase/functions/notify/index.ts, with verify_jwt = false for it in supabase/config.toml
+import { withSupabase } from 'npm:@supabase/server@1'
+
+export default {
+  fetch: withSupabase({ auth: 'secret' }, async (req, ctx) => {
+    const { user, key, title, body, data } = await req.json()
+    const { data: id, error } = await ctx.supabaseAdmin.rpc('realtime_push_send', {
+      p_user: user, p_key: key, p_title: title, p_body: body, p_data: data,
+    })
+    return error ? Response.json(error, { status: 500 }) : Response.json({ id })
+  }),
+}
+```
+
+The secret key never ships in the app: sending is server-side only, except a
+test notification to yourself (below).
 
 From a trigger, for example on every new chat message (`messages` and its
 columns stand for yours):
@@ -318,7 +407,21 @@ When the user opens it in the app, clear it everywhere:
 
 ```dart
 await supabase.rpc('realtime_push_mark_read', params: {'p_key': 'order:42'});
+// A "Mark all as read" button:
+await supabase.rpc('realtime_push_mark_all_read');
 ```
+
+To check the whole chain from the app, a signed-in user can send themselves a
+test notification through the inbox (key `realtime_push:test`; a new one
+replaces the last, and one within 10 s of the last does nothing and returns
+`null`):
+
+```dart
+await supabase.rpc('realtime_push_send_test');
+```
+
+With the app open it shows in a second or two. With the screen off it can take
+minutes (see [Battery](#battery-and-the-connected-notification)).
 
 Read rows stay so the app can show a history. Trim them on a schedule, for
 example with `pg_cron`:
@@ -327,6 +430,25 @@ example with `pg_cron`:
 delete from public.realtime_push_notifications
  where read_at < now() - interval '30 days';
 ```
+
+Devices go stale too: an app that was uninstalled, or a phone that was reset
+or lost, never unregisters. `realtime_push_register` deletes a user's devices
+unseen for 60 days whenever that user registers one, so only the devices of
+users who never register again (they uninstalled or left) stay for good.
+Delete them on a schedule:
+
+```sql
+select cron.schedule('realtime-push-stale-devices', '0 3 * * *', $$
+  delete from public.realtime_push_devices
+   where seen_at < now() - interval '90 days'
+$$);
+```
+
+`seen_at` is stamped by each snapshot read, at most once a minute; a phone
+that is off or offline does not stamp it. A phone that comes back after the
+cleanup reads a `null` snapshot, the service stops with status `rejected`, and
+the app registers it again on its next launch, as
+[step 3](#3-register-and-start-after-sign-in) asks.
 
 ### 6. Handle taps
 
@@ -431,9 +553,12 @@ end $$;
 - The ready-made inbox is one-way: it never offers Reply, and the default
   `realtime_push_reply_for` refuses every reply until you replace it.
 - "Reply" and "Not sent" are Android strings, shipped in English, Portuguese,
-  Spanish, French, German and Italian; they follow the phone's language. To
-  change them or add another language, define the same names in your app, for
-  example `android/app/src/main/res/values-nl/strings.xml`:
+  Spanish, French, German and Italian; they follow the phone's language. So
+  are the names `start` uses when it gets none:
+  `supabase_realtime_push_channel`, `supabase_realtime_push_connected_title`
+  and `supabase_realtime_push_connected_text`. To change them or add another
+  language, define the same names in your app, for example
+  `android/app/src/main/res/values-nl/strings.xml`:
 
   ```xml
   <resources>
@@ -484,7 +609,7 @@ await SupabaseRealtimePush.start(
 
 ```sql
 'channel', 'offers',
-'largeIcon', 'https://example.com/avatars/' || c.sender_id || '.png'
+'largeIcon', 'https://<ref>.supabase.co/storage/v1/object/public/avatars/' || c.sender_id || '.png'
 ```
 
 - A notification without `channel`, or with one `start` did not declare, goes
@@ -493,6 +618,13 @@ await SupabaseRealtimePush.start(
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
   shows without it.
+- Build `largeIcon` only from storage you control, such as your project's
+  Supabase Storage, never from a URL a user typed (a profile's `avatar_url`).
+  The phone downloads it with the app closed, so the owner of that server
+  learns each recipient's IP address and when the notification arrived, and
+  a URL to a private address makes the phone send requests inside its own
+  network. The device skips a host that is a private, loopback or link-local
+  IP address.
 - Android keeps a channel's sound and importance as the user set them. A
   channel you stop declaring stays in the app's settings until a reinstall.
 - The ready-made inbox sets neither.

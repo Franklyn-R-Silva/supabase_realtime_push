@@ -120,6 +120,14 @@ abstract final class SupabaseRealtimePush {
   // A Postgres function name; it ends up in the request path.
   static final RegExp _functionName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$');
 
+  // Where `http` is local development: this device, or the emulator's host.
+  static const Set<String> _localHosts = {
+    'localhost',
+    '127.0.0.1',
+    '::1',
+    '10.0.2.2',
+  };
+
   /// Whether this platform can run the service. Everything else is a no-op
   /// where this is false, except [device], which throws.
   static bool get isSupported =>
@@ -154,9 +162,11 @@ abstract final class SupabaseRealtimePush {
   /// The service stays enabled, so the next start, a reboot or an app update
   /// tries again.
   ///
-  /// An `http://` [supabaseUrl] (the local `supabase start`, a self-hosted
-  /// server on the LAN) needs cleartext traffic allowed for its host, which
-  /// apps targeting Android 9+ block. Allow it in your debug build only: a
+  /// An `http://` [supabaseUrl] throws an [ArgumentError] unless its host is
+  /// local development (`localhost`, `127.0.0.1`, `::1`, or `10.0.2.2`, the
+  /// emulator's host) or [allowCleartext] is set. It also needs cleartext
+  /// traffic allowed for its host, which apps targeting Android 9+ block.
+  /// Allow it in your debug build only: a
   /// network security config naming the host, or
   /// `android:usesCleartextTraffic="true"` on the `<application>` of
   /// `android/app/src/debug/AndroidManifest.xml`. Otherwise the call throws a
@@ -165,11 +175,15 @@ abstract final class SupabaseRealtimePush {
   /// - [supabaseUrl]: the project URL, `https://<ref>.supabase.co` or your
   ///   self-hosted gateway.
   /// - [publishableKey]: the project's publishable key (`sb_publishable_…`),
-  ///   or the legacy anon key. Never a secret or service-role key.
+  ///   or the legacy anon key. A secret key (`sb_secret_…`) or a
+  ///   `service_role` JWT throws an [ArgumentError]: it bypasses RLS.
   /// - [snapshotFunction]: the SQL function that returns the snapshot.
-  /// - [channelName]: the notification channel name users see in settings.
+  /// - [channelName]: the notification channel name users see in settings;
+  ///   the plugin's "Notifications", in the phone's language, when null.
   /// - [connectedTitle] and [connectedText]: the "connected" notification
-  ///   Android requires while the app is not exempt from battery optimization.
+  ///   Android requires while the app is not exempt from battery optimization;
+  ///   the plugin's "Connected" and "Waiting for new notifications", in the
+  ///   phone's language, when null.
   /// - [smallIcon]: a drawable resource name for the status bar; the app icon
   ///   when null.
   /// - [channels]: more notification channels, id to the name users see in
@@ -182,16 +196,20 @@ abstract final class SupabaseRealtimePush {
   ///   reads the snapshot every 5 minutes or more: Android stretches it to an
   ///   hour or longer in Doze and for an app seldom opened. With the
   ///   exemption nothing changes: there is no notification either way.
+  /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
+  ///   Insecure: anyone on the same network reads the device secret, every
+  ///   notification and the topic. Put TLS in front of your gateway instead.
   static Future<void> start({
     required Uri supabaseUrl,
     required String publishableKey,
     String snapshotFunction = 'realtime_push_snapshot',
-    String channelName = 'Notifications',
-    String connectedTitle = 'Connected',
-    String connectedText = 'Waiting for new notifications',
+    String? channelName,
+    String? connectedTitle,
+    String? connectedText,
     String? smallIcon,
     Map<String, String> channels = const {},
     bool foregroundService = true,
+    bool allowCleartext = false,
   }) async {
     if (!supabaseUrl.isScheme('https') && !supabaseUrl.isScheme('http') ||
         supabaseUrl.host.isEmpty) {
@@ -201,11 +219,27 @@ abstract final class SupabaseRealtimePush {
         'must be an http or https URL',
       );
     }
+    if (supabaseUrl.isScheme('http') &&
+        !allowCleartext &&
+        !_localHosts.contains(supabaseUrl.host)) {
+      throw ArgumentError.value(
+        supabaseUrl,
+        'supabaseUrl',
+        'must be https outside local development, or set allowCleartext',
+      );
+    }
     if (publishableKey.trim().isEmpty) {
       throw ArgumentError.value(
         publishableKey,
         'publishableKey',
         'must not be empty',
+      );
+    }
+    if (_isSecretKey(publishableKey.trim())) {
+      // Not ArgumentError.value: the message would carry the key.
+      throw ArgumentError(
+        'is a secret or service_role key, which bypasses RLS',
+        'publishableKey',
       );
     }
     if (!_functionName.hasMatch(snapshotFunction)) {
@@ -235,7 +269,23 @@ abstract final class SupabaseRealtimePush {
       'smallIcon': smallIcon,
       'channels': channels,
       'foregroundService': foregroundService,
+      'allowCleartext': allowCleartext,
     });
+  }
+
+  // A key that does not parse passes: this only catches the common mistake.
+  static bool _isSecretKey(String key) {
+    if (key.startsWith('sb_secret_')) return true;
+    final parts = key.split('.');
+    if (parts.length != 3) return false;
+    try {
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      return payload is Map && payload['role'] == 'service_role';
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Stops the service and removes its notifications.

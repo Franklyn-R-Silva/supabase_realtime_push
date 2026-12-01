@@ -120,7 +120,7 @@ Response:
 | `notifications[].reply` | bool, optional (false) | Offer a Reply action in the shade (section 9) |
 | `notifications[].markRead` | bool, optional (false) | Offer a "Mark as read" action in the shade (section 10) |
 | `notifications[].channel` | string, optional | One of the channel ids given to `start`; a missing or unknown one posts to the default channel |
-| `notifications[].largeIcon` | string, optional | An `https://` picture shown beside the text, such as the sender's avatar. Anything else is ignored. Downloaded before the shade is updated (at most 1 MB each, 5 s for all of a snapshot's icons together, kept in memory); one that fails or does not fit in time shows the notification without it, which a later snapshot that has the picture posts again, quietly. A URL that failed is tried again after 10 minutes, not on every snapshot |
+| `notifications[].largeIcon` | string, optional | An `https://` picture shown beside the text, such as the sender's avatar. Anything else is ignored, and so is a host that is a private, loopback or link-local IP address. Downloaded before the shade is updated (at most 1 MB each, 5 s for all of a snapshot's icons together, kept in memory); one that fails or does not fit in time shows the notification without it, which a later snapshot that has the picture posts again, quietly. A URL that failed is tried again after 10 minutes, not on every snapshot |
 | `notifications[].time` | int64, optional | When it happened, in milliseconds since the epoch, shown next to the title. Without it no time is shown. Android sorts the shade by this time, so notifications with one follow it rather than the snapshot's order |
 | `notifications[].data` | object, optional | Handed back to Dart when the user taps |
 
@@ -246,7 +246,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName, connectedTitle, connectedText, smallIcon?, channels, foregroundService}` (`channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `foregroundService`: `false` never enters the foreground, section 5) | `null`. Errors: `bad_arguments`, also for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, channels, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
 | `status` | — | `"stopped"` (turned off by `stop`, pair kept), `"running"`, `"rejected"` or `"unregistered"`. `"unregistered"` when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
@@ -281,9 +281,11 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key, which signals every device |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
-| `realtime_push_notifications` | the user reads own rows (RLS); writes go through the two functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
+| `realtime_push_notifications` | the user reads own rows (RLS); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
 | `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default. Same `p_key` = same notification |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
+| `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows, in one statement, so one signal |
+| `realtime_push_send_test(p_title default 'Test notification', p_body default '')` | the app, signed in | Deletes the caller's rows of key `realtime_push:test`, then `realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)` and returns its id: one test notification at most, and only to the caller. Within 10 s of the caller's last test it does nothing and returns `null`, which caps how fast a signed-in user can make signals |
 
 The default snapshot has one notification per `key`: its newest unread row,
 with `revision` = that row's id and `time` = its `created_at`. Newest first, at most 20; `badge` counts every
@@ -354,9 +356,14 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
 `supabase_realtime_push_reply` and `supabase_realtime_push_reply_failed`. The
 plugin ships them in English, Portuguese, Spanish, French, German and Italian
 (`values`, `values-pt`, `values-es`, `values-fr`, `values-de`, `values-it`).
-The app overrides them, or adds another language, by defining the same names
-in its own `res/values-<language>/strings.xml`; its resources win over the
-plugin's. They follow the phone's language, also with the app closed.
+So are what `start` uses for a `null` `channelName`, `connectedTitle` and
+`connectedText`: `supabase_realtime_push_channel`,
+`supabase_realtime_push_connected_title` and
+`supabase_realtime_push_connected_text`, read each time the channel or the
+notification is created. The app overrides them, or adds another language, by
+defining the same names in its own `res/values-<language>/strings.xml`; its
+resources win over the plugin's. They follow the phone's language, also with
+the app closed.
 
 ## 10. Marking as read from the notification
 

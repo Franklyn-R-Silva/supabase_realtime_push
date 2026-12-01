@@ -25,6 +25,12 @@
 - The Reply action and the "Not sent" header come in Portuguese, Spanish,
   French, German and Italian too. An app still overrides them, or adds another
   language, with the same string names in its own resources.
+- The default channel name and "connected" notification follow the phone's
+  language, in the same languages as Reply: `start`'s `channelName`,
+  `connectedTitle` and `connectedText` now default to null, which means the
+  plugin's string resources. A string passed to `start` still wins. A config
+  saved by an older version keeps its English names until the app calls
+  `start` again.
 - README: a trigger on a messages table that calls `realtime_push_send`,
   checked by the SQL tests.
 - After Android killed the app in the background, opening it again from the
@@ -96,6 +102,35 @@
 - The example app registers and starts again on launch when the status is
   `unregistered` or `rejected`, as the README asks, marks a tapped
   notification read, and has a "Send test notification" button.
+- `realtime_push_mark_all_read()` reads every unread inbox row of the
+  signed-in user in one call, for a "Mark all as read" button; one signal
+  clears every device. Run the script again to get it.
+- `realtime_push_send_test(p_title, p_body)` lets a signed-in user send
+  themselves a test notification, under the key `realtime_push:test`; a new
+  one replaces the last, and one within 10 s of the last does nothing and
+  returns null. Run the script again to get it.
+- README: a `pg_cron` job that deletes devices unseen for 90 days, which
+  nothing else cleans up for users who never register again.
+- Security: a `largeIcon` whose host is a private, loopback or link-local IP
+  address is ignored, like a non-https one, so a snapshot cannot make the
+  phone send requests inside the network it is on. The README now says to
+  build `largeIcon` only from storage you control, never from a URL a user
+  typed, which lets its owner see when and from where each recipient got
+  the notification.
+- Security: `start` refuses a secret key (`sb_secret_…`) or a `service_role`
+  JWT as `publishableKey`, with an `ArgumentError` (`bad_arguments` on the
+  Android side). Such a key bypasses RLS, and it was shipped in the APK,
+  backed up with the app's settings and sent in the WebSocket URL.
+- Security: `start` takes an `http://` URL only for local development
+  (`localhost`, `127.0.0.1`, `::1`, `10.0.2.2`). Over cleartext anyone on the
+  network read the device secret, every notification and the topic. Use
+  `https://`, or the new, insecure `allowCleartext: true`. A self-hosted
+  server on the LAN reached over `http` now fails until one of the two.
+- Without the battery exemption, when Android refuses the foreground (the
+  periodic check or a restart after the app was killed), the service now
+  stays started until its snapshot read ends. It stopped at once, and
+  Android 14+ could freeze the read halfway until the next check, minutes
+  later.
 
 ## 0.0.1 - 2026-11-28
 

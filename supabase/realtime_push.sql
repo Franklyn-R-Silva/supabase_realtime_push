@@ -19,7 +19,8 @@
 -- snapshot. Nothing is lost and there is no queue to grow.
 --
 -- How to use:
---   - The app, signed in: realtime_push_register(topic, secret) after start,
+--   - The app, signed in: realtime_push_register(topic, secret) before start
+--     (or the first snapshot can find no device and reject it),
 --     realtime_push_unregister(topic) on sign-out.
 --   - Your backend (service_role) notifies with the ready-made inbox:
 --       select realtime_push_send(user_id, 'chat:42', 'Ana', 'See you at 3',
@@ -27,6 +28,7 @@
 --     Same key = same notification, replaced in place.
 --   - The app clears it when the user has seen it:
 --       select realtime_push_mark_read('chat:42');
+--     or every unread one at once: select realtime_push_mark_all_read();
 --   - Already have your own unread data? Replace realtime_push_snapshot_for
 --     with `create or replace` (it gets the user id, and must return the JSON
 --     in doc/contract.md section 3). It runs inside realtime_push_snapshot,
@@ -202,6 +204,45 @@ as $$
    where user_id = auth.uid()
      and key = p_key
      and read_at is null;
+$$;
+
+-- Not mark_read(null): a null key from an app bug must not clear everything.
+create or replace function public.realtime_push_mark_all_read()
+returns void
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  update public.realtime_push_notifications
+     set read_at = now()
+   where user_id = auth.uid()
+     and read_at is null;
+$$;
+
+-- To the caller only. The previous test row goes first, so pressing a test
+-- button ten times leaves one row: a badge of 1, and no way for a signed-in
+-- user to grow the table. A call within 10 s of the last test does nothing
+-- and returns null: it caps how fast a signed-in user can make signals.
+create or replace function public.realtime_push_send_test(
+  p_title text default 'Test notification',
+  p_body  text default ''
+)
+returns bigint
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  delete from public.realtime_push_notifications
+   where user_id = auth.uid()
+     and key = 'realtime_push:test'
+     and created_at < now() - interval '10 seconds';
+  select public.realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)
+   where not exists (select 1 from public.realtime_push_notifications
+                      where user_id = auth.uid()
+                        and key = 'realtime_push:test'
+                        and created_at >= now() - interval '10 seconds');
 $$;
 
 -- =============================================================================
@@ -507,6 +548,8 @@ revoke all on function public.realtime_push_register(text, text, text) from publ
 revoke all on function public.realtime_push_unregister(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_read(text) from public, anon, authenticated;
+revoke all on function public.realtime_push_mark_all_read() from public, anon, authenticated;
+revoke all on function public.realtime_push_send_test(text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_snapshot_for(uuid) from public, anon, authenticated;
 revoke all on function public.realtime_push_snapshot(text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_reply_for(uuid, text, text) from public, anon, authenticated;
@@ -520,6 +563,8 @@ revoke all on function public.realtime_push_devices_deleted() from public, anon,
 grant execute on function public.realtime_push_register(text, text, text) to authenticated;
 grant execute on function public.realtime_push_unregister(text) to authenticated;
 grant execute on function public.realtime_push_mark_read(text) to authenticated;
+grant execute on function public.realtime_push_mark_all_read() to authenticated;
+grant execute on function public.realtime_push_send_test(text, text) to authenticated;
 grant execute on function public.realtime_push_snapshot(text, text) to anon, authenticated;
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
