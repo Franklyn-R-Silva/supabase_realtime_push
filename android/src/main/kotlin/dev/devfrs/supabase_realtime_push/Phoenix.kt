@@ -40,6 +40,20 @@ internal object Phoenix {
     /** The attempt after a drop: a long session starts over, anything shorter (joined or not) backs off further. */
     fun nextAttempt(attempt: Int, joinedForMs: Long): Int = if (joinedForMs >= LONG_SESSION_MS) 0 else attempt + 1
 
+    /**
+     * A snapshot read that failed with this HTTP status may work seconds later: a server error
+     * (`57014`, the statement timeout, is a 500), 408 or 429. Any other 4xx (a wrong key, a missing
+     * function) will not.
+     */
+    fun snapshotRetryable(status: Int): Boolean = status >= 500 || status == 408 || status == 429
+
+    /**
+     * The wait before snapshot retry number [retry] (0-based): 2, 4, 8 s, spread like
+     * [reconnectDelayMs]. A send to the whole fleet makes every screen-on device read in the same
+     * second, so the reads that failed would otherwise come back together. [unit] is uniform in [0, 1).
+     */
+    fun snapshotRetryDelayMs(retry: Int, unit: Double = Random.nextDouble()): Long = ((2_000L shl retry) * (0.5 + unit)).toLong()
+
     fun websocketUrl(supabaseUrl: String, key: String): String {
         val base = supabaseUrl.trimEnd('/')
             .replaceFirst(Regex("^https://", RegexOption.IGNORE_CASE), "wss://")

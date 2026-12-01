@@ -7,6 +7,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 
 /** One entry of the snapshot (contract §3). [data] stays a JSON string: Dart decodes it. */
 internal data class SnapshotNotification(
@@ -46,7 +47,8 @@ internal sealed class SnapshotResult {
     /** The server answered `null`: this topic/secret pair is not registered. */
     object Rejected : SnapshotResult()
 
-    data class Failed(val reason: String) : SnapshotResult()
+    /** [retry]: a network error, a timeout or a status that [Phoenix.snapshotRetryable] says may pass. */
+    data class Failed(val reason: String, val retry: Boolean = false) : SnapshotResult()
 }
 
 /** The most of a snapshot's body read: a longer one fails the read (contract §3). */
@@ -146,7 +148,7 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
     val request = rpcRequest(config, config.snapshotFunction, body)
     return try {
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response))
+            if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response), Phoenix.snapshotRetryable(response.code))
             val source = response.body?.source()
             // request() is true only when more than the limit is there; otherwise the whole body is buffered.
             if (source?.request(MAX_BODY + 1) == true) return SnapshotResult.Failed("snapshot too large")
@@ -157,6 +159,7 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
             if (snapshot == null) SnapshotResult.Rejected else SnapshotResult.Ok(snapshot.copy(clockOffset = offset))
         }
     } catch (e: Exception) {
-        SnapshotResult.Failed(e.javaClass.simpleName)
+        // OkHttp's timeouts are IOExceptions too. Anything else (a body that is not a snapshot) a retry will not fix.
+        SnapshotResult.Failed(e.javaClass.simpleName, retry = e is IOException)
     }
 }
