@@ -2,6 +2,10 @@
 
 ## 0.2.0 - Unreleased
 
+- Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
+  (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
+  when this package is the wrong choice. Linked from README "Who it is for".
+
 ## 0.1.0 - 2026-12-01
 
 - Lock screen privacy: a snapshot notification with `"lockScreen": "hidden"`
