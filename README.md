@@ -95,6 +95,7 @@ notifications then arrive more slowly with the app closed (see
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
+- [In the app](#in-the-app)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
 - [Security](#security)
 - [Limits](#limits)
@@ -702,6 +703,31 @@ await SupabaseRealtimePush.setFocus(null);
   the snapshot still lists that notification (the user left without reading),
   it comes back with the next snapshot, without ringing for what they saw.
 - The focus lives in memory: it is gone when the process dies.
+
+## In the app
+
+The service reads every snapshot a second or two after a change, and hands it
+to the app too. An unread badge needs no Realtime subscription of its own:
+
+```dart
+// Listen first, then read the current one: nothing slips in between.
+SupabaseRealtimePush.snapshots.listen((s) => setState(() => unread = s.badge));
+final last = await SupabaseRealtimePush.lastSnapshot();
+if (last != null) setState(() => unread = last.badge);
+```
+
+- An app that subscribed to Realtime only for this can drop that subscription,
+  and the second connection every open app held with it (see the
+  [connection limit](#self-hosted-supabase-raise-the-realtime-connection-limit-first)).
+- A `PushSnapshot` is the snapshot as the service applied it: its `badge` and
+  its `notifications` (`id`, `revision`, `title`, `body`, `data`), only what
+  the snapshot lists (the inbox's newest 20). It says "something changed, here
+  is the count"; an inbox screen still reads its own table.
+- Snapshots arrive while the app's Flutter engine runs. One that fails to load
+  sends nothing.
+- The last one lives in memory, never on disk. `lastSnapshot()` is `null`
+  after `stop()`, after the database rejects the device, and in a new process
+  until the first snapshot.
 
 ## Battery and the "connected" notification
 

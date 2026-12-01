@@ -58,13 +58,18 @@ class SupabaseRealtimePushPlugin :
     private var tapFromIntent: Map<String, String?>? = null
     private var pendingPermission: Result? = null
 
+    // On the main thread; null once the engine is gone.
+    private val toDart: (Map<String, Any?>) -> Unit = { channel?.invokeMethod("snapshot", it) }
+
     override fun onAttachedToEngine(flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
         context = flutterPluginBinding.applicationContext
         (context as? Application)?.let(Focus::follow)
         channel = MethodChannel(flutterPluginBinding.binaryMessenger, "supabase_realtime_push").also { it.setMethodCallHandler(this) }
+        LastSnapshot.listen(toDart)
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        LastSnapshot.unlisten(toDart)
         channel?.setMethodCallHandler(null)
         channel = null
     }
@@ -146,6 +151,7 @@ class SupabaseRealtimePushPlugin :
                     result.success(launchTap)
                     launchTap = null
                 }
+                "lastSnapshot" -> result.success(LastSnapshot.get())
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
@@ -216,6 +222,7 @@ class SupabaseRealtimePushPlugin :
         store.status = Store.STOPPED
         RealtimePushService.stop(context)
         Shade(context).clear()
+        LastSnapshot.clear()
         store.clearMemory()
         if (forgetDevice) store.forgetDevice()
     }
