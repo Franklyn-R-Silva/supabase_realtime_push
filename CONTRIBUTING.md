@@ -38,24 +38,51 @@ starts with the test that shows the bug.
 [`e2e.yaml`](.github/workflows/e2e.yaml) checks the whole path on an Android 14
 emulator against a local Supabase, from the Supabase CLI's latest release. It
 runs every night, from Actions > e2e > Run workflow, and on PRs that change it
-or `example/integration_test/`. It takes about 7 minutes and is not a required
+or `example/integration_test/`. It takes about 10 minutes and is not a required
 check: a red run is a reason to look, not a blocked merge.
 
 [`example/integration_test/e2e.sh`](example/integration_test/e2e.sh) runs
 `realtime_push.sql`, creates a user through the Auth admin API and starts
 `e2e_test.dart` in the example app, which signs in, registers the device and
-calls `start` against `http://10.0.2.2:54321`. Then it checks that:
+calls `start` against `http://10.0.2.2:54321`. Each check reads
+`adb shell dumpsys notification --noredact`, where a notification is tagged with
+its snapshot id, and is a row of the job summary: PASS with how long it took,
+or FAIL. A failed check does not stop the ones after it. With the test
+running, it checks that:
 
-- a `realtime_push_send` from `psql`, sent once the service has joined, shows in
-  `adb shell dumpsys notification --noredact`, tagged with its snapshot id, and
-  reaches Dart with the title, body and data SQL wrote;
-- marked read, it leaves the shade;
-- both work again with the app in the background;
-- deleting the device row stops the service with status `rejected`.
+- a `realtime_push_send` from `psql`, sent once the service has joined, shows
+  and reaches Dart with the title, body and data SQL wrote; marked read, it
+  leaves the shade; both again with the app in the background;
+- `p_expires_at` 20 s ahead: shown, still there 12 s later, then gone at
+  expiry with no send;
+- `p_send_at` 30 s ahead: not shown before, shown after
+  `realtime_push_signal_due()`;
+- `realtime_push_send_many`: shown;
+- `group` and `lockScreen`, with a `realtime_push_snapshot_for` that merges
+  each entry's `data.e2e` into it: two entries of a group share its key and
+  get a summary, `"hidden"` is visibility `SECRET` and `"redacted"` has a
+  public version;
+- `lastError()`, which the test prints to logcat: with the snapshot function
+  renamed for a moment, it says why the snapshot failed, and it is null again
+  after one that works.
 
-It prints how long each step took; those are emulator numbers, not a phone's.
-It does not cover a killed process, a reboot, an app update, Doze or a force
-stop: the table in [Before a release](#before-a-release) still does.
+Then the test ends; flutter test force stops the app and, with
+`--no-uninstall`, keeps it. Without a Flutter engine:
+
+- force stopped, nothing shows until the app opens, then it does;
+- `am crash`, with the send's signal held back as a dead socket would lose
+  it: the service's restart reads it;
+- `adb install -r` of the same APK, then a send: shown;
+- `adb reboot`, then a send: shown without opening the app;
+- Doze (`dumpsys deviceidle force-idle`, screen off, on battery): shown. The
+  socket brings it within seconds: Doze leaves a foreground service its
+  network, and the emulator never suspends its CPU. The watch's delay in Doze
+  is not measured; it needs a phone;
+- deleting the device row: status `rejected`.
+
+Those are emulator numbers, not a phone's. `image` is not covered: the emulator
+would have to trust an https server's certificate. The table in
+[Before a release](#before-a-release) is still for real phones.
 
 To run it yourself, with Docker, the Supabase CLI and one Android 13+ emulator
 on `adb`, from the repository root:

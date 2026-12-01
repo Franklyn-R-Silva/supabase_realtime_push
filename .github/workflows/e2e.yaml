@@ -20,13 +20,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The whole path on an Android emulator against a local Supabase: SQL sends,
-# Realtime signals, the service reads the snapshot and the shade shows it.
-# example/integration_test/e2e.sh does the work; CONTRIBUTING says what it
-# covers.
+# Realtime signals, the service reads the snapshot and the shade shows it, also
+# after a crash, an update, a force stop, a reboot and in Doze.
+# example/integration_test/e2e.sh does the work and writes each check to the
+# job summary; CONTRIBUTING says what it covers.
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       # Both emulator steps and the snapshot's cache key.
       API_LEVEL: 34
