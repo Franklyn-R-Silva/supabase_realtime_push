@@ -369,10 +369,10 @@ has one notification per `key`: its newest row that is due, if unread, with
 `'infinity'`; `'-infinity'` has expired). Newest is by id, so `revision`
 only grows: a row of the same key sent while a scheduled one waits replaces
 it for good, even once read. A key whose newest due row was read or has
-expired is left out: an older row of it does not come back, and a row that
-expires before it is due is never shown. Newest first, at most 20; `badge`
-counts the unread rows that are due and have not expired of the keys left,
-newer than the key's newest read row. It sets
+expired is left out, and a row that expires before it is due is never
+shown. An older row of an expired key does not come back; one of a read key
+only as below. Newest first, at most 20; `badge` counts the unread rows that
+are due, have not expired and are not left out as below, of the keys left. It sets
 `markRead` and never sets `reply`, `actions`, `channel`, `largeIcon`, `image`
 or `lockScreen`.
 
