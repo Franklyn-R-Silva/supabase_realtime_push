@@ -81,20 +81,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
             return
         }
         val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Shade.KEY_REPLY_TEXT) ?: return
-        val n = SnapshotNotification(
-            id = intent.getStringExtra(Shade.EXTRA_ID) ?: return,
-            revision = intent.getLongExtra(Shade.EXTRA_REVISION, Long.MIN_VALUE),
-            title = intent.getStringExtra(Shade.EXTRA_TITLE) ?: return,
-            body = intent.getStringExtra(Shade.EXTRA_BODY),
-            silent = false,
-            data = intent.getStringExtra(Shade.EXTRA_DATA),
-            reply = true,
-            channel = intent.getStringExtra(Shade.EXTRA_CHANNEL),
-            largeIcon = intent.getStringExtra(Shade.EXTRA_LARGE_ICON),
-            time = intent.getLongExtra(Shade.EXTRA_TIME, 0).takeIf { intent.hasExtra(Shade.EXTRA_TIME) },
-            lockScreen = intent.getStringExtra(Shade.EXTRA_LOCK_SCREEN),
-            publicTitle = intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE),
-        )
+        val n = repliedTo(intent) ?: return
         val pending = goAsync()
         thread(name = "supabase-realtime-push-reply") {
             try {
@@ -116,6 +103,25 @@ internal class ReplyReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+/** The notification a Reply intent was built for, as [Shade.replyFailed] posts it again; `null` without its id or title. */
+internal fun repliedTo(intent: Intent): SnapshotNotification? {
+    return SnapshotNotification(
+        id = intent.getStringExtra(Shade.EXTRA_ID) ?: return null,
+        revision = intent.getLongExtra(Shade.EXTRA_REVISION, Long.MIN_VALUE),
+        title = intent.getStringExtra(Shade.EXTRA_TITLE) ?: return null,
+        body = intent.getStringExtra(Shade.EXTRA_BODY),
+        silent = false,
+        data = intent.getStringExtra(Shade.EXTRA_DATA),
+        reply = true,
+        channel = intent.getStringExtra(Shade.EXTRA_CHANNEL),
+        largeIcon = intent.getStringExtra(Shade.EXTRA_LARGE_ICON),
+        time = intent.getLongExtra(Shade.EXTRA_TIME, 0).takeIf { intent.hasExtra(Shade.EXTRA_TIME) },
+        lockScreen = intent.getStringExtra(Shade.EXTRA_LOCK_SCREEN),
+        publicTitle = intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE),
+        markRead = intent.getBooleanExtra(Shade.EXTRA_MARK_READ, false),
+    )
 }
 
 /**

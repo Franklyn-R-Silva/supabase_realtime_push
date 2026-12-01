@@ -373,7 +373,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
 - **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
-  (`setRemoteInputHistory`) and the Reply action, so the user can try again.
+  (`setRemoteInputHistory`) and the Reply action, so the user can try again,
+  plus "Mark as read" if it had it.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
   is reposted the same way.
   This stays until the snapshot changes or removes that notification. Android

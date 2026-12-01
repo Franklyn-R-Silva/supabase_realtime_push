@@ -133,13 +133,29 @@ internal class ShadeTest {
         assertEquals("New message", intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE))
         assertFalse(Shade.isSealed(Intent(intent).apply { removeExtra(Shade.EXTRA_LOCK_SCREEN) }, store.tapKey()))
 
-        shade.replyFailed(chat, "on my way", config)
+        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
 
         val repost = shown().getValue("chat")
         assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
         assertEquals(Notification.VISIBILITY_PRIVATE, repost.visibility)
         assertEquals("New message", repost.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertNull(repost.publicVersion.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test
+    fun aFailedReplyRepostKeepsMarkAsRead() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true, markRead = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+        assertFalse(Shade.isSealed(Intent(intent).putExtra(Shade.EXTRA_MARK_READ, false), store.tapKey()))
+
+        // As the reply receiver does: the entry comes back from the intent.
+        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
+
+        val repost = shown().getValue("chat")
+        assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+        assertEquals(listOf("Reply", "Mark as read"), repost.actions.map { it.title.toString() })
     }
 
     @Test
