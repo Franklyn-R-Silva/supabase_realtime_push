@@ -202,12 +202,13 @@ internal class ShadeTest {
         shade.apply(Snapshot(null, listOf(chat), clockOffset = hour), config)
         val replied = repliedTo(shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent)!!
 
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(30))
-        shade.replyFailed(replied, "on my way", config)
+        // Shade reads the real clock (ShadowSystemClock does not reach it), so the expiry moves back instead.
+        // 30 s on: 30 s left on the phone's clock, the intent's. Against the server's, an hour ahead, it would look expired.
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 30_000), "on my way", config)
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
 
-        ShadowSystemClock.advanceBy(Duration.ofSeconds(31))
-        shade.replyFailed(replied, "on my way", config)
+        // 61 s on: expired, so it goes instead of alerting again.
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 61_000), "on my way", config)
         assertNull(shown()["chat"])
     }
 
