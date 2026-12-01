@@ -59,6 +59,19 @@ jobs:
           key: android-deps-${{ hashFiles('android/*.gradle.kts', 'android/src/test/resources/robolectric.properties', 'example/android/**/*.gradle.kts') }}
           restore-keys: android-deps-
 
+      # Flutter's Gradle plugin installs the NDK that Flutter pins in every app
+      # build: ~700 MB the runner image lacks, and a cut download fails the build.
+      - id: ndk
+        run: |
+          v=$(grep -oP 'val ndkVersion: String = "\K[^"]+' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt" || true)
+          [ -n "$v" ] && { echo "version=$v"; echo "dir=$ANDROID_HOME/ndk/$v"; } >> "$GITHUB_OUTPUT" || echo "::warning::NDK version not found in FlutterExtension.kt: not cached"
+
+      - if: steps.ndk.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.ndk.outputs.dir }}
+          key: ndk-${{ steps.ndk.outputs.version }}
+
       # A real app build, not only the plugin's: manifest merging and the AAR
       # metadata checks (minimum compileSdk of a dependency, say) run only here.
       # It also writes local.properties and the Gradle wrapper jar.
