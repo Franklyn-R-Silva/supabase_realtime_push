@@ -148,6 +148,8 @@ It is idempotent and creates, in `public`:
 | `realtime_push_snapshot(p_topic, p_secret)` | the service (`anon`) | Returns the snapshot, or `null` for an unknown device |
 | `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Clears that notification on every device |
+| `realtime_push_mark_all_read()` | the app, signed in | Clears all of the user's notifications on every device |
+| `realtime_push_send_test(p_title, p_body)` | the app, signed in | Sends the user a test notification |
 | `realtime_push_snapshot_for(p_user)` | the snapshot | **Yours to replace** (see below) |
 | `realtime_push_signal(p_users)` | your triggers | Wakes those users' devices |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service (`anon`) | Takes a reply typed in the notification |
@@ -318,7 +320,20 @@ When the user opens it in the app, clear it everywhere:
 
 ```dart
 await supabase.rpc('realtime_push_mark_read', params: {'p_key': 'order:42'});
+// A "Mark all as read" button:
+await supabase.rpc('realtime_push_mark_all_read');
 ```
+
+To check the whole chain from the app, a signed-in user can send themselves a
+test notification through the inbox (key `realtime_push:test`; a new one
+replaces the last):
+
+```dart
+await supabase.rpc('realtime_push_send_test');
+```
+
+With the app open it shows in a second or two. With the screen off it can take
+minutes (see [Battery](#battery-and-the-connected-notification)).
 
 Read rows stay so the app can show a history. Trim them on a schedule, for
 example with `pg_cron`:
@@ -327,6 +342,25 @@ example with `pg_cron`:
 delete from public.realtime_push_notifications
  where read_at < now() - interval '30 days';
 ```
+
+Devices go stale too: an app that was uninstalled, or a phone that was reset
+or lost, never unregisters. `realtime_push_register` deletes a user's devices
+unseen for 60 days whenever that user registers one, so only the devices of
+users who never register again (they uninstalled or left) stay for good.
+Delete them on a schedule:
+
+```sql
+select cron.schedule('realtime-push-stale-devices', '0 3 * * *', $$
+  delete from public.realtime_push_devices
+   where seen_at < now() - interval '90 days'
+$$);
+```
+
+`seen_at` is stamped by each snapshot read, at most once a minute; a phone
+that is off or offline does not stamp it. A phone that comes back after the
+cleanup reads a `null` snapshot, the service stops with status `rejected`, and
+the app registers it again on its next launch, as
+[step 3](#3-register-and-start-after-sign-in) asks.
 
 ### 6. Handle taps
 

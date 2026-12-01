@@ -93,6 +93,14 @@
   HMAC keyed by a per-install secret, and a reply whose extras were changed is
   ignored. Anyone using the Reply action on 0.0.1 is affected and should
   update.
+- `realtime_push_mark_all_read()` reads every unread inbox row of the
+  signed-in user in one call, for a "Mark all as read" button; one signal
+  clears every device. Run the script again to get it.
+- `realtime_push_send_test(p_title, p_body)` lets a signed-in user send
+  themselves a test notification, under the key `realtime_push:test`; a new
+  one replaces the last. Run the script again to get it.
+- README: a `pg_cron` job that deletes devices unseen for 90 days, which
+  nothing else cleans up for users who never register again.
 
 ## 0.0.1 - 2026-11-28
 
