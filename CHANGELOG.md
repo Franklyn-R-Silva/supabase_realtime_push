@@ -109,6 +109,12 @@
   `start`, `stop`, `setFocus` and the other calls, and lets the test emit
   snapshots, taps and a `launchTap` (README, "In your tests"). The package now
   depends on `flutter_test`, from the Flutter SDK, for it.
+- A `smallIcon` that a release build's resource shrinking left out now falls
+  back to the app icon, as the README says, also with precise shrinking turned
+  off (`android.enableNewResourceShrinker.preciseShrinking=false`, AGP 8).
+  The shrinker kept its name with a placeholder file: the status bar showed a
+  dot, or could not load the icon and dropped the notification; it crashed the
+  app for the "connected" one on Android 11+, and for any before Android 9.
 
 ## 0.1.0 - 2026-12-01
 
