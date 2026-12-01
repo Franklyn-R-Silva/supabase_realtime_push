@@ -291,8 +291,9 @@ internal open class Shade(private val context: Context) {
      * intent fail, as the binder does on a device for one too big.
      */
     protected open fun openApp(n: SnapshotNotification?): PendingIntent? {
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component ?: return null
-        val intent = Intent().setComponent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        // Not `?.component`: CodeQL reads the null of a safe call as a component that may be missing, the intent as implicit.
+        val intent = Intent().setComponent(launch.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (n != null) {
             intent.setAction(ACTION_TAP)
                 .putExtra(EXTRA_KEY, store.tapKey())
