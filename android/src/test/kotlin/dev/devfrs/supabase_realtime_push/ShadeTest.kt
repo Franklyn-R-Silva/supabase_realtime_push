@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
 import androidx.core.app.RemoteInput
+import androidx.core.os.BundleCompat
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -54,6 +55,10 @@ internal class ShadeTest {
     private fun Shade.apply(vararg notifications: SnapshotNotification) = apply(Snapshot(null, notifications.toList()), config)
 
     private fun shown(): Map<String, Notification> = manager.activeNotifications.associate { it.tag to it.notification }
+
+    private fun Notification.template() = extras.getString(Notification.EXTRA_TEMPLATE)
+
+    private fun Notification.picture() = BundleCompat.getParcelable(extras, Notification.EXTRA_PICTURE, Bitmap::class.java)
 
     private fun png(width: Int, height: Int): ByteArray = ByteArrayOutputStream().also {
         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
@@ -414,6 +419,83 @@ internal class ShadeTest {
         LargeIcons.prefetch(broken, list, 256)
 
         assertEquals(1, requests)
+    }
+
+    @Test
+    fun anImageShowsUnderTheTextOnceDownloadedAndTheLongTextMeanwhile() {
+        val shade = Shade(context)
+        val order = n("order").copy(body = "Out for delivery", image = "https://x/map.png")
+        val chat = n("chat").copy(body = "Hi", image = "https://x/arriving.png")
+        LargeIcons.prefetch(client(200, png(800, 400)), listOf(order), 256)
+        shade.apply(order, chat)
+
+        val shown = shown().getValue("order")
+        assertEquals(Notification.BigPictureStyle::class.java.name, shown.template())
+        assertNotNull(shown.picture())
+        // The body is the picture's summary.
+        assertEquals("Out for delivery", shown.extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT).toString())
+        assertEquals(Notification.BigTextStyle::class.java.name, shown().getValue("chat").template())
+
+        LargeIcons.prefetch(client(200, png(800, 400)), listOf(chat), 256)
+        shade.apply(order, chat)
+
+        val late = shown().getValue("chat")
+        assertEquals(Notification.BigPictureStyle::class.java.name, late.template())
+        // A quiet update: same revision.
+        assertTrue((late.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+    }
+
+    @Test
+    fun aRedactedNotificationsLockScreenVersionHasNoPicture() {
+        val url = "https://x/scan.png"
+        val lab = n("lab").copy(body = "Results ready", image = url, lockScreen = "redacted", publicTitle = "New message")
+        LargeIcons.prefetch(client(200, png(800, 400)), listOf(lab), 256)
+        Shade(context).apply(lab)
+
+        val shown = shown().getValue("lab")
+        assertNotNull(shown.picture())
+        assertNull(shown.publicVersion.template())
+        assertNull(shown.publicVersion.picture())
+    }
+
+    @Test
+    fun aShownPictureOutlivesTheCacheWithoutAnotherDownload() {
+        val url = "https://x/kept.png"
+        val chat = n("chat").copy(body = "Hi", reply = true, image = url)
+        val shade = Shade(context)
+        LargeIcons.prefetch(client(200, png(1024, 1024)), listOf(chat), 256)
+        shade.apply(chat)
+        // 4 MB each: two more push it out of the 8 MB cache.
+        LargeIcons.prefetch(client(200, png(1024, 1024)), (1..3).map { n("$it").copy(image = "https://x/push-$it.png") }, 256)
+        assertNull(LargeIcons.image(url))
+
+        var requests = 0
+        val counting = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body(png(1024, 1024).toResponseBody()).build()
+        }.build()
+        LargeIcons.prefetch(counting, listOf(chat), 256, shade.shownImages())
+        assertEquals(0, requests)
+
+        // A new title reposts it, and so does a failed reply: both keep the picture the shade has.
+        val edited = chat.copy(title = "Ana")
+        shade.apply(edited)
+        assertEquals("Ana", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertNotNull(shown().getValue("chat").picture())
+        val reply = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+        assertEquals(url, reply.getStringExtra(Shade.EXTRA_IMAGE))
+        shade.replyFailed(edited, "on my way", config)
+        assertNotNull(shown().getValue("chat").picture())
+    }
+
+    @Test
+    fun anImageIsDecodedToAtMost1024PxAndAnIconToItsOwnSize() {
+        val url = "https://x/both.png"
+        LargeIcons.prefetch(client(200, png(2048, 1024)), listOf(n("a", largeIcon = url).copy(image = url)), 256)
+
+        assertEquals(256 to 128, LargeIcons.get(url)!!.run { width to height })
+        assertEquals(1024 to 512, LargeIcons.image(url)!!.run { width to height })
     }
 
     @Test

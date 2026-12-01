@@ -122,6 +122,24 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsOnlyAnHttpsImageOnAPublicHost() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "image": "https://x/map.png"},
+              {"id": "b", "revision": 1, "title": "T", "image": "http://x/map.png"},
+              {"id": "c", "revision": 1, "title": "T", "image": "https://10.0.0.1/map.png"},
+              {"id": "d", "revision": 1, "title": "T", "image": "https://[::1]/map.png"},
+              {"id": "e", "revision": 1, "title": "T", "image": 7},
+              {"id": "f", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf("https://x/map.png", null, null, null, null, null), snapshot.notifications.map { it.image })
+    }
+
+    @Test
     fun aLargeIconOnAPrivateLoopbackOrLinkLocalAddressIsSkipped() {
         listOf(
             "10.0.0.1", "172.16.0.1", "192.168.1.10", "127.0.0.1", "169.254.169.254", "0.0.0.0",
