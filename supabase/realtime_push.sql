@@ -261,8 +261,9 @@ $$;
 -- =============================================================================
 
 -- The default reads the inbox: one notification per key (its newest unread
--- row), newest first, at most 20; badge = every unread row. Created only when
--- missing, so a version you wrote survives running this file again.
+-- row), newest first, at most 20; badge = every unread row; more = the unread
+-- keys past those 20. Created only when missing, so a version you wrote
+-- survives running this file again.
 do $do$
 begin
   if to_regprocedure('public.realtime_push_snapshot_for(uuid)') is null then
@@ -288,6 +289,7 @@ begin
       )
       select jsonb_build_object(
         'badge', (select count(*) from unread),
+        'more', greatest((select count(*) from newest) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
                     'id', s.key,

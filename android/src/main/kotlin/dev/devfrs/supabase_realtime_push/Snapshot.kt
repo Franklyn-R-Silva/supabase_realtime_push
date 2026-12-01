@@ -28,7 +28,8 @@ internal data class SnapshotNotification(
     val markRead: Boolean = false,
 )
 
-internal data class Snapshot(val badge: Int?, val notifications: List<SnapshotNotification>)
+/** [more]: how many notifications the snapshot left out, shown as one "+N more". */
+internal data class Snapshot(val badge: Int?, val notifications: List<SnapshotNotification>, val more: Int = 0)
 
 internal sealed class SnapshotResult {
     data class Ok(val snapshot: Snapshot) : SnapshotResult()
@@ -67,7 +68,11 @@ internal fun parseSnapshot(text: String, onDropped: () -> Unit = {}): Snapshot? 
         }
         .distinctBy { it.id }
         .take(MAX_NOTIFICATIONS)
-    return Snapshot((json.opt("badge") as? Number)?.toInt()?.coerceAtLeast(0), notifications)
+    return Snapshot(
+        (json.opt("badge") as? Number)?.toInt()?.coerceAtLeast(0),
+        notifications,
+        (json.opt("more") as? Number)?.toInt()?.coerceAtLeast(0) ?: 0,
+    )
 }
 
 private fun parseNotification(json: JSONObject): SnapshotNotification? {

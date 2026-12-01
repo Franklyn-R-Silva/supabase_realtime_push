@@ -292,7 +292,7 @@ begin
   v := public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'));
   perform test.act_as('postgres');
 
-  assert v = '{"badge": 0, "notifications": []}'::jsonb, format('empty snapshot, got %s', v);
+  assert v = '{"badge": 0, "more": 0, "notifications": []}'::jsonb, format('empty snapshot, got %s', v);
 end
 $$;
 
@@ -333,7 +333,7 @@ begin
   perform test.act_as('postgres');
 
   assert v = jsonb_build_object(
-           'badge', 1,
+           'badge', 1, 'more', 0,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'chat:42', 'revision', v_id, 'title', 'Ana', 'body', 'See you at 3',
              'silent', false, 'data', '{"route": "/chat/42"}'::jsonb, 'time', v_time, 'markRead', true))),
@@ -354,7 +354,7 @@ begin
   perform test.act_as('postgres');
 
   assert v = jsonb_build_object(
-           'badge', 1,
+           'badge', 1, 'more', 0,
            'notifications', jsonb_build_array(jsonb_build_object(
              'id', 'hello', 'revision', v_id, 'title', 'Hi', 'body', '', 'silent', false, 'data', '{}'::jsonb,
              'time', v_time, 'markRead', true))),
@@ -400,7 +400,7 @@ begin
 
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
   assert v = jsonb_build_object(
-           'badge', 4,
+           'badge', 4, 'more', 0,
            'notifications', jsonb_build_array(
              jsonb_build_object('id', 'chat:42', 'revision', a3, 'title', 'Ana', 'body', 'three',
                                 'silent', false, 'data', '{}'::jsonb, 'time', v_time, 'markRead', true),
@@ -424,7 +424,7 @@ begin
 end
 $$;
 
-\echo '== at most 20 keys; the badge counts every unread row'
+\echo '== at most 20 keys; the badge counts every unread row, more the keys left out'
 do $$
 declare
   v jsonb;
@@ -442,6 +442,7 @@ begin
   assert v #>> '{notifications,0,id}' = 'k25' and v #>> '{notifications,0,title}' = 'title 25 again',
          'the newest key first';
   assert v #>> '{notifications,19,id}' = 'k6', 'the oldest five keys are left out';
+  assert (v ->> 'more')::int = 5, format('more, got %s', v ->> 'more');
 end
 $$;
 
@@ -508,7 +509,7 @@ begin
   perform public.realtime_push_mark_all_read();
   perform test.act_as('anon');
   assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
-         = '{"badge": 0, "notifications": []}'::jsonb, 'alice''s next snapshot is empty';
+         = '{"badge": 0, "more": 0, "notifications": []}'::jsonb, 'alice''s next snapshot is empty';
   perform test.act_as('postgres');
 
   assert not exists (select 1 from public.realtime_push_notifications

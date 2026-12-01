@@ -207,6 +207,14 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsMoreOnlyFromANumberAndANegativeOneBecomesZero() {
+        assertEquals(15, parseSnapshot("""{"more":15,"notifications":[]}""")!!.more)
+        assertEquals(0, parseSnapshot("""{"notifications":[]}""")!!.more)
+        assertEquals(0, parseSnapshot("""{"more":"15","notifications":[]}""")!!.more)
+        assertEquals(0, parseSnapshot("""{"more":-2,"notifications":[]}""")!!.more)
+    }
+
+    @Test
     fun keepsAnInt64RevisionAndANegativeBadgeBecomesZero() {
         val snapshot = parseSnapshot("""{"badge":-3,"notifications":[{"id":"a","revision":9007199254740993,"title":"T"}]}""")!!
 

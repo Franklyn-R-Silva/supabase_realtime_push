@@ -25,10 +25,14 @@ internal open class Shade(private val context: Context) {
     companion object {
         const val MESSAGES_CHANNEL = "supabase_realtime_push_messages"
         const val CONNECTION_CHANNEL = "supabase_realtime_push_connection"
+        const val MORE_CHANNEL = "supabase_realtime_push_more"
 
         /** Every snapshot notification uses this id; its snapshot id is the tag. */
         const val NOTIFICATION_ID = 0x52_50_01
         const val CONNECTED_ID = 0x52_50_02
+
+        /** The "+N more" summary: no tag, so [shown] and reconciling never see it. */
+        const val MORE_ID = 0x52_50_03
 
         const val ACTION_TAP = "dev.devfrs.supabase_realtime_push.TAP"
         const val ACTION_DISMISS = "dev.devfrs.supabase_realtime_push.DISMISS"
@@ -111,6 +115,10 @@ internal open class Shade(private val context: Context) {
         val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: context.getString(R.string.supabase_realtime_push_connected_title), NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
         manager.createNotificationChannel(connection)
+        // Quiet, below the messages, and out of the launcher badge, which counts each notification of a channel that shows it.
+        val more = NotificationChannel(MORE_CHANNEL, context.getString(R.string.supabase_realtime_push_more_channel), NotificationManager.IMPORTANCE_LOW)
+            .apply { setShowBadge(false) }
+        manager.createNotificationChannel(more)
     }
 
     /**
@@ -156,6 +164,7 @@ internal open class Shade(private val context: Context) {
             notify(post, config, now - i)
         }
         store.saveMemory(plan.memory)
+        more(snapshot.more, config)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
     }
 
@@ -190,19 +199,50 @@ internal open class Shade(private val context: Context) {
 
     fun clear() = synchronized(LOCK) {
         for (id in shown()) manager.cancel(id, NOTIFICATION_ID)
+        manager.cancel(MORE_ID)
     }
 
     private fun shown(): Set<String> =
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag != null }.map { it.tag }.toSet()
 
-    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null) {
+    /**
+     * One quiet "+[count] more" for what the snapshot left out, without the badge number. It opens the
+     * app with no tap for Dart, and a swipe hides it until the next snapshot.
+     */
+    private fun more(count: Int, config: Config) {
+        if (count <= 0) {
+            manager.cancel(MORE_ID)
+            return
+        }
+        val title = context.getString(R.string.supabase_realtime_push_more, count)
+        // Reposting an unchanged one would only count against Android's 5 updates per second.
+        val unchanged = manager.activeNotifications.any {
+            it.id == MORE_ID && it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title
+        }
+        if (unchanged || store.status != Store.RUNNING) return
+        notify(null, MORE_ID) {
+            NotificationCompat.Builder(context, MORE_CHANNEL)
+                .setSmallIcon(smallIcon(config))
+                .setContentTitle(title)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setShowWhen(false)
+                .setSilent(true)
+                .setContentIntent(openApp(null))
+                .build()
+        }
+    }
+
+    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null) =
+        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent) }
+
+    private fun notify(tag: String?, id: Int, make: () -> Notification) {
         try {
             // Built in the try, intents included: one entry that threw out of apply skipped saveMemory, and the rest re-alerted on every snapshot.
-            val notification = build(post, config, `when`, unsent)
+            val notification = make()
             // Only background threads post (the snapshot's and a reply's), so the wait never blocks the main thread.
             val wait = lastPostAt + POST_GAP_MS - SystemClock.elapsedRealtime()
             if (wait > 0) Thread.sleep(wait)
-            manager.notify(post.notification.id, NOTIFICATION_ID, notification)
+            manager.notify(tag, id, notification)
         } catch (e: SecurityException) {
             Log.w(TAG, "notification not posted: no permission")
         } catch (e: RuntimeException) {

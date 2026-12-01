@@ -112,6 +112,7 @@ Response:
 | Field | Type | Meaning |
 |---|---|---|
 | `badge` | int, optional | Launcher badge count (`setNumber`) |
+| `more` | int, optional (0) | How many notifications the snapshot left out. Above 0 the device shows one quiet "+N more" (the string resource `supabase_realtime_push_more`, shipped and overridden like Reply's, section 9) on its own channel, `supabase_realtime_push_more` (low importance, no launcher badge, named by `supabase_realtime_push_more_channel`). It is apart from section 4: never an entry, cancelled or reposted by reconciling, and it carries no `badge`. Its tap opens the app without a `{id, data}` for Dart; a swipe hides it until the next snapshot. 0 or missing removes it |
 | `notifications[].id` | string, required | Stable key. Same id = same notification, replaced in place |
 | `notifications[].revision` | int64, required | Grows when the notification has something new to alert about |
 | `notifications[].title` | string, required | |
