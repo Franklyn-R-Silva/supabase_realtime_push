@@ -9,6 +9,15 @@ void main() {
   late FakeSupabaseRealtimePush push;
 
   setUp(() => push = FakeSupabaseRealtimePush.install());
+  // Runs after the fake's own tear-down: the next test must not reach it.
+  tearDown(() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    expect(
+      messenger.checkMockMessageHandler('supabase_realtime_push', null),
+      isTrue,
+    );
+  });
 
   // One check for each public member of SupabaseRealtimePush, through the fake.
   final checks = <String, Future<void> Function()>{
