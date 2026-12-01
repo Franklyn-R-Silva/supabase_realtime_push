@@ -232,6 +232,19 @@ internal class ReconcileTest {
     }
 
     @Test
+    fun newActionsAtTheSameRevisionAreAQuietUpdate() {
+        val first = planFor(snapshot(n("a", 1)), shown = emptySet())
+        val approve = n("a", 1).copy(actions = listOf(SnapshotAction("approve", "Approve")))
+        val added = next(first, snapshot(approve))
+
+        assertEquals(listOf("a"), added.posts())
+        assertTrue(added.alerts().isEmpty())
+        assertTrue(next(added, snapshot(approve)).post.isEmpty())
+        // A new label is a change too.
+        assertEquals(listOf("a"), next(added, snapshot(n("a", 1).copy(actions = listOf(SnapshotAction("approve", "Aprovar"))))).posts())
+    }
+
+    @Test
     fun theBadgeRidesOnTheFirstAndMovesWithIt() {
         val first = planFor(snapshot(n("a", 1), n("b", 1), badge = 2), shown = emptySet())
         assertEquals(listOf(2, null), first.post.map { it.badge })

@@ -2,6 +2,15 @@
 
 ## 0.2.0 - Unreleased
 
+- Action buttons: a snapshot entry's optional `"actions"`, a list of
+  `{"id", "title"}`, shows one button for each, such as Approve and Decline.
+  A tap asks to unlock the phone and sends the action to the new
+  `realtime_push_action`, which hands it to your `realtime_push_action_for`
+  only when the user's snapshot still lists that button on that notification.
+  The notification leaves once your function returns, or comes back with
+  "Not sent" and its buttons. Android shows 3 actions: Reply first, then the
+  buttons, then "Mark as read", which is left out first. The inbox offers
+  none. Run the script again to get it.
 - An inbox row with `expires_at` `'infinity'` no longer fails every snapshot
   of its user: it never expires, and its `expiresAt` is null. Deleting a row
   that is expired or not due yet no longer signals the phones, so the trim in

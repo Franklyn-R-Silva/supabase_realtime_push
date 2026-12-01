@@ -96,6 +96,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 - [Your own data instead of the inbox](#your-own-data-instead-of-the-inbox)
 - [Reply from the notification](#reply-from-the-notification)
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
+- [Buttons from the notification](#buttons-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
@@ -158,7 +159,8 @@ Without the CLI, run that file in the SQL editor.
 To upgrade, when the CHANGELOG says the SQL changed, add a new migration with
 the new version's file the same way; do not edit the old one. The script is
 re-runnable and keeps your own `realtime_push_snapshot_for`,
-`realtime_push_reply_for` and `realtime_push_read_for`.
+`realtime_push_reply_for`, `realtime_push_read_for` and
+`realtime_push_action_for`.
 
 It creates, in `public`:
 
@@ -179,6 +181,8 @@ It creates, in `public`:
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply | **Yours to replace** ([reply](#reply-from-the-notification)) |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service (`anon`) | Takes "Mark as read" tapped on the notification |
 | `realtime_push_read_for(p_user, p_id)` | the read | **Yours to replace** ([mark as read](#mark-as-read-from-the-notification)) |
+| `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service (`anon`) | Takes a button tapped on the notification |
+| `realtime_push_action_for(p_user, p_id, p_action)` | the action | **Yours to replace** ([buttons](#buttons-from-the-notification)) |
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 
 The phone calls its functions through the Data API with
@@ -650,8 +654,8 @@ create trigger chat_message_signal after insert on public.chat_messages
   snapshot function's rights. A `drop` and `create` gets Supabase's default
   grants, so anyone with the publishable key could call it with any user's id
   and read their notifications: run `realtime_push.sql` again afterwards, it
-  revokes them. The same goes for `realtime_push_reply_for` and
-  `realtime_push_read_for`.
+  revokes them. The same goes for `realtime_push_reply_for`,
+  `realtime_push_read_for` and `realtime_push_action_for`.
 - After replacing it, run `select * from realtime_push_check('<user id>');`
   in the SQL editor. It lists what the phone would skip or ignore in that
   user's snapshot, one row each: a missing `title`, a duplicate id, a typo
@@ -728,6 +732,54 @@ $$;
   devices keep it.
 - "Mark as read" is the Android string `supabase_realtime_push_mark_read`,
   shipped in the same languages as Reply and overridden the same way.
+
+## Buttons from the notification
+
+One tap answers without opening the app: approve or decline a request,
+confirm a pickup. Add `'actions'` to those notifications in your
+`realtime_push_snapshot_for`, then replace the function that does the work:
+
+```sql
+-- in your realtime_push_snapshot_for, on each pending request:
+'actions', jsonb_build_array(
+  jsonb_build_object('id', 'approve', 'title', 'Approve'),
+  jsonb_build_object('id', 'decline', 'title', 'Decline')
+),
+```
+
+```sql
+create or replace function public.realtime_push_action_for(p_user uuid, p_id text, p_action text)
+returns void language plpgsql
+set search_path = public, pg_temp as $$
+begin
+  -- only an action your snapshot lists on p_id gets here; still check that
+  -- the request is this user's to decide, and still pending
+  update leave_requests
+     set status = case p_action when 'approve' then 'approved' else 'declined' end,
+         decided_at = now()
+   where id = substring(p_id from '^leave:(\d+)$')::bigint
+     and approver_id = p_user
+     and status = 'pending';
+  if not found then
+    raise exception 'not pending' using errcode = '42501';
+  end if;
+end $$;
+```
+
+- The titles are the labels, so the server picks their language.
+- Android shows at most 3 buttons, Reply and "Mark as read" included: Reply
+  first, then yours in order, then "Mark as read". Past 3, "Mark as read" is
+  left out first, then your last ones.
+- The phone asks to unlock first, like Reply: whoever picks it up must not
+  approve anything.
+- `p_id` and `p_action` come from the phone, so the database first checks
+  that the user's snapshot lists that button on that notification right now,
+  and refuses anything else. A button on a request decided elsewhere fails.
+- The phone removes the notification once your function returns. If it does
+  not (offline, an error, a refusal), the notification says "Not sent" and
+  keeps its buttons to try again. Raise to refuse.
+- The ready-made inbox offers no buttons (it has "Mark as read"), and the
+  default `realtime_push_action_for` refuses every action until you replace it.
 
 ## Channels and pictures
 
@@ -1044,6 +1096,8 @@ there is one; never the error's message.
 | `reply not sent: HTTP 400 (0A000)` | The default `realtime_push_reply_for` is still in place: replace it to accept replies |
 | `reply not sent: HTTP 401 (42501)` | Your `realtime_push_reply_for` refused the reply, as the [example](#reply-from-the-notification) does for a non-member |
 | `reply not sent: HTTP 400 (P0001)` | Your `realtime_push_reply_for` raised an exception without an `errcode` |
+| `action not sent: HTTP 400 (0A000)` | The default `realtime_push_action_for` is still in place: replace it to accept [buttons](#buttons-from-the-notification) |
+| `action not sent: HTTP 400 (22023)` | Your `realtime_push_snapshot_for` no longer lists that button on that notification: it left the snapshot, or its `id` changed |
 | `socket failed HTTP 429` | The Realtime connection limit; see [Self-hosted Supabase](#self-hosted-supabase-raise-the-realtime-connection-limit-first) |
 | `join refused (error)` | Public Realtime channels are turned off in the project |
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |

@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
@@ -37,7 +38,12 @@ internal data class SnapshotNotification(
     val image: String? = null,
     /** Entries that share it are bundled in the shade, under one summary of their own. */
     val group: String? = null,
+    /** Buttons whose id goes to `realtime_push_action`; at most 3, as Android shows no more. */
+    val actions: List<SnapshotAction> = emptyList(),
 )
+
+/** One of an entry's `actions`: [title] is the button's label. */
+internal data class SnapshotAction(val id: String, val title: String)
 
 /**
  * [more]: how many notifications the snapshot left out, shown as one "+N more". [clockOffset]: the
@@ -114,8 +120,24 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
         image = pictureUrl(json.opt("image")),
         group = json.opt("group") as? String,
+        actions = parseActions(json.optJSONArray("actions")),
     )
 }
+
+/** Items without a non-empty string `id` and `title` are skipped, a repeated id keeps the first, and 3 are kept. */
+internal fun parseActions(list: JSONArray?): List<SnapshotAction> = (0 until (list?.length() ?: 0))
+    .mapNotNull { i ->
+        val item = list?.optJSONObject(i)
+        val id = item?.opt("id") as? String
+        val title = item?.opt("title") as? String
+        if (id.isNullOrEmpty() || title.isNullOrEmpty()) null else SnapshotAction(id, title)
+    }
+    .distinctBy { it.id }
+    .take(3)
+
+/** [actions] as the snapshot lists them: in the reconcile signature and the intents that carry an entry. */
+internal fun actionsJson(actions: List<SnapshotAction>): String =
+    JSONArray(actions.map { JSONObject().put("id", it.id).put("title", it.title) }).toString()
 
 /** [value] if it is an https URL whose host is not a private IP literal: the phone downloads it with the app closed. */
 private fun pictureUrl(value: Any?): String? = (value as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) }
