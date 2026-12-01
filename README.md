@@ -383,7 +383,8 @@ A reminder for later (an appointment tomorrow at 9:00, a payment due today)
 takes `p_send_at`. Until then it is in neither the snapshot nor the badge, an
 older notification of the same key stays as it is, and marking read leaves it
 alone; then it shows with that time. A notification sent with the same key
-in the meantime replaces it for good. To wake the phones at that time, run
+in the meantime replaces it for good: it never shows, and the badge does not
+count it. To wake the phones at that time, run
 `realtime_push_signal_due()` every minute with `pg_cron`; without it, or for
 a minute it misses, the reminder shows at the phone's next periodic check
 (about every 5 minutes, longer in Doze):
