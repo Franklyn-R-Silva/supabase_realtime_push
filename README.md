@@ -608,7 +608,10 @@ await SupabaseRealtimePush.start(
   supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
   publishableKey: '<publishable or anon key>',
   channelName: 'Messages',
-  channels: {'offers': 'Offers'},
+  channels: {
+    'chat': 'Chat',
+    'offers': PushChannel('Offers', importance: PushImportance.low),
+  },
 );
 ```
 
@@ -619,6 +622,10 @@ await SupabaseRealtimePush.start(
 
 - A notification without `channel`, or with one `start` did not declare, goes
   to the `channelName` channel.
+- A channel rings, vibrates and pops up over the screen, like the
+  `channelName` one. A `PushChannel` makes it quieter:
+  `PushImportance.medium` rings without popping up, `PushImportance.low`
+  shows in the shade without a sound.
 - `largeIcon` is a picture beside the text, such as the sender's avatar:
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
@@ -630,8 +637,11 @@ await SupabaseRealtimePush.start(
   a URL to a private address makes the phone send requests inside its own
   network. The device skips a host that is a private, loopback or link-local
   IP address.
-- Android keeps a channel's sound and importance as the user set them. A
-  channel you stop declaring stays in the app's settings until a reinstall.
+- Android keeps a channel's sound and importance as the user set them, and
+  the importance it was created with: raising it later does nothing, and
+  lowering it works only until the user changes that channel's settings. To
+  change it, give the channel a new id. A channel you stop declaring stays in
+  the app's settings until a reinstall.
 - The ready-made inbox sets neither.
 
 ## The screen the user is looking at
