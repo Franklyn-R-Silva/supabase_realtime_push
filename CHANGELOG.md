@@ -108,6 +108,11 @@
   network read the device secret, every notification and the topic. Use
   `https://`, or the new, insecure `allowCleartext: true`. A self-hosted
   server on the LAN reached over `http` now fails until one of the two.
+- Without the battery exemption, when Android refuses the foreground (the
+  periodic check or a restart after the app was killed), the service now
+  stays started until its snapshot read ends. It stopped at once, and
+  Android 14+ could freeze the read halfway until the next check, minutes
+  later.
 
 ## 0.0.1 - 2026-11-28
 
