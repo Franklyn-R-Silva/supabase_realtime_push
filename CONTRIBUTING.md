@@ -33,6 +33,39 @@ Every change in behaviour comes with a test that fails without it: Dart in
 `test/`, Kotlin in `android/src/test/`, SQL in `supabase/test/`. A bug fix
 starts with the test that shows the bug.
 
+## End-to-end test
+
+[`e2e.yaml`](.github/workflows/e2e.yaml) checks the whole path on an Android 14
+emulator against a local Supabase, from the Supabase CLI's latest release. It
+runs every night, from Actions > e2e > Run workflow, and on PRs that change it
+or `example/integration_test/`. It is slow (10 to 15 minutes) and not a required
+check: a red run is a reason to look, not a blocked merge.
+
+[`example/integration_test/e2e.sh`](example/integration_test/e2e.sh) runs
+`realtime_push.sql`, creates a user through the Auth admin API and starts
+`e2e_test.dart` in the example app, which signs in, registers the device and
+calls `start` against `http://10.0.2.2:54321`. Then it checks that:
+
+- a `realtime_push_send` from `psql`, sent once the service has joined, shows in
+  `adb shell dumpsys notification --noredact`, tagged with its snapshot id, and
+  reaches Dart with the title, body and data SQL wrote;
+- marked read, it leaves the shade;
+- both work again with the app in the background;
+- deleting the device row stops the service with status `rejected`.
+
+It prints how long each step took; those are emulator numbers, not a phone's.
+It does not cover a killed process, a reboot, an app update, Doze or a force
+stop: the table in [Before a release](#before-a-release) still does.
+
+To run it yourself, with Docker, the Supabase CLI and one Android 13+ emulator
+on `adb`, from the repository root:
+
+```bash
+supabase init   # once; do not commit the config it writes under supabase/
+supabase start
+example/integration_test/e2e.sh
+```
+
 ## Changelog
 
 A change an app or its database would notice adds a bullet to `CHANGELOG.md`,
