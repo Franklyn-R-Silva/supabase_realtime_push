@@ -172,6 +172,7 @@ It creates, in `public`:
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply | **Yours to replace** ([reply](#reply-from-the-notification)) |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service (`anon`) | Takes "Mark as read" tapped on the notification |
 | `realtime_push_read_for(p_user, p_id)` | the read | **Yours to replace** ([mark as read](#mark-as-read-from-the-notification)) |
+| `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 
 The phone calls its functions through the Data API with
 `Content-Profile: public`, so `public` must be among the exposed schemas
@@ -541,6 +542,11 @@ create trigger chat_message_signal after insert on public.chat_messages
   and read their notifications: run `realtime_push.sql` again afterwards, it
   revokes them. The same goes for `realtime_push_reply_for` and
   `realtime_push_read_for`.
+- After replacing it, run `select * from realtime_push_check('<user id>');`
+  in the SQL editor. It lists what the phone would skip or ignore in that
+  user's snapshot, one row each: a missing `title`, a duplicate id, a typo
+  such as `largeicon`, more than 20 notifications. No rows means the phone
+  shows all of it.
 - The shape is in [doc/contract.md §3](doc/contract.md#3-snapshot).
 
 ## Reply from the notification
