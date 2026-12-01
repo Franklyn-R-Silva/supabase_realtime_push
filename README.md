@@ -544,10 +544,12 @@ deletes no row that a snapshot depends on, so it wakes no phone:
 ```sql
 delete from public.realtime_push_notifications n
  where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
-   -- Not while it hides an older unread row of its key, which would come back.
+   -- Not while it hides an older unread row of its key that has not expired,
+   -- which would come back. An expired one never shows, hidden or not.
    and not exists (select 1 from public.realtime_push_notifications o
                     where o.user_id = n.user_id and o.key = n.key
-                      and o.id < n.id and o.read_at is null);
+                      and o.id < n.id and o.read_at is null
+                      and (o.expires_at is null or o.expires_at > now()));
 ```
 
 Devices go stale too: an app that was uninstalled, or a phone that was reset
