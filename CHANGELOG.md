@@ -111,6 +111,10 @@
   returns null. Run the script again to get it.
 - README: a `pg_cron` job that deletes devices unseen for 90 days, which
   nothing else cleans up for users who never register again.
+- Security: a user keeps at most 10 devices. `realtime_push_register`
+  deletes the caller's device seen least recently beyond that, and signals
+  it, so a script can no longer register thousands of pairs that every
+  notification to that user fans out to. Run the script again to get it.
 - Security: a `largeIcon` whose host is a private, loopback or link-local IP
   address is ignored, like a non-https one, so a snapshot cannot make the
   phone send requests inside the network it is on. The README now says to

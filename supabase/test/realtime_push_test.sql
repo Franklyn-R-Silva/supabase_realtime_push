@@ -741,6 +741,65 @@ begin
 end
 $$;
 
+\echo '== an 11th device deletes the caller''s device seen least recently, and signals it'
+do $$
+declare
+  v_others bigint := (select count(*) from public.realtime_push_devices where user_id <> md5('carol')::uuid);
+begin
+  -- carol-1 was seen least recently, carol-10 most.
+  for i in 1..10 loop
+    perform test.act_as('authenticated', md5('carol')::uuid);
+    perform public.realtime_push_register(test.pad43('carol-' || i), test.pad43('carol-secret-' || i));
+    perform test.act_as('postgres');
+    update public.realtime_push_devices set seen_at = now() - (11 - i) * interval '1 minute'
+     where topic = test.pad43('carol-' || i);
+  end loop;
+  assert (select count(*) from public.realtime_push_devices where user_id = md5('carol')::uuid) = 10,
+         'ten devices are all kept';
+
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('carol')::uuid);
+  perform public.realtime_push_register(test.pad43('carol-11'), test.pad43('carol-secret-11'));
+  perform test.act_as('postgres');
+
+  assert (select count(*) from public.realtime_push_devices where user_id = md5('carol')::uuid) = 10,
+         'still ten devices';
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('carol-1')),
+         'the one seen least recently is gone';
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('carol-11')),
+         'the new one is in';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('carol-1')],
+         'the removed device, and only it, is told at once';
+  assert (select count(*) from public.realtime_push_devices where user_id <> md5('carol')::uuid) = v_others,
+         'nobody else''s devices are touched, not even bob''s stale phone';
+end
+$$;
+
+\echo '== the device being registered is never the one removed'
+do $$
+begin
+  -- Stamped after this transaction's now(), as by snapshot reads that started later.
+  update public.realtime_push_devices set seen_at = now() + interval '2 minutes'
+   where user_id = md5('carol')::uuid;
+  update public.realtime_push_devices set seen_at = now() + interval '1 minute'
+   where topic = test.pad43('carol-2');
+
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('carol')::uuid);
+  perform public.realtime_push_register(test.pad43('carol-12'), test.pad43('carol-secret-12'));
+  perform test.act_as('postgres');
+
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('carol-12')),
+         'the new device stays, though its seen_at is the oldest';
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('carol-2')),
+         'the least recently seen of the others goes instead';
+  assert (select count(*) from public.realtime_push_devices where user_id = md5('carol')::uuid) = 10,
+         'still ten devices';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('carol-2')],
+         'and only it is signalled';
+end
+$$;
+
 \echo '== deleting a user deletes their devices and notifications'
 do $$
 begin

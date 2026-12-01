@@ -291,6 +291,11 @@ the device pair, so that install reports `unregistered` until it registers its
 own. Never restart a `stopped` service on your own: `stop()` was the app's or
 the user's choice, such as a "Notifications" switch in your settings.
 
+A user keeps at most 10 devices. Registering an 11th deletes the one that read
+a snapshot least recently: that phone clears its notifications and stops with
+`rejected`, and registers again on its next launch if it is still in use. The
+limit is the 10 in `realtime_push_register`.
+
 `status()` stays `running` when the user turns the app's notifications off.
 `areNotificationsEnabled()` tells you without prompting, and
 `openNotificationSettings()` opens the page where they turn them back on.
