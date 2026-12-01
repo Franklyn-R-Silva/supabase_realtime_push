@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Analysis and tests run third-party code (dev dependencies), so they get
-    # a read-only token; only the job below can write.
+    # a read-only token; only publish and release can write.
     permissions:
       contents: read
     steps:
@@ -53,9 +53,39 @@ jobs:
             exit 1
           fi
 
+      # The two hand edits of "Releasing" step 1; once on pub.dev, a stale one
+      # stays there for good.
+      - name: Verify README and CHANGELOG name this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          status=0
+          if ! grep -qE "^ *supabase_realtime_push: \^$version$" README.md; then
+            echo "::error file=README.md::No 'supabase_realtime_push: ^$version' line"
+            status=1
+          fi
+          if ! grep -qE "^## $version - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "::error file=CHANGELOG.md::No dated '## $version - YYYY-MM-DD' heading"
+            status=1
+          fi
+          exit $status
+
+  # The Kotlin and SQL tests. Their own runs are path-filtered and cannot be
+  # required on main, so a red one there would not stop a tag.
+  android:
+    name: android
+    uses: ./.github/workflows/android.yaml
+    permissions:
+      contents: read
+
+  sql:
+    name: sql
+    uses: ./.github/workflows/sql.yaml
+    permissions:
+      contents: read
+
   publish:
     name: publish
-    needs: verify
+    needs: [verify, android, sql]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # pub.dev only accepts an OIDC token from this repo, for a v{{version}} tag,

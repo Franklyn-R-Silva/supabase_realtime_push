@@ -15,8 +15,15 @@ create role service_role nologin bypassrls;
 create schema auth;
 grant usage on schema auth to anon, authenticated, service_role;
 create table auth.users (id uuid primary key);
+create table auth.sessions (
+  id      uuid primary key,
+  user_id uuid not null references auth.users (id) on delete cascade
+);
 create function auth.uid() returns uuid language sql stable as $$
   select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+$$;
+create function auth.jwt() returns jsonb language sql stable as $$
+  select nullif(current_setting('request.jwt.claims', true), '')::jsonb
 $$;
 
 -- Records every call; fails while test.realtime_down is 'on'.
@@ -51,11 +58,14 @@ alter default privileges in schema public grant all on sequences to anon, authen
 create schema test;
 grant usage on schema test to public;
 
--- Acts as p_role (signed in as p_user, if given) until the transaction ends.
-create function test.act_as(p_role text, p_user uuid default null) returns void language plpgsql as $$
+-- Acts as p_role (signed in as p_user, in session p_session, if given) until
+-- the transaction ends.
+create function test.act_as(p_role text, p_user uuid default null, p_session uuid default null)
+returns void language plpgsql as $$
 begin
   perform set_config('role', p_role, true);
   perform set_config('request.jwt.claim.sub', coalesce(p_user::text, ''), true);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', p_user, 'session_id', p_session)::text, true);
 end
 $$;
 
@@ -79,7 +89,8 @@ create function test.pad43(p text) returns text language sql immutable as $$
   select rpad(p, 43, '_')
 $$;
 
-insert into auth.users (id) values (md5('alice')::uuid), (md5('bob')::uuid), (md5('carol')::uuid);
+insert into auth.users (id)
+values (md5('alice')::uuid), (md5('bob')::uuid), (md5('carol')::uuid), (md5('dave')::uuid);
 
 -- =============================================================================
 -- The script, twice
@@ -108,8 +119,11 @@ begin
          'RLS on devices';
   assert (select relrowsecurity from pg_class where oid = 'public.realtime_push_notifications'::regclass),
          'RLS on notifications';
-  assert (select count(*) from pg_indexes where tablename = 'realtime_push_devices') = 2,
-         'two indexes on devices';
+  assert (select count(*) from pg_indexes where tablename = 'realtime_push_devices') = 3,
+         'three indexes on devices';
+  assert (select count(*) from pg_constraint
+           where conrelid = 'public.realtime_push_devices'::regclass and contype = 'f') = 2,
+         'two foreign keys on devices, to the user and to the session';
   assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 2,
          'two indexes on notifications';
   assert not exists (select 1 from pg_proc
@@ -798,6 +812,76 @@ begin
          'still ten devices';
   assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('carol-2')],
          'and only it is signalled';
+end
+$$;
+
+\echo '== ending a session deletes the device registered in it, and signals it'
+do $$
+declare
+  s1 uuid := md5('dave-session-1')::uuid;
+  s2 uuid := md5('dave-session-2')::uuid;
+begin
+  insert into auth.sessions (id, user_id) values (s1, md5('dave')::uuid), (s2, md5('dave')::uuid);
+  perform test.act_as('authenticated', md5('dave')::uuid, s1);
+  perform public.realtime_push_register(test.pad43('dave-phone'), test.pad43('dave-secret-1'));
+  perform test.act_as('authenticated', md5('dave')::uuid, s2);
+  perform public.realtime_push_register(test.pad43('dave-tablet'), test.pad43('dave-secret-2'));
+  perform test.act_as('authenticated', md5('dave')::uuid);
+  perform public.realtime_push_register(test.pad43('dave-watch'), test.pad43('dave-secret-3'));
+  perform test.act_as('postgres');
+  assert (select session_id from public.realtime_push_devices where topic = test.pad43('dave-phone')) = s1,
+         'the device keeps the session it was registered in';
+  assert (select session_id from public.realtime_push_devices where topic = test.pad43('dave-watch')) is null,
+         'a token without a session leaves it null';
+
+  -- What Supabase Auth does on sign-out, a password change or a revoked session.
+  truncate realtime.sent;
+  delete from auth.sessions where id = s1;
+
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-phone')),
+         'the device of the ended session is gone';
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-tablet')),
+         'the device of his other session stays';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('dave-phone')],
+         'the removed device, and only it, is told at once';
+
+  perform test.act_as('authenticated', md5('dave')::uuid, s1);
+  perform test.expect_error(
+    $q$select public.realtime_push_register(test.pad43('dave-phone'), test.pad43('dave-secret-1'))$q$, '23503');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-phone')),
+         'a session that ended cannot register the device again';
+end
+$$;
+
+\echo '== re-registering moves the device to the new session; devices without one are left alone'
+do $$
+declare
+  s2 uuid := md5('dave-session-2')::uuid;
+  s3 uuid := md5('dave-session-3')::uuid;
+begin
+  insert into auth.sessions (id, user_id) values (s3, md5('dave')::uuid);
+  perform test.act_as('authenticated', md5('dave')::uuid, s3);
+  perform public.realtime_push_register(test.pad43('dave-tablet'), test.pad43('dave-secret-2'));
+  perform test.act_as('postgres');
+  assert (select session_id from public.realtime_push_devices where topic = test.pad43('dave-tablet')) = s3,
+         'the device moved to the new session';
+
+  delete from auth.sessions where id = s2;
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-tablet')),
+         'ending its old session leaves it';
+
+  -- Signing out everywhere ends every session of the user.
+  truncate realtime.sent;
+  delete from auth.sessions where user_id = md5('dave')::uuid;
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-tablet')),
+         'ending its new session deletes it';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('dave-tablet')],
+         'and signals it';
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-watch')),
+         'a device without a session is left alone';
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('alice-phone')),
+         'and so is everybody else''s';
 end
 $$;
 

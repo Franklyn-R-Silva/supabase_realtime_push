@@ -329,6 +329,16 @@ supabase.auth.onAuthStateChange.listen((state) {
 });
 ```
 
+The listener runs only while the app runs; the database stops a lost phone
+without it. `realtime_push_register` stores the session the app was signed in
+with, and when Supabase Auth deletes that session (a sign-out with scope
+`global` or `others` from another device, a password change, a revoked
+session), the device is deleted and signalled: the phone clears its
+notifications and stops with `rejected`. A session that only times out
+(time-box or inactivity) is deleted by Supabase Auth about a day later. A
+device registered before this version of `realtime_push.sql` has no session
+until it registers again.
+
 ### 5. Send a notification
 
 From SQL, any backend, an Edge Function, or a trigger:
@@ -741,6 +751,10 @@ If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyap
   sign the user out.
 - Unregistering a device (or deleting the user) signals it at once: its next
   snapshot is `null`, and the service clears its notifications and stops.
+- A device ends with the session it was registered in: signing out everywhere,
+  changing the password or revoking that session deletes and signals it, so a
+  lost phone stops without its app running. A session that ended cannot
+  register a device again, though its access token works until it expires.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
