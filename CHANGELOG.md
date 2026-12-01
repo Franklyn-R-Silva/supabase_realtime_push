@@ -2,6 +2,11 @@
 
 ## 0.2.0 - Unreleased
 
+- `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
+  shade (its `badge` and notifications) reaches Dart while the app runs, for an
+  unread badge without a Realtime connection of the app's own. Kept in memory
+  only, never on disk; `stop()` and a rejected device clear it.
+
 ## 0.1.0 - 2026-12-01
 
 - Lock screen privacy: a snapshot notification with `"lockScreen": "hidden"`
