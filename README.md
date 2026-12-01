@@ -823,10 +823,10 @@ await SupabaseRealtimePush.start(
   `android/app/src/main/res/raw`, without its extension: `'new_task'` for
   `new_task.ogg`. A name with no such file gets the phone's default sound,
   and the device logs it. `vibration` is in milliseconds: off, on, off, on and
-  so on; one with a negative value, or none above 0, makes `start` throw an
-  `ArgumentError`. If your release build shrinks resources, keep that file
-  (`tools:keep="@raw/new_task"` in `res/raw/keep.xml`), or the channel gets
-  the default sound.
+  so on; one with a negative value, or no "on" value (2nd, 4th…) above 0,
+  makes `start` throw an `ArgumentError`. If your release build shrinks
+  resources, keep that file (`tools:keep="@raw/new_task"` in
+  `res/raw/keep.xml`), or the channel gets the default sound.
 - `largeIcon` is a picture beside the text, such as the sender's avatar:
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification

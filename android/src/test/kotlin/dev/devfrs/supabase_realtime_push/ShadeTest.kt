@@ -559,9 +559,14 @@ internal class ShadeTest {
     @Test
     fun aSoundOrVibrationThatCannotPlayFallsBackToTheDefault() {
         val wrong = config.copy(
-            channels = mapOf("missing" to "Missing", "path" to "Path", "empty" to "Empty", "negative" to "Negative"),
-            channelSound = mapOf("missing" to "no_such_sound", "path" to "raw/new_task"),
-            channelVibration = mapOf("empty" to emptyList(), "negative" to listOf(0L, 400L, -200L)),
+            channels = mapOf(
+                "missing" to "Missing", "path" to "Path", "shrunk" to "Shrunk",
+                "empty" to "Empty", "negative" to "Negative", "waits" to "Waits",
+            ),
+            // shrunk.ogg is empty, as a release build that shrinks resources leaves a file nobody kept.
+            channelSound = mapOf("missing" to "no_such_sound", "path" to "raw/new_task", "shrunk" to "shrunk"),
+            // [500] only waits: the 1st, 3rd… values are pauses.
+            channelVibration = mapOf("empty" to emptyList(), "negative" to listOf(0L, 400L, -200L), "waits" to listOf(500L)),
         )
 
         Shade(context).createChannels(wrong)

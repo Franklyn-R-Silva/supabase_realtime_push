@@ -200,10 +200,10 @@ class PushChannel {
   final String? sound;
 
   /// How it vibrates, in milliseconds: off, on, off, on and so on, such as
-  /// `[0, 400, 200, 400]`. No value may be negative and one must be above 0,
-  /// or [SupabaseRealtimePush.start] throws an [ArgumentError]. The phone's
-  /// default when null. Android keeps it once the channel exists, like
-  /// [importance].
+  /// `[0, 400, 200, 400]`. No value may be negative and an "on" one (the 2nd,
+  /// 4th…) must be above 0, or [SupabaseRealtimePush.start] throws an
+  /// [ArgumentError]. The phone's default when null. Android keeps it once the
+  /// channel exists, like [importance].
   final List<int>? vibration;
 }
 
@@ -420,15 +420,19 @@ abstract final class SupabaseRealtimePush {
       importance[key] = value.importance.name;
       if (value.sound case final file?) sound[key] = file;
       if (value.vibration case final pattern?) {
-        // Android would not vibrate at all with such a pattern.
-        if (pattern.any((ms) => ms < 0) || !pattern.any((ms) => ms > 0)) {
+        // Android waits for the 1st, 3rd… value and vibrates for the 2nd,
+        // 4th…: [500] would never vibrate.
+        final on = [for (var i = 1; i < pattern.length; i += 2) pattern[i]];
+        if (pattern.any((ms) => ms < 0) || !on.any((ms) => ms > 0)) {
           throw ArgumentError.value(
             channels,
             'channels',
-            'a vibration needs a value above 0 and none below',
+            'a vibration needs an "on" value above 0 and no value below',
           );
         }
-        vibration[key] = pattern;
+        // A plain list: the codec sends an Int64List as a long[], which
+        // Android's start cannot read as a list, and fails.
+        vibration[key] = [...pattern];
       }
     }
     if (!isSupported) return;

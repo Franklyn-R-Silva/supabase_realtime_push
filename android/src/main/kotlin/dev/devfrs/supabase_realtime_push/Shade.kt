@@ -545,8 +545,17 @@ internal open class Shade(private val context: Context) {
     /** The [channels][Config.channels] id's own sound, or null for the default, also when `res/raw` has no such file. */
     private fun sound(id: String, config: Config): Uri? {
         val name = config.channelSound[id] ?: return null
+        val res = context.resources
         // A bare name only: getIdentifier also finds "raw/new_task", which the URI below would not play.
-        if (!RAW_NAME.matches(name) || context.resources.getIdentifier(name, "raw", context.packageName) == 0) {
+        val raw = if (RAW_NAME.matches(name)) res.getIdentifier(name, "raw", context.packageName) else 0
+        // Not empty either: a release build that shrinks resources empties a file nobody kept, and the channel would keep that silence.
+        val found = raw != 0 && try {
+            res.openRawResource(raw).use { it.read() >= 0 }
+        } catch (e: Exception) {
+            // Resources.NotFoundException: a file only in a folder whose qualifiers this phone does not match.
+            false
+        }
+        if (!found) {
             Log.w(TAG, "sound '$name' not found in res/raw, using the default sound")
             return null
         }
@@ -557,8 +566,9 @@ internal open class Shade(private val context: Context) {
     /** The id's own vibration pattern, or null for the default, also for one Android would not play. */
     private fun vibration(id: String, config: Config): LongArray? {
         val pattern = config.channelVibration[id] ?: return null
-        if (pattern.any { it < 0 } || pattern.none { it > 0 }) {
-            Log.w(TAG, "vibration of channel '$id' has a negative value or none above 0, using the default vibration")
+        // Android waits for the 1st, 3rd… value and vibrates for the 2nd, 4th…: [500] never vibrates.
+        if (pattern.any { it < 0 } || pattern.filterIndexed { i, _ -> i % 2 == 1 }.none { it > 0 }) {
+            Log.w(TAG, "vibration of channel '$id' has a negative value or no 'on' value above 0, using the default vibration")
             return null
         }
         return pattern.toLongArray()
