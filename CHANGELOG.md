@@ -2,6 +2,12 @@
 
 ## 0.2.0 - Unreleased
 
+- The inbox badge no longer counts a scheduled row that a newer row of its
+  key replaced while it waited, so it no longer goes up at the reminder's due
+  time with nothing new in the shade. A scheduled row that was shown still
+  counts. If you never replaced `realtime_push_snapshot_for`, drop it first
+  (`drop function public.realtime_push_snapshot_for(uuid);`), since the
+  script keeps an existing one. Run the script again to get it.
 - Action buttons: a snapshot entry's optional `"actions"`, a list of
   `{"id", "title"}`, shows one button for each, such as Approve and Decline.
   A tap asks to unlock the phone and sends the action to the new

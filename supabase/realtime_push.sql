@@ -402,7 +402,13 @@ begin
       select jsonb_build_object(
         'badge', (select count(*) from unread u
                    where u.key in (select l.key from live l)
-                     and (u.expires_at is null or u.expires_at > now())),
+                     and (u.expires_at is null or u.expires_at > now())
+                     -- Nor a scheduled row whose key had a newer row due by its send_at: it was
+                     -- never shown. A newer read row hid it already, so unread ones (indexed) suffice.
+                     and not exists (select 1 from public.realtime_push_notifications r
+                                      where r.user_id = p_user and r.key = u.key and r.id > u.id
+                                        and r.read_at is null
+                                        and greatest(r.created_at, r.send_at) <= u.send_at)),
         'more', greatest((select count(*) from live) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
