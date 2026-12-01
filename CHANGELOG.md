@@ -25,6 +25,12 @@
 - The Reply action and the "Not sent" header come in Portuguese, Spanish,
   French, German and Italian too. An app still overrides them, or adds another
   language, with the same string names in its own resources.
+- The default channel name and "connected" notification follow the phone's
+  language, in the same languages as Reply: `start`'s `channelName`,
+  `connectedTitle` and `connectedText` now default to null, which means the
+  plugin's string resources. A string passed to `start` still wins. A config
+  saved by an older version keeps its English names until the app calls
+  `start` again.
 - README: a trigger on a messages table that calls `realtime_push_send`,
   checked by the SQL tests.
 - After Android killed the app in the background, opening it again from the
