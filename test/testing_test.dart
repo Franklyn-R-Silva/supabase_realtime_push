@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_realtime_push/supabase_realtime_push.dart';
 import 'package:supabase_realtime_push/testing.dart';
@@ -177,8 +177,9 @@ void main() {
 
   testWidgets('drives a widget', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: StreamBuilder<PushSnapshot>(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: StreamBuilder<PushSnapshot>(
           stream: SupabaseRealtimePush.snapshots,
           builder: (context, s) => Text('unread ${s.data?.badge}'),
         ),
