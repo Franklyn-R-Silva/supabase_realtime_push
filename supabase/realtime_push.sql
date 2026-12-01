@@ -774,7 +774,8 @@ as $$
            ('markRead', 'boolean', false), ('channel', 'string', false),
            ('largeIcon', 'string', false), ('image', 'string', false), ('time', 'number', false),
            ('expiresAt', 'number', false),
-           ('lockScreen', null, false), ('publicTitle', 'string', false), ('data', 'object', false)
+           ('lockScreen', null, false), ('publicTitle', 'string', false), ('group', 'string', false),
+           ('data', 'object', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
   entry_problems (pos, problem, skipped) as (
@@ -829,7 +830,7 @@ as $$
      where v is null
     union all
     select null, format('a JSON %s, not an object: the phone %s', jsonb_typeof(v),
-                        case jsonb_typeof(v) when 'null' then 'stops, as for an unknown device'
+                        case jsonb_typeof(v) when 'null' then 'shows no notifications'
                                              else 'fails to read it' end)
       from snap
      where jsonb_typeof(v) <> 'object'
