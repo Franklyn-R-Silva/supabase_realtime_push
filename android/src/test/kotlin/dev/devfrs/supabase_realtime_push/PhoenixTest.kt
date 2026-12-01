@@ -119,6 +119,22 @@ internal class PhoenixTest {
     }
 
     @Test
+    fun aSnapshotReadIsRetriedForServerErrors408And429Only() {
+        listOf(500, 502, 503, 504, 408, 429).forEach { assertTrue(Phoenix.snapshotRetryable(it), "$it") }
+        listOf(400, 401, 403, 404, 406, 409, 413).forEach { assertFalse(Phoenix.snapshotRetryable(it), "$it") }
+    }
+
+    @Test
+    fun snapshotRetriesWaitAbout2_4And8SecondsSpreadLikeReconnects() {
+        val almostOne = Math.nextDown(1.0)
+        for ((retry, base) in listOf(2_000L, 4_000L, 8_000L).withIndex()) {
+            assertEquals(base / 2, Phoenix.snapshotRetryDelayMs(retry, unit = 0.0))
+            assertEquals(base, Phoenix.snapshotRetryDelayMs(retry, unit = 0.5))
+            assertTrue(Phoenix.snapshotRetryDelayMs(retry, unit = almostOne) <= base * 3 / 2)
+        }
+    }
+
+    @Test
     fun theDefaultRandomStaysInBounds() {
         repeat(1_000) {
             assertTrue(Phoenix.reconnectDelayMs(attempt = 4, joinedForMs = 0L) in 15_000L..45_000L)
