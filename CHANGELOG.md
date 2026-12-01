@@ -2,6 +2,9 @@
 
 ## 0.2.0 - Unreleased
 
+- A reply that fails no longer drops "Mark as read" from the "Not sent"
+  repost. The action stayed missing until the notification's revision
+  changed.
 - Notifications that expire on the phone: a snapshot entry's optional
   `"expiresAt"` (milliseconds since the epoch) is posted with a timeout, so
   Android removes it then without waiting for a snapshot, even offline
