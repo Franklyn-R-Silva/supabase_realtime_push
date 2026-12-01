@@ -92,8 +92,8 @@ insert into auth.users (id) values (md5('alice')::uuid), (md5('bob')::uuid), (md
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 13,
-         'thirteen functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 15,
+         'fifteen functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -198,6 +198,8 @@ begin
         ('public.realtime_push_register(text, text, text)', array['authenticated']),
         ('public.realtime_push_unregister(text)', array['authenticated']),
         ('public.realtime_push_mark_read(text)', array['authenticated']),
+        ('public.realtime_push_mark_all_read()', array['authenticated']),
+        ('public.realtime_push_send_test(text, text)', array['authenticated']),
         ('public.realtime_push_snapshot(text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
@@ -233,6 +235,8 @@ begin
   perform test.expect_error($q$select public.realtime_push_register(test.pad43('anon'), test.pad43('s'))$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_unregister(test.pad43('alice-phone'))$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_mark_read('k')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_mark_all_read()$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_send_test()$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
@@ -485,6 +489,85 @@ begin
   truncate realtime.sent;
   delete from public.realtime_push_notifications where read_at is not null;
   assert (select count(*) from realtime.sent) = 0, 'trimming read rows wakes nobody';
+end
+$$;
+
+\echo '== mark_all_read clears every key of the caller only, with one signal'
+do $$
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'one');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'two');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:7', 'Bruno', 'hey');
+  perform public.realtime_push_send(md5('bob')::uuid, 'chat:42', 'Ana', 'for bob');
+  perform test.act_as('postgres');
+  truncate realtime.sent;
+
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_mark_all_read();
+  perform test.act_as('anon');
+  assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
+         = '{"badge": 0, "notifications": []}'::jsonb, 'alice''s next snapshot is empty';
+  perform test.act_as('postgres');
+
+  assert not exists (select 1 from public.realtime_push_notifications
+                      where user_id = md5('alice')::uuid and read_at is null), 'every row of alice''s is read';
+  assert (select count(*) from public.realtime_push_notifications
+           where user_id = md5('bob')::uuid and read_at is null) = 1, 'bob''s is untouched';
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'three rows read, one signal to each of alice''s devices';
+
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_mark_all_read();
+  perform test.act_as('postgres');
+  assert (select count(*) from realtime.sent) = 0, 'nothing to mark, no signal';
+end
+$$;
+
+\echo '== send_test sends to the caller only, at most once per 10 s, and a later call replaces the first'
+do $$
+declare
+  v_first  bigint;
+  v_second bigint;
+  v        jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  v_first := public.realtime_push_send_test();
+  perform test.act_as('postgres');
+
+  assert (select (user_id, key, title, body) = (md5('alice')::uuid, 'realtime_push:test', 'Test notification', '')
+            from public.realtime_push_notifications where id = v_first), 'the defaults, to alice';
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'only alice''s devices are signalled';
+
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  assert public.realtime_push_send_test('Too soon') is null, 'a call within 10 s returns null';
+  perform test.act_as('postgres');
+  assert (select array_agg(id) from public.realtime_push_notifications) = array[v_first],
+         'and leaves the first one alone';
+  assert (select count(*) from realtime.sent) = 0, 'and sends no signal';
+
+  update public.realtime_push_notifications set created_at = now() - interval '11 seconds' where id = v_first;
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  v_second := public.realtime_push_send_test('Again', 'Still here');
+  perform test.act_as('postgres');
+
+  assert v_second is not null and (select array_agg(id) from public.realtime_push_notifications) = array[v_second],
+         'a call 10 s later replaces the first, and nobody else got one';
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert (v ->> 'badge')::int = 1 and jsonb_array_length(v -> 'notifications') = 1
+         and v #>> '{notifications,0,title}' = 'Again' and v #>> '{notifications,0,body}' = 'Still here',
+         format('one test notification, got %s', v);
+  assert (select array_agg(distinct topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'still only alice''s devices';
 end
 $$;
 
