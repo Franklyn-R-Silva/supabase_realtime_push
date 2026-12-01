@@ -404,8 +404,12 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
   plus "Mark as read" if it had it.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
-  is reposted the same way. So does its `image` picture.
-  This stays until the snapshot changes or removes that notification. Android
+  is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
+  the phone's clock, and the repost times out when the original would have.
+  One that expired while the reply was in flight is removed, not reposted.
+  Its `image` picture stays too.
+  This stays until the snapshot changes or removes that notification, or it
+  expires. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.
