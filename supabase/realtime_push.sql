@@ -21,7 +21,9 @@
 -- How to use:
 --   - The app, signed in: realtime_push_register(topic, secret) before start
 --     (or the first snapshot can find no device and reject it),
---     realtime_push_unregister(topic) on sign-out.
+--     realtime_push_unregister(topic) on sign-out. A user keeps at most 10
+--     devices: registering an 11th deletes the one seen least recently,
+--     which stops. The limit is the 10 in realtime_push_register.
 --   - Your backend (service_role) notifies with the ready-made inbox:
 --       select realtime_push_send(user_id, 'chat:42', 'Ana', 'See you at 3',
 --                                 '{"route": "/chat/42"}');
@@ -126,6 +128,15 @@ begin
    where d.user_id = v_user
      and d.topic <> p_topic
      and d.seen_at < now() - interval '60 days';
+
+  -- Every signal fans out to each device, so a script registering thousands
+  -- of pairs on one account would make every notification cost thousands of
+  -- sends. Keep this device and the 9 others seen most recently.
+  delete from public.realtime_push_devices d
+   where d.topic in (select k.topic from public.realtime_push_devices k
+                      where k.user_id = v_user
+                      order by k.topic = p_topic desc, k.seen_at desc
+                      offset 10);
 end;
 $$;
 
