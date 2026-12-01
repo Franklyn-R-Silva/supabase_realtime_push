@@ -23,7 +23,10 @@
 --     (or the first snapshot can find no device and reject it),
 --     realtime_push_unregister(topic) on sign-out. A user keeps at most 10
 --     devices: registering an 11th deletes the one seen least recently,
---     which stops. The limit is the 10 in realtime_push_register.
+--     which stops. The limit is the 10 in realtime_push_register. A device
+--     ends with the session it was registered in: when Supabase Auth deletes
+--     that session (sign-out everywhere, a password change, a revoked
+--     session), the device is deleted and stops.
 --   - Your backend (service_role) notifies with the ready-made inbox:
 --       select realtime_push_send(user_id, 'chat:42', 'Ana', 'See you at 3',
 --                                 '{"route": "/chat/42"}');
@@ -76,6 +79,17 @@ create table if not exists public.realtime_push_devices (
 create index if not exists realtime_push_devices_user_id
   on public.realtime_push_devices (user_id);
 
+-- The session that registered the device. Supabase Auth deletes that row
+-- when the session ends (sign-out from any device, a password change, a
+-- revoked session), and the device goes with it, signalled: a lost phone
+-- stops even if its app never runs again. Null on rows from before.
+alter table public.realtime_push_devices
+  add column if not exists session_id uuid references auth.sessions (id) on delete cascade;
+
+-- Ending a session deletes by this column, inside Supabase Auth's transaction.
+create index if not exists realtime_push_devices_session_id
+  on public.realtime_push_devices (session_id);
+
 -- No policies on purpose: only the functions below touch this table.
 alter table public.realtime_push_devices enable row level security;
 revoke all on table public.realtime_push_devices from public, anon, authenticated;
@@ -110,11 +124,15 @@ begin
     raise exception 'realtime_push_register: unsupported platform' using errcode = '22023';
   end if;
 
-  insert into public.realtime_push_devices as d (topic, user_id, secret_hash, platform)
-  values (p_topic, v_user, sha256(convert_to(p_secret, 'UTF8')), p_platform)
+  -- A session that already ended is refused by the foreign key: its access
+  -- token stays valid until it expires, but must not bring the device back.
+  insert into public.realtime_push_devices as d (topic, user_id, secret_hash, platform, session_id)
+  values (p_topic, v_user, sha256(convert_to(p_secret, 'UTF8')), p_platform,
+          (auth.jwt() ->> 'session_id')::uuid)
   on conflict (topic) do update
      set secret_hash = excluded.secret_hash,
          platform    = excluded.platform,
+         session_id  = excluded.session_id,
          seen_at     = now()
    where d.user_id = excluded.user_id;
 
@@ -521,11 +539,11 @@ create trigger realtime_push_notifications_deleted
   referencing old table as changed
   for each statement execute function public.realtime_push_notifications_changed();
 
--- A deleted device (unregistered, its user deleted, your own cleanup) is told
--- at once: it reads the snapshot, gets null, clears its notifications and
--- stops. Nothing else would ever signal that topic again. Skips devices
--- unseen for 60 days, like realtime_push_signal: a bulk cleanup of dead
--- devices must not spend the tenant's events per second. Never raises.
+-- A deleted device (unregistered, its session ended, its user deleted, your
+-- own cleanup) is told at once: it reads the snapshot, gets null, clears its
+-- notifications and stops. Nothing else would ever signal that topic again.
+-- Skips devices unseen for 60 days, like realtime_push_signal: a bulk cleanup
+-- of dead devices must not spend the tenant's events per second. Never raises.
 create or replace function public.realtime_push_devices_deleted()
 returns trigger
 language plpgsql
