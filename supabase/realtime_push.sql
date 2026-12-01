@@ -30,7 +30,8 @@
 --   - Your backend (service_role) notifies with the ready-made inbox:
 --       select realtime_push_send(user_id, 'chat:42', 'Ana', 'See you at 3',
 --                                 '{"route": "/chat/42"}');
---     Same key = same notification, replaced in place.
+--     Same key = same notification, replaced in place. The same one to many
+--     users: realtime_push_send_many(array[...], 'route:7', 'New route').
 --   - The app clears it when the user has seen it:
 --       select realtime_push_mark_read('chat:42');
 --     or every unread one at once: select realtime_push_mark_all_read();
@@ -230,6 +231,33 @@ as $$
   -- A trigger passing a null column must not fail, and roll back, the write it was called from.
   values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
           p_expires_at)
+  returning id;
+$$;
+
+-- The same notification to many users in one statement, so the trigger runs
+-- once and signals each device once. Every signal still goes out at commit:
+-- see README "Limits" before sending to a whole fleet. A user listed twice
+-- gets one row; a null user is skipped, like a null or empty list.
+create or replace function public.realtime_push_send_many(
+  p_users      uuid[],
+  p_key        text,
+  p_title      text,
+  p_body       text default '',
+  p_data       jsonb default '{}',
+  p_silent     boolean default false,
+  p_expires_at timestamptz default null
+)
+returns setof bigint
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at)
+  select u.user_id, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
+         p_expires_at
+    from (select distinct unnest(p_users)) as u (user_id)
+   where u.user_id is not null
   returning id;
 $$;
 
@@ -598,6 +626,7 @@ create trigger realtime_push_devices_deleted
 revoke all on function public.realtime_push_register(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_unregister(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) from public, anon, authenticated;
+revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_read(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_all_read() from public, anon, authenticated;
 revoke all on function public.realtime_push_send_test(text, text) from public, anon, authenticated;
@@ -620,4 +649,5 @@ grant execute on function public.realtime_push_snapshot(text, text) to anon, aut
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) to service_role;
+grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;

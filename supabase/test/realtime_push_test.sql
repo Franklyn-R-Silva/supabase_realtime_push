@@ -111,8 +111,8 @@ returns bigint language sql as $$ select null::bigint $$;
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 15,
-         'fifteen functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 16,
+         'sixteen functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -226,6 +226,7 @@ begin
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
+        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
         ('public.realtime_push_signal(uuid[])', array[]::text[]),
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
@@ -240,6 +241,10 @@ begin
   end loop;
   assert has_function_privilege('service_role', 'public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)',
                                 'execute'), 'service_role execute on send';
+  assert has_function_privilege('service_role',
+                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)',
+                                'execute'),
+         'service_role execute on send_many';
   assert has_function_privilege('service_role', 'public.realtime_push_signal(uuid[])', 'execute'),
          'service_role execute on signal';
 
@@ -260,6 +265,7 @@ begin
   perform test.expect_error($q$select public.realtime_push_mark_all_read()$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_send_test()$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_send_many(array[md5('alice')::uuid], 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
@@ -272,6 +278,7 @@ begin
 
   perform test.act_as('authenticated', md5('alice')::uuid);
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_send_many(array[md5('alice')::uuid], 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
@@ -399,6 +406,62 @@ begin
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', null)$q$, '23502');
   perform test.expect_error($q$select public.realtime_push_send(md5('nobody')::uuid, 'k', 't')$q$, '23503');
   perform test.act_as('postgres');
+end
+$$;
+
+\echo '== send_many: one statement for every listed user, each device signalled once'
+do $$
+declare
+  v_ids bigint[];
+begin
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  -- carol has no device; alice is listed twice.
+  v_ids := array(select public.realtime_push_send_many(
+             array[md5('alice')::uuid, md5('carol')::uuid, md5('alice')::uuid], 'route:7', 'New route', null, null, null));
+  perform test.act_as('postgres');
+
+  assert cardinality(v_ids) = 2, format('one row per user, got %s', v_ids);
+  assert (select count(*) from public.realtime_push_notifications where id = any (v_ids) and user_id = md5('alice')::uuid) = 1
+     and (select count(*) from public.realtime_push_notifications where id = any (v_ids) and user_id = md5('carol')::uuid) = 1,
+         'alice listed twice gets one row, and carol one';
+  assert (select bool_and((key, title, body, data, silent) = ('route:7', 'New route', '', '{}'::jsonb, false))
+            from public.realtime_push_notifications where id = any (v_ids)),
+         'the same notification, a null body, data and silent taking their defaults';
+  -- Two statements would signal alice's devices twice.
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'each device of the listed users once, and not bob''s';
+
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  v_ids := array(select public.realtime_push_send_many(array[md5('bob')::uuid, null], 'route:8', 'Another route'));
+  perform test.act_as('postgres');
+  assert (select array_agg(user_id) from public.realtime_push_notifications where id = any (v_ids))
+         = array[md5('bob')::uuid], 'a null user is skipped';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('bob-phone')],
+         'only bob''s device is signalled';
+
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send_many(null, 'route:9', 't');
+  perform public.realtime_push_send_many('{}', 'route:9', 't');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_notifications where key = 'route:9'),
+         'null or empty users insert nothing';
+  assert not exists (select 1 from realtime.sent), 'and signal nobody';
+
+  perform test.act_as('service_role');
+  v_ids := array(select public.realtime_push_send_many(
+             array[md5('alice')::uuid, md5('bob')::uuid], 'route:10', 'Expired route', '', '{}', false,
+             now() - interval '1 minute'));
+  perform test.act_as('postgres');
+  assert (select bool_and(expires_at = now() - interval '1 minute')
+            from public.realtime_push_notifications where id = any (v_ids)) and cardinality(v_ids) = 2,
+         'p_expires_at is stored on every row';
+  assert not (public.realtime_push_snapshot_for(md5('alice')::uuid) -> 'notifications') @> '[{"id": "route:10"}]'
+     and not (public.realtime_push_snapshot_for(md5('bob')::uuid) -> 'notifications') @> '[{"id": "route:10"}]',
+         'an expired send_many is in nobody''s snapshot';
 end
 $$;
 
