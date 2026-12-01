@@ -97,6 +97,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 - [Reply from the notification](#reply-from-the-notification)
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
+- [Live status](#live-status)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
@@ -782,6 +783,61 @@ await SupabaseRealtimePush.start(
   change it, give the channel a new id. A channel you stop declaring stays in
   the app's settings until a reinstall.
 - The ready-made inbox sets none of them.
+
+## Live status
+
+An order on its way, a file being processed: one notification whose state
+changes several times, shown as a progress bar that moves quietly and rings
+only on the steps that matter. Same `id`, same `revision`: a quiet update.
+In your `realtime_push_snapshot_for`:
+
+```sql
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable
+set search_path = public, pg_temp as $$
+  select jsonb_build_object('notifications', coalesce(jsonb_agg(jsonb_build_object(
+      'id', 'order:' || o.id,
+      -- grows only on the steps that ring: placed, shipped, delivered
+      'revision', case o.status when 'shipped' then 2 when 'delivered' then 3 else 1 end,
+      'title', 'Order #' || o.id,
+      'body', initcap(o.status),
+      'progress', jsonb_build_object(
+        'value', array_position(array['placed', 'packed', 'shipped', 'delivered'], o.status),
+        'max', 4),
+      'ongoing', o.status <> 'delivered',
+      'data', jsonb_build_object('route', '/orders/' || o.id)
+    ) order by o.updated_at desc), '[]'::jsonb))
+  from orders o
+  where o.user_id = p_user
+    and (o.status <> 'delivered' or o.updated_at > now() - interval '1 day');
+$$;
+
+create or replace function public.order_signal()
+returns trigger language plpgsql security definer
+set search_path = '' as $$
+begin
+  perform public.realtime_push_signal(array[new.user_id]);
+  return null;
+end $$;
+
+create trigger order_signal after insert or update of status on public.orders
+  for each row execute function public.order_signal();
+```
+
+- `progress` is `{"value": n, "max": m}` in whole numbers, 0 <= n <= m and
+  m > 0, or `{"indeterminate": true}` for a bar with no end known. Anything
+  else is ignored, and `realtime_push_check` says so.
+- A new `progress`, `ongoing`, title or body at the same `revision` updates
+  the notification without a sound. Here packing moves the bar quietly;
+  placing, shipping and delivering ring.
+- `ongoing` keeps it in the shade: before Android 14 the user cannot swipe it
+  away. From 14 they can, and it then stays away until its `revision` grows,
+  like any swiped notification. It still leaves when the snapshot stops
+  listing it, on a tap and on "Mark as read". Here a delivered order stays a
+  day, and can be swiped.
+- A `'redacted'` notification's lock screen version shows no bar.
+- The function returns all of a user's notifications: with chats too, list
+  both.
 
 ## The screen the user is looking at
 

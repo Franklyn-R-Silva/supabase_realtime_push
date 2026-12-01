@@ -232,6 +232,26 @@ internal class ReconcileTest {
     }
 
     @Test
+    fun aNewProgressOrOngoingAtTheSameRevisionIsAQuietUpdateAndOnlyAHigherRevisionRings() {
+        val placed = n("order", 1).copy(progress = Progress(1, 4), ongoing = true)
+        val first = planFor(snapshot(placed), shown = emptySet())
+        assertTrue(next(first, snapshot(placed)).post.isEmpty())
+
+        val changes = listOf(
+            placed.copy(progress = Progress(2, 4)),
+            placed.copy(progress = Progress(0, 0, indeterminate = true)),
+            placed.copy(progress = null),
+            placed.copy(ongoing = false),
+        )
+        for (changed in changes) {
+            val plan = next(first, snapshot(changed))
+            assertEquals(listOf("order"), plan.posts())
+            assertTrue(plan.alerts().isEmpty())
+        }
+        assertEquals(listOf("order"), next(first, snapshot(placed.copy(revision = 2, progress = Progress(3, 4)))).alerts())
+    }
+
+    @Test
     fun theBadgeRidesOnTheFirstAndMovesWithIt() {
         val first = planFor(snapshot(n("a", 1), n("b", 1), badge = 2), shown = emptySet())
         assertEquals(listOf(2, null), first.post.map { it.badge })
