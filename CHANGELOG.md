@@ -2,6 +2,10 @@
 
 ## 0.1.0 - Unreleased
 
+- `lastError()`: the service's latest failure (a snapshot that failed, a
+  connection refused before it joined, the foreground refused) and when it
+  happened, or `null` once a snapshot works. It tells an app why nothing
+  arrives while `status()` says `running`, without `adb logcat`.
 - The service reconnects as soon as the network comes back or changes (Wi-Fi
   to mobile data), instead of waiting up to 30 s for the next retry. The
   plugin now declares `ACCESS_NETWORK_STATE`.
@@ -39,6 +43,12 @@
 - The reconnect backoff grows even when each attempt joins: a server that
   accepted the join and dropped the socket soon after got a reconnect, a
   join and a snapshot about every second while the screen was on.
+- After three refusals in a row (`socket failed HTTP 429`, the Realtime
+  connection limit, or `join refused`, public channels turned off) the
+  service waits 5 minutes before reconnecting instead of up to 30 s, and the
+  periodic check reads the snapshot meanwhile. A fleet above the limit no
+  longer keeps the server full with retries in waves. The screen turning on
+  or a network change still reconnects at once.
 - A snapshot cut short when Android stops the service no longer rings again
   for what it had already posted.
 - A notification pushed out of the snapshot by newer ones that comes back at
@@ -142,6 +152,17 @@
   stays started until its snapshot read ends. It stopped at once, and
   Android 14+ could freeze the read halfway until the next check, minutes
   later.
+- A snapshot's optional `more` is the number of notifications it left out:
+  the device shows one quiet "+15 more" (translated like Reply) that opens the
+  app, and removes it at 0. The default inbox sets it to the unread keys past
+  the 20 it lists. Run the script again to get it, after
+  `drop function public.realtime_push_snapshot_for(uuid);` if you never
+  replaced the default: the script keeps an existing one, as for `"time"`.
+- A channel in `start(channels: ...)` can be quieter than the default:
+  `PushChannel('Offers', importance: PushImportance.low)` shows without a
+  sound, `PushImportance.medium` rings without popping up. A plain name still
+  works and stays high. Android keeps a channel's importance once created, so
+  changing it later needs a new channel id.
 
 ## 0.0.1 - 2026-11-28
 

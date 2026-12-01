@@ -6,4 +6,6 @@
     <string name="supabase_realtime_push_channel">Notifiche</string>
     <string name="supabase_realtime_push_connected_title">Connesso</string>
     <string name="supabase_realtime_push_connected_text">In attesa di nuove notifiche</string>
+    <string name="supabase_realtime_push_more">+%d in più</string>
+    <string name="supabase_realtime_push_more_channel">Altre notifiche</string>
 </resources>

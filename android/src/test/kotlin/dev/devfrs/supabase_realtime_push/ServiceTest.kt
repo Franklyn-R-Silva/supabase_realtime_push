@@ -17,6 +17,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowLog
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.assertEquals
@@ -54,8 +55,8 @@ internal class ServiceTest {
     }
 
     /** Answers the snapshot call with [body], without a network. */
-    private fun snapshot(body: String) = OkHttpClient.Builder().addInterceptor { chain ->
-        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+    private fun snapshot(body: String, code: Int = 200) = OkHttpClient.Builder().addInterceptor { chain ->
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("")
             .body(body.toResponseBody()).build()
     }.build()
 
@@ -90,7 +91,10 @@ internal class ServiceTest {
                 server.soTimeout = 10_000
                 store.config = store.config!!.copy(supabaseUrl = "http://127.0.0.1:${server.localPort}")
                 controller.startCommand(0, 7)
-                server.accept().use { assertFalse(shadow.isStoppedBySelf) }
+                server.accept().use {
+                    assertFalse(shadow.isStoppedBySelf)
+                    assertEquals("foreground not allowed from the background: waiting for the app to open", store.lastError()?.reason)
+                }
             }
             Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-watch" }.forEach { it.join(5_000) }
             // This start only: a later one would keep the service.
@@ -148,6 +152,32 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aFailedSnapshotIsTheLastErrorUntilOneWorks() {
+        running(foregroundService = false)
+
+        RealtimePushService.readWithoutService(context, snapshot("""{"code":"PGRST202","message":"no such function"}""", code = 404))
+        assertEquals("snapshot failed: HTTP 404 (PGRST202)", store.lastError()?.reason)
+
+        RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[]}"""))
+        assertNull(store.lastError())
+    }
+
+    @Test
+    fun aDropBeforeTheJoinIsTheLastErrorOneAfterIsNot() {
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val service = controller.get()
+        try {
+            service.onDropped("socket closed (1000)", joinedForMs = 5_000L)
+            assertNull(store.lastError())
+
+            service.onDropped("join refused (error)", joinedForMs = 0L)
+            assertEquals("join refused (error)", store.lastError()?.reason)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun aServerThatDropsSoonAfterEachJoinGetsAGrowingBackoff() {
         shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
         val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
@@ -161,6 +191,24 @@ internal class ServiceTest {
 
             service.onDropped("closed", joinedForMs = Phoenix.LONG_SESSION_MS)
             assertEquals(0, service.attempt)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun threeRefusalsInARowWaitTheWatchIntervalUntilAJoin() {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val service = controller.get()
+        try {
+            repeat(3) { service.onDropped("socket failed HTTP 429: ProtocolException", 0L, refused = true) }
+            service.onJoined()
+            service.onDropped("socket failed HTTP 429: ProtocolException", 0L, refused = true)
+
+            val delays = ShadowLog.getLogsForTag(TAG).filter { it.msg.startsWith("reconnecting in ") }.map { it.msg.split(" ")[2].toLong() }
+            // The third waits the 5 min watch interval; after the join the count starts over.
+            assertEquals(listOf(false, false, true, false), delays.map { it == 5 * 60_000L })
         } finally {
             controller.destroy()
         }

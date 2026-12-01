@@ -2,6 +2,7 @@ package dev.devfrs.supabase_realtime_push
 
 import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -40,6 +41,13 @@ class SupabaseRealtimePushPlugin :
         const val PERMISSION_REQUEST = 0x5250
         const val SAVED = "dev.devfrs.supabase_realtime_push.SAVED"
         val FUNCTION_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+        /** Dart's `PushImportance` names; any other is left out, which means high. */
+        val IMPORTANCE = mapOf(
+            "high" to NotificationManager.IMPORTANCE_HIGH,
+            "medium" to NotificationManager.IMPORTANCE_DEFAULT,
+            "low" to NotificationManager.IMPORTANCE_LOW,
+        )
     }
 
     // internal: TapTest attaches to an activity without a Flutter engine.
@@ -111,6 +119,7 @@ class SupabaseRealtimePushPlugin :
                     result.success(null)
                 }
                 "status" -> result.success(Store(context).status)
+                "lastError" -> result.success(Store(context).lastError()?.let { mapOf("reason" to it.reason, "at" to it.at) })
                 "setFocus" -> {
                     val id = call.argument<String>("id")
                     Focus.id = id
@@ -161,6 +170,8 @@ class SupabaseRealtimePushPlugin :
             smallIcon = text("smallIcon"),
             channels = call.argument<Map<String, String>>("channels").orEmpty()
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },
+            channelImportance = call.argument<Map<String, String>>("channelImportance").orEmpty()
+                .mapNotNull { (id, name) -> IMPORTANCE[name]?.let { id to it } }.toMap(),
             foregroundService = call.argument<Boolean>("foregroundService") != false,
         )
         // Without the key in the message: it would reach Dart's logs.

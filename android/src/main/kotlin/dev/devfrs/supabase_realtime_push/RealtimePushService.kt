@@ -53,6 +53,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         private const val WATCH_INTERVAL_MS = 5 * 60_000L
         private const val WAKE_MS = 20_000L
 
+        /** Refusals in a row (HTTP 429, a refused join) after which a reconnect waits [WATCH_INTERVAL_MS]. */
+        private const val REFUSALS_BEFORE_WAIT = 3
+
         /** Throws when Android refuses (Android 12+ from the background, for instance). */
         fun start(context: Context) {
             val intent = Intent(context, RealtimePushService::class.java)
@@ -135,6 +138,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     @Volatile private var stopped = false
     @VisibleForTesting
     internal var attempt = 0
+    private var refusals = 0
     private var foreground = false
     private val reconnect = Runnable { connect() }
 
@@ -198,7 +202,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
             // Not exempt, and Android 12+ refused the foreground from the background (a sticky
             // restart, the watch). A background service would be stopped within a minute anyway.
             // The status stays running: the next app launch starts it again.
-            Log.w(TAG, "foreground not allowed from the background: waiting for the app to open")
+            val reason = "foreground not allowed from the background: waiting for the app to open"
+            Log.w(TAG, reason)
+            store.saveError(reason)
             // Until then the watch reads the snapshot without the service, kept started for the
             // read: a cached process is frozen on Android 14+, read half done.
             thread(name = "supabase-realtime-push-watch") {
@@ -288,6 +294,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     }
 
     override fun onJoined() {
+        refusals = 0
         // No backoff reset here: a server that accepts the join and drops it a second later would get a reconnect a second.
         requestSnapshot()
     }
@@ -296,13 +303,17 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         requestSnapshot()
     }
 
-    override fun onDropped(reason: String, joinedForMs: Long) {
+    override fun onDropped(reason: String, joinedForMs: Long, refused: Boolean) {
         if (stopped) return
+        refusals = if (refused) refusals + 1 else 0
+        // Never joined: why nothing arrives (HTTP 429, join refused). A drop after a join is ordinary.
+        if (joinedForMs == 0L) store.saveError(reason)
         if (!interactive()) {
             Log.d(TAG, "screen off: reconnecting when it turns on, the watch reads the snapshot meanwhile")
             return
         }
-        val delay = Phoenix.reconnectDelayMs(attempt, joinedForMs)
+        // A full server, or public channels turned off, will not change in seconds; the watch reads the snapshot meanwhile.
+        val delay = if (refusals >= REFUSALS_BEFORE_WAIT) WATCH_INTERVAL_MS else Phoenix.reconnectDelayMs(attempt, joinedForMs)
         attempt = Phoenix.nextAttempt(attempt, joinedForMs)
         Log.d(TAG, "reconnecting in $delay ms")
         handler.removeCallbacks(reconnect)
@@ -315,7 +326,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 
     private fun watch() {
         when {
-            !interactive() -> requestSnapshot()
+            !interactive() || refusals >= REFUSALS_BEFORE_WAIT -> requestSnapshot()
             !socket.active -> reconnectNow()
             else -> {
                 socket.check()
@@ -375,6 +386,7 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             // An https icon never redirects to http.
             LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize)
             shade.apply(result.snapshot, config)
+            store.clearError()
         }
         is SnapshotResult.Rejected -> {
             Log.w(TAG, "the server does not know this device: stopping")
@@ -382,7 +394,11 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             shade.clear()
             return false
         }
-        is SnapshotResult.Failed -> Log.w(TAG, "snapshot failed: ${result.reason}")
+        is SnapshotResult.Failed -> {
+            val reason = "snapshot failed: ${result.reason}"
+            Log.w(TAG, reason)
+            store.saveError(reason)
+        }
     }
     return true
 }

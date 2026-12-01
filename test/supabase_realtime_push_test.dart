@@ -93,6 +93,7 @@ void main() {
         'connectedText': null,
         'smallIcon': null,
         'channels': <String, String>{},
+        'channelImportance': <String, String>{},
         'foregroundService': true,
         'allowCleartext': false,
       });
@@ -115,9 +116,11 @@ void main() {
       );
       expect((calls.single.arguments as Map)['channels'], {'offers': 'Offers'});
 
-      for (final channels in [
+      for (final channels in <Map<String, Object>>[
         {' ': 'Offers'},
         {'offers': ''},
+        {'offers': const PushChannel(' ')},
+        {'offers': 1},
       ]) {
         await expectLater(
           SupabaseRealtimePush.start(
@@ -130,6 +133,29 @@ void main() {
         );
       }
       expect(calls, hasLength(1));
+    });
+
+    test('sends each PushChannel importance apart from its name', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        channels: {
+          'chat': 'Chat',
+          'news': const PushChannel('News', importance: PushImportance.medium),
+          'offers': const PushChannel('Offers', importance: PushImportance.low),
+        },
+      );
+
+      final arguments = calls.single.arguments as Map;
+      expect(arguments['channels'], {
+        'chat': 'Chat',
+        'news': 'News',
+        'offers': 'Offers',
+      });
+      expect(arguments['channelImportance'], {
+        'news': 'medium',
+        'offers': 'low',
+      });
     });
 
     test('rejects a URL that is not http or https', () async {
@@ -286,6 +312,22 @@ void main() {
     }
   });
 
+  test('lastError reads the reason and its time, null when none', () async {
+    reply = (_) => {
+      'reason': 'snapshot failed: HTTP 404 (PGRST202)',
+      'at': 1767225600000,
+    };
+
+    final error = await SupabaseRealtimePush.lastError();
+
+    expect(calls.single.method, 'lastError');
+    expect(error?.reason, 'snapshot failed: HTTP 404 (PGRST202)');
+    expect(error?.at, DateTime.fromMillisecondsSinceEpoch(1767225600000));
+
+    reply = (_) => null;
+    expect(await SupabaseRealtimePush.lastError(), isNull);
+  });
+
   test(
     'battery and permission answer false when the platform says nothing',
     () async {
@@ -381,6 +423,7 @@ void main() {
     expect(SupabaseRealtimePush.isSupported, isFalse);
     await SupabaseRealtimePush.stop();
     expect(await SupabaseRealtimePush.status(), PushStatus.stopped);
+    expect(await SupabaseRealtimePush.lastError(), isNull);
     expect(
       await SupabaseRealtimePush.isIgnoringBatteryOptimizations(),
       isFalse,

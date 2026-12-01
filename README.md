@@ -486,6 +486,7 @@ returns jsonb language sql stable
 set search_path = public, pg_temp as $$
   select jsonb_build_object(
     'badge', (select count(*) from my_unread_chats(p_user)),
+    'more', greatest((select count(*) from my_unread_chats(p_user)) - 20, 0),
     'notifications', coalesce(jsonb_agg(jsonb_build_object(
       'id', 'chat:' || c.id,
       'revision', c.last_message_id,
@@ -523,6 +524,11 @@ create trigger chat_message_signal after insert on public.chat_messages
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
   at most 50 per app and drops the rest without an error. The device keeps the
   first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
+- `more` (optional) is how many you left out. The device shows it as one
+  quiet "+15 more" at the bottom of the shade, without the badge number,
+  which opens the app; 0 or missing removes it. The inbox sets it to the
+  unread keys past its 20. "+15 more" is the Android string
+  `supabase_realtime_push_more`, translated and overridden like Reply's.
 - It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
   the snapshot fails every time for that user. Check it with `explain analyze`
   for your busiest user and index what it filters by.
@@ -618,7 +624,10 @@ await SupabaseRealtimePush.start(
   supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
   publishableKey: '<publishable or anon key>',
   channelName: 'Messages',
-  channels: {'offers': 'Offers'},
+  channels: {
+    'chat': 'Chat',
+    'offers': PushChannel('Offers', importance: PushImportance.low),
+  },
 );
 ```
 
@@ -629,6 +638,10 @@ await SupabaseRealtimePush.start(
 
 - A notification without `channel`, or with one `start` did not declare, goes
   to the `channelName` channel.
+- A channel rings, vibrates and pops up over the screen, like the
+  `channelName` one. A `PushChannel` makes it quieter:
+  `PushImportance.medium` rings without popping up, `PushImportance.low`
+  shows in the shade without a sound.
 - `largeIcon` is a picture beside the text, such as the sender's avatar:
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
@@ -640,8 +653,11 @@ await SupabaseRealtimePush.start(
   a URL to a private address makes the phone send requests inside its own
   network. The device skips a host that is a private, loopback or link-local
   IP address.
-- Android keeps a channel's sound and importance as the user set them. A
-  channel you stop declaring stays in the app's settings until a reinstall.
+- Android keeps a channel's sound and importance as the user set them, and
+  the importance it was created with: raising it later does nothing, and
+  lowering it works only until the user changes that channel's settings. To
+  change it, give the channel a new id. A channel you stop declaring stays in
+  the app's settings until a reinstall.
 - The ready-made inbox sets neither.
 
 ## The screen the user is looking at
@@ -773,7 +789,13 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Troubleshooting
 
-The service logs under one tag, never the secret or what a notification says:
+Call `SupabaseRealtimePush.lastError()` first. `status()` says `running` while
+the service is turned on, working or not; `lastError()` returns its latest
+failure and when it happened, the same reason as the log below, or `null` once
+a snapshot works. Show it on a support screen, say.
+
+For more, the service logs under one tag, never the secret or what a
+notification says:
 
 ```bash
 adb logcat -s SupabaseRealtimePush

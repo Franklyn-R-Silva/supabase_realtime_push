@@ -25,10 +25,14 @@ internal open class Shade(private val context: Context) {
     companion object {
         const val MESSAGES_CHANNEL = "supabase_realtime_push_messages"
         const val CONNECTION_CHANNEL = "supabase_realtime_push_connection"
+        const val MORE_CHANNEL = "supabase_realtime_push_more"
 
         /** Every snapshot notification uses this id; its snapshot id is the tag. */
         const val NOTIFICATION_ID = 0x52_50_01
         const val CONNECTED_ID = 0x52_50_02
+
+        /** The "+N more" summary: no tag, so [shown] and reconciling never see it. */
+        const val MORE_ID = 0x52_50_03
 
         const val ACTION_TAP = "dev.devfrs.supabase_realtime_push.TAP"
         const val ACTION_DISMISS = "dev.devfrs.supabase_realtime_push.DISMISS"
@@ -94,15 +98,18 @@ internal open class Shade(private val context: Context) {
     private val store = Store(context)
 
     /**
-     * Updating an existing channel only changes its name; sound and importance stay the user's. A channel
-     * dropped from `channels` is deleted; listing it again brings it back with the user's settings.
+     * Updating an existing channel changes its name; Android keeps its sound and importance, and only lowers
+     * the importance of a channel the user never changed. A channel dropped from `channels` is deleted;
+     * listing it again brings it back with the user's settings.
      */
     fun createChannels(config: Config?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        fun messages(id: String, name: String) =
-            NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) }
+        fun messages(id: String, name: String, importance: Int = NotificationManager.IMPORTANCE_HIGH) =
+            NotificationChannel(id, name, importance).apply { enableVibration(true) }
         manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: context.getString(R.string.supabase_realtime_push_channel)))
-        config?.channels?.forEach { (id, name) -> manager.createNotificationChannel(messages(channelId(id), name)) }
+        config?.channels?.forEach { (id, name) ->
+            manager.createNotificationChannel(messages(channelId(id), name, config.channelImportance[id] ?: NotificationManager.IMPORTANCE_HIGH))
+        }
         if (config != null) {
             manager.notificationChannels
                 .filter { it.id.startsWith("$MESSAGES_CHANNEL.") && it.id.removePrefix("$MESSAGES_CHANNEL.") !in config.channels }
@@ -111,6 +118,10 @@ internal open class Shade(private val context: Context) {
         val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: context.getString(R.string.supabase_realtime_push_connected_title), NotificationManager.IMPORTANCE_LOW)
             .apply { setShowBadge(false) }
         manager.createNotificationChannel(connection)
+        // Quiet, below the messages, and out of the launcher badge, which counts each notification of a channel that shows it.
+        val more = NotificationChannel(MORE_CHANNEL, context.getString(R.string.supabase_realtime_push_more_channel), NotificationManager.IMPORTANCE_LOW)
+            .apply { setShowBadge(false) }
+        manager.createNotificationChannel(more)
     }
 
     /**
@@ -156,6 +167,7 @@ internal open class Shade(private val context: Context) {
             notify(post, config, now - i)
         }
         store.saveMemory(plan.memory)
+        more(snapshot.more, config)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
     }
 
@@ -190,19 +202,50 @@ internal open class Shade(private val context: Context) {
 
     fun clear() = synchronized(LOCK) {
         for (id in shown()) manager.cancel(id, NOTIFICATION_ID)
+        manager.cancel(MORE_ID)
     }
 
     private fun shown(): Set<String> =
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag != null }.map { it.tag }.toSet()
 
-    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null) {
+    /**
+     * One quiet "+[count] more" for what the snapshot left out, without the badge number. It opens the
+     * app with no tap for Dart, and a swipe hides it until the next snapshot.
+     */
+    private fun more(count: Int, config: Config) {
+        if (count <= 0) {
+            manager.cancel(MORE_ID)
+            return
+        }
+        val title = context.getString(R.string.supabase_realtime_push_more, count)
+        // Reposting an unchanged one would only count against Android's 5 updates per second.
+        val unchanged = manager.activeNotifications.any {
+            it.id == MORE_ID && it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title
+        }
+        if (unchanged || store.status != Store.RUNNING) return
+        notify(null, MORE_ID) {
+            NotificationCompat.Builder(context, MORE_CHANNEL)
+                .setSmallIcon(smallIcon(config))
+                .setContentTitle(title)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setShowWhen(false)
+                .setSilent(true)
+                .setContentIntent(openApp(null))
+                .build()
+        }
+    }
+
+    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null) =
+        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent) }
+
+    private fun notify(tag: String?, id: Int, make: () -> Notification) {
         try {
             // Built in the try, intents included: one entry that threw out of apply skipped saveMemory, and the rest re-alerted on every snapshot.
-            val notification = build(post, config, `when`, unsent)
+            val notification = make()
             // Only background threads post (the snapshot's and a reply's), so the wait never blocks the main thread.
             val wait = lastPostAt + POST_GAP_MS - SystemClock.elapsedRealtime()
             if (wait > 0) Thread.sleep(wait)
-            manager.notify(post.notification.id, NOTIFICATION_ID, notification)
+            manager.notify(tag, id, notification)
         } catch (e: SecurityException) {
             Log.w(TAG, "notification not posted: no permission")
         } catch (e: RuntimeException) {
@@ -214,14 +257,22 @@ internal open class Shade(private val context: Context) {
 
     private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?): Notification {
         val n = post.notification
-        val channel = n.channel?.takeIf { it in config.channels }?.let(::channelId) ?: MESSAGES_CHANNEL
-        val builder = NotificationCompat.Builder(context, channel)
+        val declared = n.channel?.takeIf { it in config.channels }
+        val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
+        val builder = NotificationCompat.Builder(context, declared?.let(::channelId) ?: MESSAGES_CHANNEL)
             .setSmallIcon(smallIcon(config))
             .setLargeIcon(LargeIcons.get(n.largeIcon))
             .setContentTitle(n.title)
             .setContentText(n.body)
             .setStyle(n.body?.let { NotificationCompat.BigTextStyle().bigText(it) })
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // Before Android 8 the priority stands in for the channel's importance.
+            .setPriority(
+                when (importance) {
+                    NotificationManager.IMPORTANCE_LOW -> NotificationCompat.PRIORITY_LOW
+                    NotificationManager.IMPORTANCE_DEFAULT -> NotificationCompat.PRIORITY_DEFAULT
+                    else -> NotificationCompat.PRIORITY_HIGH
+                },
+            )
             // Android sorts the shade by `when`: entries with a time follow it, not the snapshot's order.
             .setWhen(n.time ?: `when`)
             .setShowWhen(n.time != null)
@@ -235,7 +286,7 @@ internal open class Shade(private val context: Context) {
             .setOnlyAlertOnce(!post.alert)
             .setSilent(!post.alert)
         // Before Android 8 the notification, not the channel, carries sound and vibration.
-        if (post.alert) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
         if (n.reply) builder.addAction(replyAction(n))
         if (n.markRead) builder.addAction(readAction(n))
@@ -251,8 +302,9 @@ internal open class Shade(private val context: Context) {
      * intent fail, as the binder does on a device for one too big.
      */
     protected open fun openApp(n: SnapshotNotification?): PendingIntent? {
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.component ?: return null
-        val intent = Intent().setComponent(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        // Not `?.component`: CodeQL reads the null of a safe call as a component that may be missing, the intent as implicit.
+        val intent = Intent().setComponent(launch.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         if (n != null) {
             intent.setAction(ACTION_TAP)
                 .putExtra(EXTRA_KEY, store.tapKey())

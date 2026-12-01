@@ -12,4 +12,7 @@
     <string name="supabase_realtime_push_channel">Notifications</string>
     <string name="supabase_realtime_push_connected_title">Connected</string>
     <string name="supabase_realtime_push_connected_text">Waiting for new notifications</string>
+    <!-- The summary of what a snapshot left out, and the name of its channel. -->
+    <string name="supabase_realtime_push_more">+%d more</string>
+    <string name="supabase_realtime_push_more_channel">More notifications</string>
 </resources>

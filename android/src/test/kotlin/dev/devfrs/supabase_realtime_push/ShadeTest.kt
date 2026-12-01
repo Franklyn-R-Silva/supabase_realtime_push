@@ -145,10 +145,44 @@ internal class ShadeTest {
     @Test
     fun clearRemovesWhatItPosted() {
         val shade = Shade(context)
-        shade.apply(n("a"), n("b"))
+        shade.apply(Snapshot(null, listOf(n("a"), n("b")), more = 3), config)
         shade.clear()
 
-        assertTrue(shown().isEmpty())
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun oneQuietSummaryTellsWhatTheSnapshotLeftOutAndStaysOutOfReconciling() {
+        val opened = mutableListOf<String?>()
+        val shade = object : Shade(context) {
+            override fun openApp(n: SnapshotNotification?): PendingIntent? = super.openApp(n).also { opened += n?.id }
+        }
+        fun summary() = manager.activeNotifications.filter { it.id == Shade.MORE_ID }.map { it.notification }
+        fun title() = summary().single().extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+
+        shade.apply(Snapshot(25, listOf(n("a"), n("b")), more = 15), config)
+        assertEquals("+15 more", title())
+        val more = summary().single()
+        assertEquals(Shade.MORE_CHANNEL, more.channelId)
+        assertFalse(manager.getNotificationChannel(Shade.MORE_CHANNEL).canShowBadge())
+        // The badge stays on the first entry; the summary is no entry of the memory.
+        assertEquals(0, more.number)
+        assertEquals(25, manager.activeNotifications.single { it.tag == "a" }.notification.number)
+        assertEquals(setOf("a", "b"), store.memory().posted.keys)
+        // Its tap opens the app with nothing for Dart.
+        assertEquals(listOf("a", "b", null), opened)
+
+        shade.apply(Snapshot(26, listOf(n("a"), n("b")), more = 16), config)
+        assertEquals("+16 more", title())
+
+        // An entry leaving the shade leaves the summary alone.
+        shade.apply(Snapshot(25, listOf(n("a")), more = 16), config)
+        assertEquals("+16 more", title())
+        assertEquals(listOf("a"), manager.activeNotifications.filter { it.id == Shade.NOTIFICATION_ID }.map { it.tag })
+
+        shade.apply(Snapshot(1, listOf(n("a"))), config)
+        assertTrue(summary().isEmpty())
+        assertEquals(setOf("a"), shown().keys)
     }
 
     @Test
@@ -209,6 +243,26 @@ internal class ShadeTest {
 
         assertNull(manager.getNotificationChannel(Shade.channelId("offers")))
         assertNotNull(manager.getNotificationChannel(Shade.MESSAGES_CHANNEL))
+    }
+
+    @Test
+    @Suppress("DEPRECATION") // Notification.priority: what Android 7, which has no channels, goes by.
+    fun eachChannelGetsItsImportance() {
+        val quiet = config.copy(
+            channels = mapOf("chat" to "Chat", "news" to "News", "offers" to "Offers"),
+            channelImportance = mapOf("news" to NotificationManager.IMPORTANCE_DEFAULT, "offers" to NotificationManager.IMPORTANCE_LOW),
+        )
+        Shade(context).apply(Snapshot(null, listOf(n("a", channel = "chat"), n("b", channel = "news"), n("c", channel = "offers"))), quiet)
+
+        fun importance(id: String) = manager.getNotificationChannel(id).importance
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, importance(Shade.MESSAGES_CHANNEL))
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, importance(Shade.channelId("chat")))
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, importance(Shade.channelId("news")))
+        assertEquals(NotificationManager.IMPORTANCE_LOW, importance(Shade.channelId("offers")))
+        assertEquals(
+            listOf(Notification.PRIORITY_HIGH, Notification.PRIORITY_DEFAULT, Notification.PRIORITY_LOW),
+            listOf("a", "b", "c").map { shown().getValue(it).priority },
+        )
     }
 
     @Test
