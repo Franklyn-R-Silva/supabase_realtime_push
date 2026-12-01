@@ -93,6 +93,11 @@
   HMAC keyed by a per-install secret, and a reply whose extras were changed is
   ignored. Anyone using the Reply action on 0.0.1 is affected and should
   update.
+- Without the battery exemption, when Android refuses the foreground (the
+  periodic check or a restart after the app was killed), the service now
+  stays started until its snapshot read ends. It stopped at once, and
+  Android 14+ could freeze the read halfway until the next check, minutes
+  later.
 
 ## 0.0.1 - 2026-11-28
 
