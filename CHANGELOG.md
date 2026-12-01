@@ -43,6 +43,12 @@
 - The reconnect backoff grows even when each attempt joins: a server that
   accepted the join and dropped the socket soon after got a reconnect, a
   join and a snapshot about every second while the screen was on.
+- After three refusals in a row (`socket failed HTTP 429`, the Realtime
+  connection limit, or `join refused`, public channels turned off) the
+  service waits 5 minutes before reconnecting instead of up to 30 s, and the
+  periodic check reads the snapshot meanwhile. A fleet above the limit no
+  longer keeps the server full with retries in waves. The screen turning on
+  or a network change still reconnects at once.
 - A snapshot cut short when Android stops the service no longer rings again
   for what it had already posted.
 - A notification pushed out of the snapshot by newer ones that comes back at
