@@ -471,7 +471,7 @@ begin
 end
 $$;
 
-\echo '== an expired row is in neither the snapshot nor the badge'
+\echo '== an expired row is in neither the snapshot nor the badge, and does not bring back an older row of its key'
 do $$
 declare
   v_ends bigint := (extract(epoch from now() + interval '1 hour') * 1000)::bigint;
@@ -479,7 +479,12 @@ declare
 begin
   delete from public.realtime_push_notifications;
   perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Being prepared');
+  perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Driver arriving, code 1234',
+                                    p_expires_at => now() - interval '1 second');
   perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Your code', '', '{}', false, now() - interval '1 second');
+  perform public.realtime_push_send(md5('alice')::uuid, 'offer', 'Old offer',
+                                    p_expires_at => now() - interval '1 second');
   perform public.realtime_push_send(md5('alice')::uuid, 'offer', 'Ends tonight',
                                     p_expires_at => now() + interval '1 hour');
   -- The calls from before p_expires_at still work.
@@ -489,8 +494,8 @@ begin
 
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
   assert jsonb_path_query_array(v, '$.notifications[*].id') = '["chat:42", "offer"]'::jsonb,
-         format('the expired key is left out, got %s', v);
-  assert (v ->> 'badge')::int = 3, format('and not counted in the badge, got %s', v);
+         format('a key whose newest row expired is left out, older rows included, got %s', v);
+  assert (v ->> 'badge')::int = 3, format('the badge counts neither those nor an expired older row, got %s', v);
   assert v #> '{notifications,0,expiresAt}' = 'null'::jsonb and (v #>> '{notifications,1,expiresAt}')::bigint = v_ends,
          format('expiresAt in milliseconds, null without one, got %s', v);
 end

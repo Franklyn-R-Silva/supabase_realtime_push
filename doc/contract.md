@@ -298,10 +298,11 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows, in one statement, so one signal |
 | `realtime_push_send_test(p_title default 'Test notification', p_body default '')` | the app, signed in | Deletes the caller's rows of key `realtime_push:test`, then `realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)` and returns its id: one test notification at most, and only to the caller. Within 10 s of the caller's last test it does nothing and returns `null`, which caps how fast a signed-in user can make signals |
 
-The default snapshot has one notification per `key`: its newest unread row
-that has not expired, with `revision` = that row's id, `time` = its
-`created_at` and `expiresAt` = its `expires_at` (null without one). Newest
-first, at most 20; `badge` counts every unread row that has not expired. It
+The default snapshot has one notification per `key`: its newest unread row,
+with `revision` = that row's id, `time` = its `created_at` and `expiresAt` =
+its `expires_at` (null without one). A key whose newest row has expired is
+left out: an older row of it does not come back. Newest first, at most 20;
+`badge` counts the unread rows that have not expired of the keys left. It
 sets `markRead` and never sets `reply`, `channel` or `largeIcon`.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres

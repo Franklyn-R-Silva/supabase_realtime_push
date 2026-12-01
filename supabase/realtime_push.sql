@@ -291,9 +291,10 @@ $$;
 -- =============================================================================
 
 -- The default reads the inbox: one notification per key (its newest unread
--- row that has not expired), newest first, at most 20; badge = every such
--- row; more = the keys past those 20. Created only when missing, so a version
--- you wrote survives running this file again.
+-- row; a key whose newest row expired is gone), newest first, at most 20;
+-- badge = the unexpired unread rows of the keys left; more = the keys past
+-- those 20. Created only when missing, so a version you wrote survives
+-- running this file again.
 do $do$
 begin
   if to_regprocedure('public.realtime_push_snapshot_for(uuid)') is null then
@@ -308,19 +309,24 @@ begin
           from public.realtime_push_notifications n
          where n.user_id = p_user
            and n.read_at is null
-           and (n.expires_at is null or n.expires_at > now())
       ),
       newest as (
         select distinct on (u.key) u.*
           from unread u
          order by u.key, u.id desc
       ),
+      -- Same key = replaced in place: an older row must not come back once the newest expires.
+      live as (
+        select * from newest w where w.expires_at is null or w.expires_at > now()
+      ),
       shown as (
-        select * from newest order by id desc limit 20
+        select * from live order by id desc limit 20
       )
       select jsonb_build_object(
-        'badge', (select count(*) from unread),
-        'more', greatest((select count(*) from newest) - 20, 0),
+        'badge', (select count(*) from unread u
+                   where u.key in (select l.key from live l)
+                     and (u.expires_at is null or u.expires_at > now())),
+        'more', greatest((select count(*) from live) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
                     'id', s.key,

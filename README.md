@@ -357,7 +357,7 @@ A notification that stops being true at a known time (a sign-in code, an
 offer that ends tonight) takes `p_expires_at`. The phone removes it then by
 itself, without waiting for a snapshot, even offline (Android 8+; older ones
 at their next snapshot), and from then on the inbox leaves it out of the
-snapshot and the badge:
+snapshot and the badge, without bringing back an older one of the same key:
 
 ```sql
 select realtime_push_send('9f3c…'::uuid, 'login-code', 'Your code is 482913', '',
