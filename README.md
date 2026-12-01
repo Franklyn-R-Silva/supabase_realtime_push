@@ -984,7 +984,8 @@ testWidgets('shows the unread count', (tester) async {
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
   `taps` becomes the next `launchTap`. Sent before the app's first call to the
-  package, Flutter holds the latest one until that call, as on a phone.
+  package, Flutter holds the latest one until that call has reached Android,
+  as on a phone: a held tap is never that call's `launchTap`.
 - The package calls it on Android only, the platform `flutter test` runs as
   unless a test sets `debugDefaultTargetPlatformOverride`.
 

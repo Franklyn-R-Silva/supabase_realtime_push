@@ -33,7 +33,13 @@ class FakeSupabaseRealtimePush {
   FakeSupabaseRealtimePush.install() {
     TestWidgetsFlutterBinding.ensureInitialized();
     _messenger.setMockMethodCallHandler(_channel, _answer);
-    addTearDown(() => _messenger.setMockMethodCallHandler(_channel, null));
+    addTearDown(() {
+      _messenger.setMockMethodCallHandler(_channel, null);
+      // A message still held would reach the next test's listeners.
+      ServicesBinding.instance.channelBuffers
+        ..resize(_channel.name, 0)
+        ..resize(_channel.name, ChannelBuffers.kDefaultBufferSize);
+    });
   }
 
   static const MethodChannel _channel = MethodChannel('supabase_realtime_push');
@@ -91,20 +97,26 @@ class FakeSupabaseRealtimePush {
   /// Before the app first calls the package, Flutter holds the latest message,
   /// tap or snapshot, and hands it over on that call; a newer one drops it,
   /// and a dropped tap becomes the [launchTap].
-  Future<void> emitTap(PushTap tap) =>
-      _fromAndroid('tap', _tapMap(tap), (reply) {
-        // Android keeps the tap when the package refuses it because nothing
-        // listens (an error) or Flutter dropped it (no reply).
-        try {
-          if (reply != null) {
-            _channel.codec.decodeEnvelope(reply);
-            return;
-          }
-        } on PlatformException {
-          // Refused.
+  Future<void> emitTap(PushTap tap) {
+    final forgets = _forgets;
+    return _fromAndroid('tap', _tapMap(tap), (reply) {
+      // Android keeps the tap when the package refuses it because nothing
+      // listens (an error) or Flutter dropped it (no reply), unless
+      // stop(forgetDevice: true) came in between: the previous user's tap.
+      try {
+        if (reply != null) {
+          _channel.codec.decodeEnvelope(reply);
+          return;
         }
-        launchTap = tap;
-      });
+      } on PlatformException {
+        // Refused.
+      }
+      if (_forgets == forgets) launchTap = tap;
+    });
+  }
+
+  // How many times stop(forgetDevice: true) ran.
+  int _forgets = 0;
 
   Future<void> _fromAndroid(
     String method,
@@ -134,7 +146,8 @@ class FakeSupabaseRealtimePush {
   }
 
   // The package's answer to the message Flutter holds, if any. On a phone it
-  // reaches Android before the call that made the package set its handler.
+  // reaches Android after the call that made the package set its handler, and
+  // before that call's answer reaches the package.
   Future<void>? _held;
 
   // The maps of doc/contract.md §6, where `data` is a JSON string.
@@ -158,8 +171,12 @@ class FakeSupabaseRealtimePush {
   };
 
   Future<Object?> _answer(MethodCall call) async {
+    final answer = _reply(call);
     await _held;
-    _held = null;
+    return answer;
+  }
+
+  Object? _reply(MethodCall call) {
     calls.add(call);
     switch (call.method) {
       case 'device':
@@ -174,7 +191,10 @@ class FakeSupabaseRealtimePush {
             ? PushStatus.unregistered
             : PushStatus.stopped;
         lastSnapshot = null;
-        if (forget) launchTap = null;
+        if (forget) {
+          launchTap = null;
+          _forgets++;
+        }
       case 'status':
         return status.name;
       case 'lastError':

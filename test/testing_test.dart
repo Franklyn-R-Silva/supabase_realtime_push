@@ -27,9 +27,9 @@ void main() {
       await push.emitTap(const PushTap(id: 'chat:1'));
       expect(push.launchTap, isNull);
 
-      // Nothing listens to taps: refused, so it waits for launchTap.
-      await SupabaseRealtimePush.status();
-
+      // As on a phone, the call reaches Android before the package refuses the
+      // tap nothing listens to, which then waits for the next launchTap.
+      expect(await SupabaseRealtimePush.launchTap(), isNull);
       expect((await SupabaseRealtimePush.launchTap())?.id, 'chat:1');
     },
   );
