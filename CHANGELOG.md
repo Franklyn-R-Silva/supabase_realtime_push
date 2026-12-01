@@ -5,6 +5,9 @@
 - Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
   (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
   when this package is the wrong choice. Linked from README "Who it is for".
+- A reply that fails no longer drops "Mark as read" from the "Not sent"
+  repost. The action stayed missing until the notification's revision
+  changed.
 - Notifications that expire on the phone: a snapshot entry's optional
   `"expiresAt"` (milliseconds since the epoch) is posted with a timeout, so
   Android removes it then without waiting for a snapshot, even offline
