@@ -759,7 +759,13 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
 ## Troubleshooting
 
-The service logs under one tag, never the secret or what a notification says:
+Call `SupabaseRealtimePush.lastError()` first. `status()` says `running` while
+the service is turned on, working or not; `lastError()` returns its latest
+failure and when it happened, the same reason as the log below, or `null` once
+a snapshot works. Show it on a support screen, say.
+
+For more, the service logs under one tag, never the secret or what a
+notification says:
 
 ```bash
 adb logcat -s SupabaseRealtimePush

@@ -286,6 +286,22 @@ void main() {
     }
   });
 
+  test('lastError reads the reason and its time, null when none', () async {
+    reply = (_) => {
+      'reason': 'snapshot failed: HTTP 404 (PGRST202)',
+      'at': 1767225600000,
+    };
+
+    final error = await SupabaseRealtimePush.lastError();
+
+    expect(calls.single.method, 'lastError');
+    expect(error?.reason, 'snapshot failed: HTTP 404 (PGRST202)');
+    expect(error?.at, DateTime.fromMillisecondsSinceEpoch(1767225600000));
+
+    reply = (_) => null;
+    expect(await SupabaseRealtimePush.lastError(), isNull);
+  });
+
   test(
     'battery and permission answer false when the platform says nothing',
     () async {
@@ -381,6 +397,7 @@ void main() {
     expect(SupabaseRealtimePush.isSupported, isFalse);
     await SupabaseRealtimePush.stop();
     expect(await SupabaseRealtimePush.status(), PushStatus.stopped);
+    expect(await SupabaseRealtimePush.lastError(), isNull);
     expect(
       await SupabaseRealtimePush.isIgnoringBatteryOptimizations(),
       isFalse,
