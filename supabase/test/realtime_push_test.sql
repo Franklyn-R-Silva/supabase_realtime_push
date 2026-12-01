@@ -846,7 +846,7 @@ begin
 end
 $$;
 
-\echo '== the README''s trim deletes old read and expired rows, but not those hiding an older unread row, and wakes nobody'
+\echo '== the README''s trim deletes old read and expired rows, a key''s whole run of expired ones at once, but not those hiding an older unread row, and wakes nobody'
 do $$
 declare
   v_before jsonb;
@@ -855,6 +855,10 @@ begin
   perform test.act_as('service_role');
   perform public.realtime_push_send(md5('alice')::uuid, 'old', 'Read long ago');
   perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Your code', p_expires_at => now() - interval '31 days');
+  -- Signed in three times, never read: each code hides the one before.
+  perform public.realtime_push_send(md5('alice')::uuid, 'login-code', 'Code 1', p_expires_at => now() - interval '33 days');
+  perform public.realtime_push_send(md5('alice')::uuid, 'login-code', 'Code 2', p_expires_at => now() - interval '32 days');
+  perform public.realtime_push_send(md5('alice')::uuid, 'login-code', 'Code 3', p_expires_at => now() - interval '31 days');
   perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Being prepared');
   perform public.realtime_push_send(md5('alice')::uuid, 'order', 'Driver arriving',
                                     p_expires_at => now() - interval '31 days');
@@ -870,14 +874,18 @@ begin
   -- Verbatim from README.md, "5. Send a notification": keep the two in sync.
   delete from public.realtime_push_notifications n
    where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
-     -- Not while it hides an older unread row of its key, which would come back.
+     -- Not while it hides an older unread row of its key that has not expired,
+     -- which would come back. An expired one never shows, hidden or not.
      and not exists (select 1 from public.realtime_push_notifications o
                       where o.user_id = n.user_id and o.key = n.key
-                        and o.id < n.id and o.read_at is null);
+                        and o.id < n.id and o.read_at is null
+                        and (o.expires_at is null or o.expires_at > now()));
 
   assert (select array_agg(title order by id) from public.realtime_push_notifications)
          = array['Being prepared', 'Driver arriving', 'Dentist at 9:00', 'Moved to 10:30', 'Ana'],
-         'the old read row and the old expired one go; the ones hiding Being prepared and Dentist at 9:00 stay';
+         'the old read row and the old expired ones go; the ones hiding Being prepared and Dentist at 9:00 stay';
+  assert not exists (select 1 from public.realtime_push_notifications where key = 'login-code'),
+         'every old expired login-code goes in one run, not only the oldest';
   assert public.realtime_push_snapshot_for(md5('alice')::uuid) = v_before, 'the snapshot is the same';
   assert not exists (select 1 from realtime.sent), 'and nobody is signalled';
 end
