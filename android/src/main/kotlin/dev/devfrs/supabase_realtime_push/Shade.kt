@@ -98,15 +98,18 @@ internal open class Shade(private val context: Context) {
     private val store = Store(context)
 
     /**
-     * Updating an existing channel only changes its name; sound and importance stay the user's. A channel
-     * dropped from `channels` is deleted; listing it again brings it back with the user's settings.
+     * Updating an existing channel changes its name; Android keeps its sound and importance, and only lowers
+     * the importance of a channel the user never changed. A channel dropped from `channels` is deleted;
+     * listing it again brings it back with the user's settings.
      */
     fun createChannels(config: Config?) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        fun messages(id: String, name: String) =
-            NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH).apply { enableVibration(true) }
+        fun messages(id: String, name: String, importance: Int = NotificationManager.IMPORTANCE_HIGH) =
+            NotificationChannel(id, name, importance).apply { enableVibration(true) }
         manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: context.getString(R.string.supabase_realtime_push_channel)))
-        config?.channels?.forEach { (id, name) -> manager.createNotificationChannel(messages(channelId(id), name)) }
+        config?.channels?.forEach { (id, name) ->
+            manager.createNotificationChannel(messages(channelId(id), name, config.channelImportance[id] ?: NotificationManager.IMPORTANCE_HIGH))
+        }
         if (config != null) {
             manager.notificationChannels
                 .filter { it.id.startsWith("$MESSAGES_CHANNEL.") && it.id.removePrefix("$MESSAGES_CHANNEL.") !in config.channels }
@@ -254,14 +257,22 @@ internal open class Shade(private val context: Context) {
 
     private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?): Notification {
         val n = post.notification
-        val channel = n.channel?.takeIf { it in config.channels }?.let(::channelId) ?: MESSAGES_CHANNEL
-        val builder = NotificationCompat.Builder(context, channel)
+        val declared = n.channel?.takeIf { it in config.channels }
+        val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
+        val builder = NotificationCompat.Builder(context, declared?.let(::channelId) ?: MESSAGES_CHANNEL)
             .setSmallIcon(smallIcon(config))
             .setLargeIcon(LargeIcons.get(n.largeIcon))
             .setContentTitle(n.title)
             .setContentText(n.body)
             .setStyle(n.body?.let { NotificationCompat.BigTextStyle().bigText(it) })
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            // Before Android 8 the priority stands in for the channel's importance.
+            .setPriority(
+                when (importance) {
+                    NotificationManager.IMPORTANCE_LOW -> NotificationCompat.PRIORITY_LOW
+                    NotificationManager.IMPORTANCE_DEFAULT -> NotificationCompat.PRIORITY_DEFAULT
+                    else -> NotificationCompat.PRIORITY_HIGH
+                },
+            )
             // Android sorts the shade by `when`: entries with a time follow it, not the snapshot's order.
             .setWhen(n.time ?: `when`)
             .setShowWhen(n.time != null)
@@ -275,7 +286,7 @@ internal open class Shade(private val context: Context) {
             .setOnlyAlertOnce(!post.alert)
             .setSilent(!post.alert)
         // Before Android 8 the notification, not the channel, carries sound and vibration.
-        if (post.alert) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+        if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
         if (n.reply) builder.addAction(replyAction(n))
         if (n.markRead) builder.addAction(readAction(n))

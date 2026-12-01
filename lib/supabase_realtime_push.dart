@@ -87,6 +87,35 @@ class PushTap {
   String toString() => 'PushTap(id: $id, data: $data)';
 }
 
+/// How a notification channel interrupts the user.
+enum PushImportance {
+  /// Sound, vibration and a heads-up banner over the screen (Android's
+  /// `IMPORTANCE_HIGH`). What every channel gets unless it says otherwise.
+  high,
+
+  /// Sound and vibration, without the heads-up banner (`IMPORTANCE_DEFAULT`).
+  medium,
+
+  /// No sound or vibration: the notification only shows in the shade
+  /// (`IMPORTANCE_LOW`).
+  low,
+}
+
+/// A channel in [SupabaseRealtimePush.start]'s `channels` with more than a
+/// name: `PushChannel('Offers', importance: PushImportance.low)`.
+@immutable
+class PushChannel {
+  /// Creates a channel.
+  const PushChannel(this.name, {this.importance = PushImportance.high});
+
+  /// The name users see in settings.
+  final String name;
+
+  /// How its notifications interrupt. Android keeps it once the channel
+  /// exists: to change it later, use a new channel id.
+  final PushImportance importance;
+}
+
 /// The service's latest failure, from [SupabaseRealtimePush.lastError].
 @immutable
 class PushError {
@@ -208,7 +237,8 @@ abstract final class SupabaseRealtimePush {
   /// - [channels]: more notification channels, id to the name users see in
   ///   settings, so they can mute one kind (offers, say) and keep another. A
   ///   snapshot entry with `"channel": "<id>"` posts to that channel; any
-  ///   other goes to [channelName].
+  ///   other goes to [channelName]. A value is a name, or a [PushChannel] for
+  ///   a quieter one; anything else throws an [ArgumentError].
   /// - [foregroundService]: with `false`, Android never shows the "connected"
   ///   notification. Without the battery exemption the connection is then
   ///   held only while the app is open, and with it closed a periodic check
@@ -226,7 +256,8 @@ abstract final class SupabaseRealtimePush {
     String? connectedTitle,
     String? connectedText,
     String? smallIcon,
-    Map<String, String> channels = const {},
+    // String or PushChannel: a second parameter would split one channel in two.
+    Map<String, Object> channels = const {},
     bool foregroundService = true,
     bool allowCleartext = false,
   }) async {
@@ -268,14 +299,27 @@ abstract final class SupabaseRealtimePush {
         'must be a plain SQL function name',
       );
     }
+    final names = <String, String>{};
+    final importance = <String, String>{};
     for (final MapEntry(:key, :value) in channels.entries) {
-      if (key.trim().isEmpty || value.trim().isEmpty) {
+      final name = switch (value) {
+        String text => text,
+        PushChannel channel => channel.name,
+        _ => throw ArgumentError.value(
+          channels,
+          'channels',
+          'values must be a String or a PushChannel',
+        ),
+      };
+      if (key.trim().isEmpty || name.trim().isEmpty) {
         throw ArgumentError.value(
           channels,
           'channels',
           'ids and names must not be empty',
         );
       }
+      names[key] = name;
+      if (value is PushChannel) importance[key] = value.importance.name;
     }
     if (!isSupported) return;
     await _channel.invokeMethod<void>('start', {
@@ -286,7 +330,8 @@ abstract final class SupabaseRealtimePush {
       'connectedTitle': connectedTitle,
       'connectedText': connectedText,
       'smallIcon': smallIcon,
-      'channels': channels,
+      'channels': names,
+      'channelImportance': importance,
       'foregroundService': foregroundService,
       'allowCleartext': allowCleartext,
     });

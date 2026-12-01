@@ -20,6 +20,8 @@ internal data class Config(
     val smallIcon: String?,
     /** Extra message channels, id to the name users see in settings. */
     val channels: Map<String, String> = emptyMap(),
+    /** A [channels] id to its `NotificationManager.IMPORTANCE_*`; a missing id is high. */
+    val channelImportance: Map<String, Int> = emptyMap(),
     /** False: never the "connected" notification; without the exemption the service then runs only while the app is open. */
     val foregroundService: Boolean = true,
 )
@@ -90,6 +92,7 @@ internal class Store(context: Context) {
                 connectedText = prefs.getString("connectedText", null),
                 smallIcon = prefs.getString("smallIcon", null),
                 channels = readMap("channels") { json, id -> json.optString(id) },
+                channelImportance = readMap("channelImportance") { json, id -> json.optInt(id) },
                 foregroundService = prefs.getBoolean("foregroundService", true),
             )
         }
@@ -104,6 +107,7 @@ internal class Store(context: Context) {
                 .putString("connectedText", value?.connectedText)
                 .putString("smallIcon", value?.smallIcon)
                 .putString("channels", value?.channels?.let { JSONObject(it).toString() })
+                .putString("channelImportance", value?.channelImportance?.let { JSONObject(it).toString() })
                 .putBoolean("foregroundService", value?.foregroundService ?: true)
                 .commit()
         }
