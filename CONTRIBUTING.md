@@ -53,7 +53,7 @@ running, it checks that:
 - a `realtime_push_send` from `psql`, sent once the service has joined, shows
   and reaches Dart with the title, body and data SQL wrote; marked read, it
   leaves the shade; both again with the app in the background;
-- `p_expires_at` 20 s ahead: shown, still there 12 s later, then gone at
+- `p_expires_at` 30 s ahead: shown, still there 12 s later, then gone at
   expiry with no send;
 - `p_send_at` 30 s ahead: not shown before, shown after
   `realtime_push_signal_due()`;

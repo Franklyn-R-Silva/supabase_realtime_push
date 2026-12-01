@@ -354,7 +354,7 @@ no second Realtime connection.
 | `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
-| `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row that is due and has not expired, signals the owners, once per statement: trimming read or expired rows wakes nobody, and neither does inserting or deleting rows whose `send_at` is still ahead |
+| `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row that is due and has not expired, signals the owners, once per statement. So does deleting a due row, read or expired, while an older unread row of its key that has not expired is left, since it may have hidden that row, which comes back. The README's trim keeps those, so trimming read or expired rows wakes nobody, and neither does inserting or deleting rows whose `send_at` is still ahead |
 | `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires, a null `p_send_at` is due now. Same `p_key` = same notification |
 | `realtime_push_send_many(p_users uuid[], p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | `realtime_push_send` to every listed user in one `insert ... select`, so the trigger runs once and signals each device once; returns the row ids. A user listed twice gets one row; a null user, and a null or empty `p_users`, add nothing. Every signal leaves at commit: keeping under Realtime's messages per second (README "Limits") is the caller's job, by sending in chunks, each its own transaction and, with `p_send_at`, due a minute or more after the last: `realtime_push_signal_due()` signals a whole minute at one commit |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key that are due |
@@ -369,12 +369,23 @@ has one notification per `key`: its newest row that is due, if unread, with
 `'infinity'`; `'-infinity'` has expired). Newest is by id, so `revision`
 only grows: a row of the same key sent while a scheduled one waits replaces
 it for good, even once read. A key whose newest due row was read or has
-expired is left out: an older row of it does not come back, and a row that
-expires before it is due is never shown. Newest first, at most 20; `badge`
-counts the unread rows that are due and have not expired of the keys left,
-newer than the key's newest read row. It sets
+expired is left out, and a row that expires before it is due is never
+shown. An older row of an expired key does not come back; one of a read key
+only as below. Newest first, at most 20; `badge` counts the unread rows that
+are due, have not expired and are not left out as below, of the keys left,
+except a scheduled row that a newer row of its key replaced while it waited:
+it was never shown. It sets
 `markRead` and never sets `reply`, `actions`, `channel`, `largeIcon`, `image`
 or `lockScreen`.
+
+Precisely: an unread row is left out for good once a newer row of its key
+was read before the row was due. The read functions read every due row of
+the key, so the only older rows a read leaves unread are those not due yet
+and one whose transaction was still open at the read and committed after it.
+The read could not see that one, so it is listed and counted once committed,
+at its lower `revision`: a phone that showed the newer one does not ring for
+it, and leaves it out of the shade if the user swiped, tapped or marked that
+one read there (section 4).
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.

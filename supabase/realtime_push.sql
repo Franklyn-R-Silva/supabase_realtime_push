@@ -363,7 +363,9 @@ $$;
 -- The default reads the inbox: one notification per key (its newest row that
 -- is due; a key whose newest due row was read or expired is gone), newest
 -- first, at most 20; badge = the unexpired unread rows of the keys left,
--- newer than any read one; more = the keys past those 20. Created only when
+-- not hidden by a newer row read before they were due, nor a scheduled row
+-- that a newer row of its key replaced while it waited; more = the keys past
+-- those 20. Created only when
 -- missing, so a version you wrote survives running this file again.
 do $do$
 begin
@@ -381,11 +383,13 @@ begin
            and n.read_at is null
            -- Not due yet: not sent, so the row it will replace stays until then.
            and (n.send_at is null or n.send_at <= now())
-           -- Replaced for good by a newer row of its key that was read: a reminder
-           -- that waited must not come back once due.
+           -- Replaced for good by a newer row of its key read before it was due: a
+           -- reminder that waited must not come back once due. A row that was due
+           -- then and is still unread was not seen by that read (its transaction
+           -- committed after it), so it stays.
            and not exists (select 1 from public.realtime_push_notifications r
                             where r.user_id = p_user and r.key = n.key and r.id > n.id
-                              and r.read_at is not null)
+                              and r.read_at is not null and r.read_at < n.send_at)
       ),
       newest as (
         select distinct on (u.key) u.*
@@ -402,7 +406,13 @@ begin
       select jsonb_build_object(
         'badge', (select count(*) from unread u
                    where u.key in (select l.key from live l)
-                     and (u.expires_at is null or u.expires_at > now())),
+                     and (u.expires_at is null or u.expires_at > now())
+                     -- Nor a scheduled row whose key had a newer row due by its send_at: it was
+                     -- never shown. A newer read row hid it already, so unread ones (indexed) suffice.
+                     and not exists (select 1 from public.realtime_push_notifications r
+                                      where r.user_id = p_user and r.key = u.key and r.id > u.id
+                                        and r.read_at is null
+                                        and greatest(r.created_at, r.send_at) <= u.send_at)),
         'more', greatest((select count(*) from live) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
@@ -739,10 +749,11 @@ $$;
 
 -- One signal per statement, not per row: marking ten rows read sends one.
 -- Inserts and updates can change the snapshot, and so can deleting an unread
--- row that is due and has not expired. Deleting a row read, expired or not
--- due yet does not (the README's trim keeps one that hides an older unread
--- row of its key that has not expired), so a nightly trim of the inbox wakes
--- no phone.
+-- row that is due and has not expired, or a due one, read or expired, while
+-- an older unread row of its key that has not expired is left: it may have
+-- hidden that row, which comes back. Deleting any other row does not, and the
+-- README's trim keeps the ones that hide, so a nightly trim of the inbox
+-- wakes no phone.
 -- Neither does inserting rows not due yet: realtime_push_signal_due signals
 -- them then.
 create or replace function public.realtime_push_notifications_changed()
@@ -751,7 +762,25 @@ language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  v_uncovered uuid[];
 begin
+  -- Planned for each delete by execute: a cached plan keeps the size of the
+  -- first delete, then probes a big trim row by row, or scans every unread
+  -- row for a one-row delete.
+  if tg_op = 'DELETE' then
+    execute $q$
+      select array(
+        select distinct c.user_id from changed c
+         where (c.send_at is null or c.send_at <= now())
+           and exists (select 1 from public.realtime_push_notifications o
+                        where o.user_id = c.user_id and o.key = c.key and o.id < c.id
+                          and o.read_at is null
+                          and (o.send_at is null or o.send_at <= now())
+                          and (o.expires_at is null or o.expires_at > now())))
+    $q$ into v_uncovered;
+  end if;
+  -- A user in both arrays is still signalled once.
   perform public.realtime_push_signal(array(
     select distinct c.user_id from changed c
      where case tg_op
@@ -761,7 +790,7 @@ begin
              when 'INSERT' then c.send_at is null or c.send_at <= now()
              else true
            end
-  ));
+  ) || v_uncovered);
   return null;
 end;
 $$;
