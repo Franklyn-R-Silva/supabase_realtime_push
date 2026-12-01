@@ -424,7 +424,7 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
         is SnapshotResult.Ok -> {
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
             // An https icon never redirects to http.
-            LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize)
+            LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize, shade.shownImages())
             shade.apply(result.snapshot, config)
             LastSnapshot.applied(result.snapshot, store)
             store.clearError()

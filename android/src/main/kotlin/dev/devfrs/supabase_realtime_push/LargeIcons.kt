@@ -13,14 +13,14 @@ import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /**
- * The pictures beside notification text (`largeIcon`), downloaded before the shade takes its
- * lock: a download under it would hold up a swipe on the main thread.
+ * The pictures beside notification text (`largeIcon`) and under it (`image`), downloaded before
+ * the shade takes its lock: a download under it would hold up a swipe on the main thread.
  */
 internal object LargeIcons {
-    /** Bigger downloads are skipped: an avatar is a few kilobytes. */
+    /** Bigger downloads are skipped: an avatar is a few kilobytes, a photo a few hundred. */
     private const val MAX_DOWNLOAD = 1L shl 20
 
-    /** For all of a snapshot's icons together: a down image host delays the shade by this much, not per icon. */
+    /** For all of a snapshot's pictures together: a down image host delays the shade by this much, not per picture. */
     private const val BUDGET_MS = 5_000L
 
     /**
@@ -41,19 +41,45 @@ internal object LargeIcons {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount
     }
 
+    /**
+     * The longest side of an `image`, about a phone's width: at most 4 MB decoded (a square; 2 MB for a
+     * 2:1 picture), and under 16 MB while decoding, whatever size the file claims. A bitmap reaches the
+     * system in shared memory, not the binder's 1 MB buffer, and Android 9+ scales a big picture down
+     * to its own maximum anyway.
+     */
+    private const val IMAGE_PX = 1024
+
+    /**
+     * By bitmap bytes: four 1024 x 512 pictures. Only from a download to its first post: once shown, a
+     * picture stays in its notification, and a repost takes it from there ([Shade]).
+     * shortcut: a snapshot that brings more new pictures than fit posts the first ones without, and the next snapshot downloads them again.
+     */
+    private val images = object : LruCache<String, Bitmap>(8 shl 20) {
+        override fun sizeOf(key: String, value: Bitmap) = value.byteCount
+    }
+
     fun get(url: String?): Bitmap? = url?.let { cache.get(it) }
 
-    /** Blocking, off the main thread: fetches what [notifications] need and the cache lacks. */
-    fun prefetch(client: OkHttpClient, notifications: List<SnapshotNotification>, sizePx: Int) {
+    fun image(url: String?): Bitmap? = url?.let { images.get(it) }
+
+    /**
+     * Blocking, off the main thread: fetches what [notifications] need and the caches lack, icons
+     * first. [shown] is the image each shown notification already has the picture of, by id ([Shade.shownImages]).
+     */
+    fun prefetch(client: OkHttpClient, notifications: List<SnapshotNotification>, sizePx: Int, shown: Map<String, String> = emptyMap()) {
         val deadline = SystemClock.elapsedRealtime() + BUDGET_MS
-        for (url in notifications.mapNotNull { it.largeIcon }.distinct()) {
-            if (cache.get(url) != null) continue
-            if (failed.get(url)?.let { SystemClock.elapsedRealtime() - it < RETRY_MS } == true) continue
-            val left = deadline - SystemClock.elapsedRealtime()
-            if (left <= 0) break
-            val icon = download(client, url, left)?.let { decodeIcon(it, sizePx) }
-            if (icon != null) cache.put(url, icon) else failed.put(url, SystemClock.elapsedRealtime())
+        fun fetch(urls: List<String>, into: LruCache<String, Bitmap>, px: Int) {
+            for (url in urls.distinct()) {
+                if (into.get(url) != null) continue
+                if (failed.get(url)?.let { SystemClock.elapsedRealtime() - it < RETRY_MS } == true) continue
+                val left = deadline - SystemClock.elapsedRealtime()
+                if (left <= 0) return
+                val picture = download(client, url, left)?.let { decodeIcon(it, px) }
+                if (picture != null) into.put(url, picture) else failed.put(url, SystemClock.elapsedRealtime())
+            }
         }
+        fetch(notifications.mapNotNull { it.largeIcon }, cache, sizePx)
+        fetch(notifications.mapNotNull { n -> n.image?.takeIf { shown[n.id] != it } }, images, IMAGE_PX)
     }
 
     private fun download(client: OkHttpClient, url: String, timeoutMs: Long): ByteArray? = try {
@@ -61,15 +87,15 @@ internal object LargeIcons {
         call.execute().use { response ->
             val source = response.body?.source()
             when {
-                !response.isSuccessful || source == null -> null.also { Log.w(TAG, "large icon failed: HTTP ${response.code}") }
+                !response.isSuccessful || source == null -> null.also { Log.w(TAG, "picture failed: HTTP ${response.code}") }
                 // request() is true only when more than the limit is there.
-                source.request(MAX_DOWNLOAD + 1) -> null.also { Log.w(TAG, "large icon skipped: over 1 MB") }
+                source.request(MAX_DOWNLOAD + 1) -> null.also { Log.w(TAG, "picture skipped: over 1 MB") }
                 else -> source.buffer.readByteArray()
             }
         }
     } catch (e: Exception) {
         // Never the URL: it can name the sender.
-        Log.w(TAG, "large icon failed: ${e.javaClass.simpleName}")
+        Log.w(TAG, "picture failed: ${e.javaClass.simpleName}")
         null
     }
 }

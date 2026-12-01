@@ -2,6 +2,11 @@
 
 ## 0.2.0 - Unreleased
 
+- A big picture under the text: a snapshot entry's `"image"` (`https://` only,
+  like `largeIcon`) shows when the notification is expanded, with the body as
+  its caption. It is downloaded in the same 5 seconds, scaled to 1024 px, and
+  until it arrives the notification shows its full text. Once shown, a repost
+  keeps the picture without downloading it again. The inbox does not set it.
 - Device health: the service reports whether the phone is exempt from
   battery optimization, whether its notifications or a channel are off,
   `foregroundService`, the Android SDK level and the app's version to the new

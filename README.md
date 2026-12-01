@@ -718,7 +718,8 @@ await SupabaseRealtimePush.start(
 
 ```sql
 'channel', 'offers',
-'largeIcon', 'https://<ref>.supabase.co/storage/v1/object/public/avatars/' || c.sender_id || '.png'
+'largeIcon', 'https://<ref>.supabase.co/storage/v1/object/public/avatars/' || c.sender_id || '.png',
+'image', 'https://<ref>.supabase.co/storage/v1/object/public/chat-photos/' || c.photo_path
 ```
 
 - A notification without `channel`, or with one `start` did not declare, goes
@@ -731,19 +732,25 @@ await SupabaseRealtimePush.start(
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
   shows without it.
-- Build `largeIcon` only from storage you control, such as your project's
-  Supabase Storage, never from a URL a user typed (a profile's `avatar_url`).
-  The phone downloads it with the app closed, so the owner of that server
-  learns each recipient's IP address and when the notification arrived, and
-  a URL to a private address makes the phone send requests inside its own
-  network. The device skips a host that is a private, loopback or link-local
-  IP address.
+- `image` is a bigger picture under the text, shown when the notification is
+  expanded, such as a product photo or a delivery map, with the body as its
+  caption: `https://` only, at most 1 MB, within the same 5 seconds, and
+  scaled to 1024 px on its longest side. Until it arrives the notification
+  shows its full body text instead, then gets the picture quietly. A
+  `"redacted"` notification's lock screen version never shows it.
+- Build `largeIcon` and `image` only from storage you control, such as your
+  project's Supabase Storage, never from a URL a user typed (a profile's
+  `avatar_url`). The phone downloads them with the app closed, so the owner
+  of that server learns each recipient's IP address and when the notification
+  arrived, and a URL to a private address makes the phone send requests
+  inside its own network. The device skips a host that is a private, loopback
+  or link-local IP address.
 - Android keeps a channel's sound and importance as the user set them, and
   the importance it was created with: raising it later does nothing, and
   lowering it works only until the user changes that channel's settings. To
   change it, give the channel a new id. A channel you stop declaring stays in
   the app's settings until a reinstall.
-- The ready-made inbox sets neither.
+- The ready-made inbox sets none of them.
 
 ## The screen the user is looking at
 

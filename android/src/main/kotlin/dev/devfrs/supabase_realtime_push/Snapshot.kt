@@ -33,6 +33,8 @@ internal data class SnapshotNotification(
     val publicTitle: String? = null,
     /** When it stops being true, in milliseconds since the epoch on the server's clock. */
     val expiresAt: Long? = null,
+    /** An https URL of a picture shown under the text when the notification is expanded. */
+    val image: String? = null,
 )
 
 /**
@@ -101,15 +103,19 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         data = json.optJSONObject("data")?.toString(),
         reply = json.opt("reply") as? Boolean ?: false,
         channel = json.opt("channel") as? String,
-        largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) },
+        largeIcon = pictureUrl(json.opt("largeIcon")),
         time = (json.opt("time") as? Number)?.toLong(),
         markRead = json.opt("markRead") as? Boolean ?: false,
         // Any other value (a typo, a newer contract's) errs on the private side: off the lock screen, still in the shade.
         lockScreen = if (json.isNull("lockScreen")) null else if (json.opt("lockScreen") == "redacted") "redacted" else "hidden",
         publicTitle = json.opt("publicTitle") as? String,
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
+        image = pictureUrl(json.opt("image")),
     )
 }
+
+/** [value] if it is an https URL whose host is not a private IP literal: the phone downloads it with the app closed. */
+private fun pictureUrl(value: Any?): String? = (value as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) }
 
 private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
