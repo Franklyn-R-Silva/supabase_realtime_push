@@ -108,6 +108,12 @@
   returns null. Run the script again to get it.
 - README: a `pg_cron` job that deletes devices unseen for 90 days, which
   nothing else cleans up for users who never register again.
+- Security: a `largeIcon` whose host is a private, loopback or link-local IP
+  address is ignored, like a non-https one, so a snapshot cannot make the
+  phone send requests inside the network it is on. The README now says to
+  build `largeIcon` only from storage you control, never from a URL a user
+  typed, which lets its owner see when and from where each recipient got
+  the notification.
 - Security: `start` refuses a secret key (`sb_secret_…`) or a `service_role`
   JWT as `publishableKey`, with an `ArgumentError` (`bad_arguments` on the
   Android side). Such a key bypasses RLS, and it was shipped in the APK,

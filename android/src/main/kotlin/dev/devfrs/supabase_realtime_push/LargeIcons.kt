@@ -5,8 +5,11 @@ import android.graphics.BitmapFactory
 import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /**
@@ -90,4 +93,25 @@ internal fun decodeIcon(bytes: ByteArray, sizePx: Int): Bitmap? {
     val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
     val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
     return Bitmap.createScaledBitmap(bitmap, width, height, true)
+}
+
+/**
+ * Whether [url]'s host is an IP literal in a private, loopback or link-local range: the phone would
+ * send a request inside the network it is on.
+ * shortcut: literals only, never a DNS lookup, so a name that resolves to such an address passes; check the resolved address in a custom Dns if that matters.
+ */
+internal fun isPrivateIpHost(url: String): Boolean {
+    // OkHttp's own parse: the host it would connect to, an IPv4-mapped IPv6 one already as IPv4.
+    val host = url.toHttpUrlOrNull()?.host ?: return false
+    val parts = host.split('.')
+    // Android reads only a plain a.b.c.d (no leading zeros) as an IPv4 literal; anything else is a name.
+    val ipv4 = parts.size == 4 && parts.all { part -> part.toIntOrNull()?.let { it in 0..255 && it.toString() == part } == true }
+    val address = when {
+        ipv4 -> InetAddress.getByAddress(parts.map { it.toInt().toByte() }.toByteArray())
+        ':' in host -> InetAddress.getByName(host)
+        else -> return false
+    }
+    return address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress || address.isAnyLocalAddress ||
+        // fc00::/7, IPv6's private range, which InetAddress has no check for.
+        (address is Inet6Address && (address.address[0].toInt() and 0xfe) == 0xfc)
 }
