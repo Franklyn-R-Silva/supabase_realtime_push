@@ -363,7 +363,8 @@ $$;
 -- The default reads the inbox: one notification per key (its newest row that
 -- is due; a key whose newest due row was read or expired is gone), newest
 -- first, at most 20; badge = the unexpired unread rows of the keys left,
--- newer than any read one; more = the keys past those 20. Created only when
+-- newer than any read one, except a scheduled row that a newer row of its key
+-- replaced while it waited; more = the keys past those 20. Created only when
 -- missing, so a version you wrote survives running this file again.
 do $do$
 begin
