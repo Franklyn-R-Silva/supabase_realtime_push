@@ -64,6 +64,7 @@ private const val MAX_DATA = 4096
  * `null` for a JSON `null` body. Entries missing a required field are skipped, unknown
  * fields are ignored, and anything that is not a JSON object throws. An entry whose `data`
  * is over [MAX_DATA] bytes is dropped, calling [onDropped]; only the first [MAX_NOTIFICATIONS] are kept.
+ * realtime_push_check in supabase/realtime_push.sql mirrors this and [parseNotification]: change them together.
  */
 internal fun parseSnapshot(text: String, onDropped: () -> Unit = {}): Snapshot? {
     val trimmed = text.trim()
