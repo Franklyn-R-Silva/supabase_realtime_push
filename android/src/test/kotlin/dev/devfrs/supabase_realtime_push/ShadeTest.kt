@@ -171,6 +171,48 @@ internal class ShadeTest {
     }
 
     @Test
+    fun theReplyIntentCarriesEveryFieldOfTheEntry() {
+        // Every field set, so a field the intent forgets fails here instead of vanishing from "Not sent".
+        val offset = 5_000L
+        val chat = SnapshotNotification(
+            "chat", 7, "Ana", "Hi", false, """{"room":1}""", reply = true, channel = "chats",
+            largeIcon = "https://example.com/ana.png", time = 1_700_000_000_000, markRead = true,
+            lockScreen = "redacted", publicTitle = "New message", expiresAt = System.currentTimeMillis() + 3_600_000,
+        )
+        // apply leaves out an icon that is not downloaded yet.
+        LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat), clockOffset = offset), config)
+        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+
+        // The expiry comes back on the phone's clock, since replyFailed posts without the offset.
+        val replied = repliedTo(intent)!!
+        assertEquals(chat.copy(expiresAt = chat.expiresAt!! - offset), replied)
+
+        shade.replyFailed(replied, "on my way", config)
+        assertTrue(shown().getValue("chat").timeoutAfter > 0)
+    }
+
+    @Test
+    fun aReplyThatFailsAfterTheExpiryRemovesTheNotification() {
+        // The server's clock is an hour ahead; the entry expires a minute from now.
+        val hour = 3_600_000L
+        val chat = SnapshotNotification("chat", 1, "Ana", "Code 4821", false, null, reply = true, expiresAt = System.currentTimeMillis() + hour + 60_000)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat), clockOffset = hour), config)
+        val replied = repliedTo(shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent)!!
+
+        // Shade reads the real clock (ShadowSystemClock does not reach it), so the expiry moves back instead.
+        // 30 s on: 30 s left on the phone's clock, the intent's. Against the server's, an hour ahead, it would look expired.
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 30_000), "on my way", config)
+        assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+
+        // 61 s on: expired, so it goes instead of alerting again.
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 61_000), "on my way", config)
+        assertNull(shown()["chat"])
+    }
+
+    @Test
     fun postsNothingOnceStopped() {
         store.status = Store.STOPPED
         Shade(context).apply(n("a"))

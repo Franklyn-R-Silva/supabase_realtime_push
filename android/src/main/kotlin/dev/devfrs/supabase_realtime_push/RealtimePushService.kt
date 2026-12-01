@@ -56,6 +56,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         /** Refusals in a row (HTTP 429, a refused join) after which a reconnect waits [WATCH_INTERVAL_MS]. */
         private const val REFUSALS_BEFORE_WAIT = 3
 
+        /** Retries of a failed snapshot read, after about 2, 4 and 8 s, before leaving it to the next signal or watch. */
+        private const val SNAPSHOT_RETRIES = 3
+
         /** Throws when Android refuses (Android 12+ from the background, for instance). */
         fun start(context: Context) {
             val intent = Intent(context, RealtimePushService::class.java)
@@ -111,7 +114,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "supabase_realtime_push:watch")
             wakeLock.acquire(WAKE_MS)
             try {
-                if (!readSnapshot(context, http, config, credentials, Shade(context), store)) cancelWatch(context)
+                if (readSnapshot(context, http, config, credentials, Shade(context), store) is SnapshotResult.Rejected) cancelWatch(context)
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
             }
@@ -141,6 +144,11 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     private var refusals = 0
     private var foreground = false
     private val reconnect = Runnable { connect() }
+
+    /** Snapshot retries scheduled since the last signal, join, watch or read that worked. */
+    @VisibleForTesting
+    internal var retries = 0
+    private val retry = Runnable { fetch() }
 
     // SCREEN_ON reaches only receivers registered in code, never the manifest.
     private val screenOn = object : BroadcastReceiver() {
@@ -322,11 +330,14 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 
     private fun interactive(): Boolean = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
+    /** The screen is off, or the long wait after refusals: only the watch reads the snapshot. */
+    private fun watchReads(): Boolean = !interactive() || refusals >= REFUSALS_BEFORE_WAIT
+
     // The watch: a wake-up every few minutes, even in Doze, without SCHEDULE_EXACT_ALARM.
 
     private fun watch() {
         when {
-            !interactive() || refusals >= REFUSALS_BEFORE_WAIT -> requestSnapshot()
+            watchReads() -> requestSnapshot()
             !socket.active -> reconnectNow()
             else -> {
                 socket.check()
@@ -338,49 +349,77 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 
     // Snapshot: signals and joins go through the funnel, one fetch running and one waiting.
 
+    /** A join, a signal or the watch: reads now, so a pending retry is moot. */
     private fun requestSnapshot() {
+        cancelRetry()
+        fetch()
+    }
+
+    private fun cancelRetry() {
+        handler.removeCallbacks(retry)
+        retries = 0
+    }
+
+    private fun fetch() {
         if (!funnel.request()) return
         try {
             fetcher.execute {
                 wakeLock.acquire(WAKE_MS)
+                var result: SnapshotResult? = null
                 try {
                     do {
                         // An escaped exception would crash the app and leave the funnel shut for good.
-                        try {
+                        result = try {
                             fetchOnce()
                         } catch (e: Exception) {
                             Log.w(TAG, "snapshot not applied: ${e.javaClass.simpleName}")
+                            null
                         }
                     } while (funnel.done())
                 } finally {
                     if (wakeLock.isHeld) wakeLock.release()
                 }
+                result?.let { handler.post { onRead(it) } }
             }
         } catch (e: Exception) {
             // The executor is shut down: the service is going away.
         }
     }
 
-    private fun fetchOnce() {
-        val c = config ?: return
-        val creds = credentials ?: return
-        if (stopped) return
-        if (!readSnapshot(this, http, c, creds, shade, store)) {
+    private fun fetchOnce(): SnapshotResult? {
+        val c = config ?: return null
+        val creds = credentials ?: return null
+        if (stopped) return null
+        val result = readSnapshot(this, http, c, creds, shade, store)
+        if (result is SnapshotResult.Rejected) {
             stopped = true
             stopSelf()
         }
+        return result
+    }
+
+    /** The last read of a fetch, on the handler: one that failed may be retried, without the wake lock meanwhile. */
+    @VisibleForTesting
+    internal fun onRead(result: SnapshotResult) {
+        if (result !is SnapshotResult.Failed) return cancelRetry()
+        // A read already running (a signal came meanwhile) decides instead.
+        if (!result.retry || retries >= SNAPSHOT_RETRIES || funnel.busy || watchReads()) return
+        val delay = Phoenix.snapshotRetryDelayMs(retries++)
+        Log.d(TAG, "retrying the snapshot in $delay ms")
+        handler.removeCallbacks(retry)
+        handler.postDelayed(retry, delay)
     }
 }
 
 /**
  * Reads the snapshot and makes the shade match it, then reports the phone's settings if they
- * changed. `false` when the server does not know the pair: the status is then `rejected` and the
- * shade empty. Blocking: off the main thread.
+ * changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
+ * `rejected` and the shade empty. `null` when the pair changed meanwhile. Blocking: off the main thread.
  */
-internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store): Boolean {
+internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store): SnapshotResult? {
     val result = fetchSnapshot(http, config, credentials)
     // Signed out, maybe in as someone else, while this was in flight: the answer is about a pair that is gone.
-    if (store.credentials() != credentials) return true
+    if (store.credentials() != credentials) return null
     when (result) {
         is SnapshotResult.Ok -> {
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
@@ -397,7 +436,6 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             store.status = Store.REJECTED
             shade.clear()
             LastSnapshot.clear()
-            return false
         }
         is SnapshotResult.Failed -> {
             val reason = "snapshot failed: ${result.reason}"
@@ -405,5 +443,5 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             store.saveError(reason)
         }
     }
-    return true
+    return result
 }

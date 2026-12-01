@@ -346,6 +346,63 @@ internal class ServiceTest {
         }
     }
 
+    private val retryable = SnapshotResult.Failed("HTTP 500 (57014)", retry = true)
+
+    private fun retryDelays() = ShadowLog.getLogsForTag(TAG).filter { it.msg.startsWith("retrying the snapshot in ") }.map { it.msg.split(" ")[4].toLong() }
+
+    /** Runs [block] on a service created with the screen on, and destroys it after. */
+    private fun withService(block: (RealtimePushService) -> Unit) {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        try {
+            block(controller.get())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun aRetryableFailureSchedulesOneRetryThatASuccessOrASignalCancels() = withService { service ->
+        service.onRead(retryable)
+        assertEquals(1, service.retries)
+        assertTrue(retryDelays().single() in 1_000L..3_000L)
+
+        service.onRead(SnapshotResult.Ok(Snapshot(null, emptyList())))
+        assertEquals(0, service.retries)
+
+        service.onRead(retryable)
+        assertEquals(1, service.retries)
+        // Last: it starts a read, and a read running leaves the next failure to it.
+        service.onChanged()
+        assertEquals(0, service.retries)
+    }
+
+    @Test
+    fun afterThreeRetriesItLeavesItToTheWatch() = withService { service ->
+        repeat(4) { service.onRead(retryable) }
+
+        val delays = retryDelays()
+        assertEquals(3, delays.size)
+        delays.zip(listOf(2_000L, 4_000L, 8_000L)).forEach { (delay, base) -> assertTrue(delay in base / 2..base * 3 / 2, "$delay") }
+    }
+
+    @Test
+    fun noRetryForAFailureARetryWillNotFixWithTheScreenOffOrDuringTheLongWait() = withService { service ->
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+        service.onRead(SnapshotResult.Failed("HTTP 404 (PGRST202)"))
+        service.onRead(SnapshotResult.Failed("JSONException"))
+
+        power.setIsInteractive(false)
+        service.onRead(retryable)
+
+        power.setIsInteractive(true)
+        repeat(3) { service.onDropped("socket failed HTTP 429: ProtocolException", 0L, refused = true) }
+        service.onRead(retryable)
+
+        assertEquals(emptyList<Long>(), retryDelays())
+        assertEquals(0, service.retries)
+    }
+
     @Test
     fun itFollowsNetworkChangesOnlyWhileAlive() {
         val connectivity = shadowOf(context.getSystemService(ConnectivityManager::class.java))

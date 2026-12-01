@@ -76,6 +76,15 @@ one, and the database needs no queue.
   Realtime accepts 100 joins per second by default
   (`TENANT_MAX_JOINS_PER_SECOND`), so a fleet that retries in lockstep gets
   most joins refused, wave after wave.
+- A snapshot read that fails with a network error, a timeout, HTTP 5xx
+  (`57014`, the statement timeout, included), 408 or 429 is retried while the
+  screen is on: up to 3 times, after about 2, 4 and 8 s, each multiplied by a
+  random factor between 0.5 and 1.5, since a send to the whole fleet makes
+  every screen-on device read in the same second. A signal, a join, the
+  watchdog's read or a read that works cancels a pending retry, and no wake
+  lock is held while it waits. Not retried, left to the next signal or the
+  watchdog: 401, 404, 406 and other 4xx, a body that is not a snapshot, and
+  any failure with the screen off or during the 5 min wait after refusals.
 
 The topic must be **public** (`private: false`). Projects that turned off
 public Realtime access cannot use this package.
@@ -179,8 +188,8 @@ notifications, stops itself and reports status `rejected`. A known pair never
 gets `null`: when `realtime_push_snapshot_for` returns `null`, the snapshot is
 `{"notifications": []}`.
 
-HTTP errors and timeouts (10 s) are retried on the next signal or reconnect;
-the shade is left as it was.
+HTTP errors and timeouts (10 s) leave the shade as it was. Some are retried
+within seconds (§2); the rest wait for the next signal, reconnect or watchdog.
 
 ## 4. Reconciling the shade
 
@@ -320,6 +329,7 @@ no second Realtime connection.
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
 | `realtime_push_snapshot_for(p_user)` | the snapshot function only | **Yours to replace** with `create or replace`, which keeps the revokes (a `drop` and `create` gets the default grants, letting `anon` call it with any user id, until this file runs again), and as `security invoker`; running the script again keeps your version. It runs inside `realtime_push_snapshot`, whose `search_path` is empty: give yours its own `set search_path`, or schema-qualify every name. The default reads `realtime_push_notifications` |
+| `realtime_push_check(p_user)` | you, in the SQL editor (`service_role`) | Returns `(id, problem)`, one row for each thing in `realtime_push_snapshot_for(p_user)` that the device would skip or ignore under section 3: the result null or not an object; per entry, a required field missing or of the wrong type, an optional one of the wrong type, an empty or duplicate id, an unknown key, a `largeIcon` not `https://`, a `lockScreen` other than `"hidden"` or `"redacted"`, a `publicTitle` without `"redacted"`, `data` over about 4 KB; more than 20 entries; `badge` or `more` negative or not a number. `id` is the entry's id, `notifications[n]` without one, null for the snapshot as a whole. No rows: the device shows all of it. It mirrors `parseSnapshot` in `Snapshot.kt`, except a `largeIcon` host that is a private IP address |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the reply to `realtime_push_reply_for(user, p_id, p_text)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty `p_id` or a blank or null `p_text` is error `22023` |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
@@ -425,8 +435,11 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
   plus "Mark as read" if it had it.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
-  is reposted the same way.
-  This stays until the snapshot changes or removes that notification. Android
+  is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
+  the phone's clock, and the repost times out when the original would have.
+  One that expired while the reply was in flight is removed, not reposted.
+  This stays until the snapshot changes or removes that notification, or it
+  expires. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.
