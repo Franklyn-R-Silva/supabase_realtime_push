@@ -115,6 +115,71 @@ internal class ShadeTest {
     }
 
     @Test
+    fun showsAtMost3ActionsReplyThenTheButtonsThenMarkAsRead() {
+        val approve = SnapshotAction("approve", "Approve")
+        val decline = SnapshotAction("decline", "Decline")
+        val ask = SnapshotAction("ask", "Ask")
+        Shade(context).apply(
+            n("all").copy(reply = true, markRead = true, actions = listOf(approve, decline, ask)),
+            n("reply").copy(reply = true, markRead = true, actions = listOf(approve)),
+            n("buttons").copy(markRead = true, actions = listOf(approve, decline, ask)),
+            n("read").copy(markRead = true, actions = listOf(approve, decline)),
+        )
+
+        fun titles(id: String) = shown().getValue(id).actions.map { it.title.toString() }
+        // Past 3, Mark as read is left out first, then the last buttons.
+        assertEquals(listOf("Reply", "Approve", "Decline"), titles("all"))
+        assertEquals(listOf("Reply", "Approve", "Mark as read"), titles("reply"))
+        assertEquals(listOf("Approve", "Decline", "Ask"), titles("buttons"))
+        assertEquals(listOf("Approve", "Decline", "Mark as read"), titles("read"))
+    }
+
+    @Test
+    fun eachButtonHasItsOwnSealedImmutableIntentAndAsksToUnlock() {
+        val buttons = listOf(SnapshotAction("approve", "Approve"), SnapshotAction("decline", "Decline"))
+        Shade(context).apply(n("req:7").copy(actions = buttons), n("req:8").copy(actions = buttons))
+        val actions = listOf("req:7", "req:8").flatMap { shown().getValue(it).actions.toList() }
+        val key = store.tapKey()
+
+        // One PendingIntent per (id, action): sharing one, the last button's extras would win.
+        assertEquals(
+            listOf("req:7" to "approve", "req:7" to "decline", "req:8" to "approve", "req:8" to "decline"),
+            actions.map { shadowOf(it.actionIntent).savedIntent.run { getStringExtra(Shade.EXTRA_ID) to getStringExtra(Shade.EXTRA_ACTION) } },
+        )
+        for (a in actions) {
+            assertTrue(a.isAuthenticationRequired)
+            assertNull(a.remoteInputs)
+            assertTrue((shadowOf(a.actionIntent).flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+        }
+        val approve = shadowOf(actions.first().actionIntent).savedIntent
+        assertTrue(Shade.isSealed(approve, key))
+        // Another action, another request, other buttons for the repost, or a reply instead.
+        assertFalse(Shade.isSealed(Intent(approve).putExtra(Shade.EXTRA_ACTION, "decline"), key))
+        assertFalse(Shade.isSealed(Intent(approve).putExtra(Shade.EXTRA_ID, "req:9"), key))
+        assertFalse(Shade.isSealed(Intent(approve).putExtra(Shade.EXTRA_ACTIONS, "[]"), key))
+        assertFalse(Shade.isSealed(Intent(approve).apply { removeExtra(Shade.EXTRA_ACTION) }, key))
+    }
+
+    @Test
+    fun aFailedActionRepostsTheNotificationWithNotSentAndItsActions() {
+        val request = SnapshotNotification(
+            "req:7", 1, "Leave request", "3 days", false, null, reply = true,
+            actions = listOf(SnapshotAction("approve", "Approve"), SnapshotAction("decline", "Decline")),
+        )
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(request)), config)
+        val approve = shadowOf(shown().getValue("req:7").actions.single { it.title.toString() == "Approve" }.actionIntent).savedIntent
+
+        // As the reply receiver does for a button: the entry from the intent, and no text.
+        shade.replyFailed(repliedTo(approve)!!, "", config)
+
+        val repost = shown().getValue("req:7")
+        assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+        assertNull(repost.extras.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY))
+        assertEquals(listOf("Reply", "Approve", "Decline"), repost.actions.map { it.title.toString() })
+    }
+
+    @Test
     fun postsAProgressBarAndOngoingAndUpdatesThemQuietlyButNeverOnTheLockScreenVersion() {
         val order = n("order").copy(progress = Progress(3, 5), ongoing = true, lockScreen = "redacted", publicTitle = "Order update")
         val shade = Shade(context)
@@ -202,7 +267,7 @@ internal class ShadeTest {
     }
 
     @Test
-    fun theReplyIntentCarriesEveryFieldOfTheEntry() {
+    fun theReplyAndButtonIntentsCarryEveryFieldOfTheEntry() {
         // Every field set, so a field the intent forgets fails here instead of vanishing from "Not sent".
         val offset = 5_000L
         val chat = SnapshotNotification(
@@ -210,16 +275,20 @@ internal class ShadeTest {
             largeIcon = "https://example.com/ana.png", time = 1_700_000_000_000, markRead = true,
             lockScreen = "redacted", publicTitle = "New message", expiresAt = System.currentTimeMillis() + 3_600_000,
             image = "https://example.com/map.png", group = "chats", progress = Progress(3, 5), ongoing = true,
+            actions = listOf(SnapshotAction("approve", "Approve")),
         )
         // apply leaves out an icon or an image that is not downloaded yet.
         LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)
         val shade = Shade(context)
         shade.apply(Snapshot(null, listOf(chat), clockOffset = offset), config)
-        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+        val actions = shown().getValue("chat").actions
+        val intent = shadowOf(actions.single { it.remoteInputs != null }.actionIntent).savedIntent
 
         // The expiry comes back on the phone's clock, since replyFailed posts without the offset.
         val replied = repliedTo(intent)!!
         assertEquals(chat.copy(expiresAt = chat.expiresAt!! - offset), replied)
+        // A failed action reposts from its own intent: the same entry.
+        assertEquals(replied, repliedTo(shadowOf(actions.single { it.title.toString() == "Approve" }.actionIntent).savedIntent))
 
         shade.replyFailed(replied, "on my way", config)
         assertTrue(shown().getValue("chat").timeoutAfter > 0)

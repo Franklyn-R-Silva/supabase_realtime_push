@@ -10,7 +10,7 @@ internal data class Plan(val cancel: Set<String>, val post: List<Post>, val memo
 /** Everything a posted notification shows or carries; equal signatures need no repost. */
 internal fun signature(post: Post): String = post.notification.run {
     // progress as text: Android's JSONArray turns an object it does not know into null, the JVM tests' into its fields.
-    JSONArray(listOf(revision, title, body, silent, data, post.badge, reply, channel, largeIcon, time, markRead, lockScreen, publicTitle, expiresAt, image, group, progress?.toString(), ongoing)).toString()
+    JSONArray(listOf(revision, title, body, silent, data, post.badge, reply, channel, largeIcon, time, markRead, lockScreen, publicTitle, expiresAt, image, group, progress?.toString(), ongoing, actionsJson(actions))).toString()
 }
 
 /**

@@ -2,6 +2,15 @@
 
 ## 0.2.0 - Unreleased
 
+- Action buttons: a snapshot entry's optional `"actions"`, a list of
+  `{"id", "title"}`, shows one button for each, such as Approve and Decline.
+  A tap asks to unlock the phone and sends the action to the new
+  `realtime_push_action`, which hands it to your `realtime_push_action_for`
+  only when the user's snapshot still lists that button on that notification.
+  The notification leaves once your function returns, or comes back with
+  "Not sent" and its buttons. Android shows 3 actions: Reply first, then the
+  buttons, then "Mark as read", which is left out first. The inbox offers
+  none. Run the script again to get it.
 - Live status: a snapshot entry's optional `"progress"`,
   `{"value": 3, "max": 5}` or `{"indeterminate": true}`, shows a progress
   bar, and `"ongoing": true` keeps it in the shade (before Android 14 it
