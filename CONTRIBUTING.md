@@ -54,8 +54,10 @@ the example app, against a real project, before tagging:
 
 1. In one PR, titled `chore: release x.y.z`, set `version:` in `pubspec.yaml`,
    date the top `CHANGELOG.md` section (`## x.y.z - YYYY-MM-DD`) and update the
-   README's `supabase_realtime_push: ^x.y.z`. `flutter pub publish --dry-run`
-   must report 0 warnings.
+   README's `supabase_realtime_push: ^x.y.z` and the tag in
+   `https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/vx.y.z/supabase/realtime_push.sql`
+   (README "1. Database" and `example/README.md`).
+   `flutter pub publish --dry-run` must report 0 warnings.
 2. Merge it, then tag the merge commit and push the tag:
 
    ```sh
