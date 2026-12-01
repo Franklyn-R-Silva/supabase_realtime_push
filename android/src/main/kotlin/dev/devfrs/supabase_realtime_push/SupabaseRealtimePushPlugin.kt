@@ -39,7 +39,8 @@ class SupabaseRealtimePushPlugin :
         val FUNCTION_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
     }
 
-    private lateinit var context: Context
+    // internal: TapTest attaches to an activity without a Flutter engine.
+    internal lateinit var context: Context
     private var channel: MethodChannel? = null
     private var binding: ActivityPluginBinding? = null
     private var launchTap: Map<String, String?>? = null
@@ -151,9 +152,9 @@ class SupabaseRealtimePushPlugin :
             publishableKey = text("publishableKey") ?: return bad("publishableKey is required"),
             snapshotFunction = text("snapshotFunction")?.takeIf { FUNCTION_NAME.matches(it) }
                 ?: return bad("snapshotFunction must be a plain SQL function name"),
-            channelName = text("channelName") ?: return bad("channelName is required"),
-            connectedTitle = text("connectedTitle") ?: return bad("connectedTitle is required"),
-            connectedText = text("connectedText") ?: return bad("connectedText is required"),
+            channelName = text("channelName"),
+            connectedTitle = text("connectedTitle"),
+            connectedText = text("connectedText"),
             smallIcon = text("smallIcon"),
             channels = call.argument<Map<String, String>>("channels").orEmpty()
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },

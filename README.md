@@ -212,6 +212,11 @@ Android 9+ block: in your debug build only, set
 `android/app/src/debug/AndroidManifest.xml`, or add a network security config
 there that names the host. Otherwise `start` throws `bad_arguments`.
 
+The notification channel and the "connected" notification get the plugin's
+names in the phone's language unless you pass `channelName`, `connectedTitle`
+or `connectedText` to `start`. They are Android strings, overridden like
+[Reply's](#reply-from-the-notification).
+
 ### 3. Register and start (after sign-in)
 
 ```dart
@@ -465,9 +470,12 @@ end $$;
 - The ready-made inbox is one-way: it never offers Reply, and the default
   `realtime_push_reply_for` refuses every reply until you replace it.
 - "Reply" and "Not sent" are Android strings, shipped in English, Portuguese,
-  Spanish, French, German and Italian; they follow the phone's language. To
-  change them or add another language, define the same names in your app, for
-  example `android/app/src/main/res/values-nl/strings.xml`:
+  Spanish, French, German and Italian; they follow the phone's language. So
+  are the names `start` uses when it gets none:
+  `supabase_realtime_push_channel`, `supabase_realtime_push_connected_title`
+  and `supabase_realtime_push_connected_text`. To change them or add another
+  language, define the same names in your app, for example
+  `android/app/src/main/res/values-nl/strings.xml`:
 
   ```xml
   <resources>

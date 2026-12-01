@@ -20,6 +20,9 @@ internal class StoreTest {
 
         store.config = config
         assertEquals(config, Store(context).config)
+        val unnamed = config.copy(channelName = null, connectedTitle = null, connectedText = null)
+        store.config = unnamed
+        assertEquals(unnamed, Store(context).config)
         store.config = null
         assertNull(store.config)
     }
