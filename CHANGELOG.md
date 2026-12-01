@@ -2,6 +2,14 @@
 
 ## 0.2.0 - Unreleased
 
+- A Realtime socket that connects but never opens, such as behind a captive
+  portal that takes the connection and never answers, is dropped after 20 s
+  and reconnected. Before, nothing reconnected it until TCP gave up, and
+  signals were missed meanwhile.
+- A snapshot with more than 47 entries, or fewer with groups, no longer goes
+  over Android's limit of 50 notifications per app, which silently refused
+  the last entries, "+N more" and the group summaries. The device shows the
+  first entries that fit with those and with the "connected" notification.
 - A channel's own sound and vibration:
   `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
   plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,

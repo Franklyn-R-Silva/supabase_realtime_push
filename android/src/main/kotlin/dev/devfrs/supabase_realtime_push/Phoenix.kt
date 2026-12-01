@@ -137,6 +137,9 @@ internal class PhoenixSocket(
     private companion object {
         const val CHECK_TIMEOUT_MS = 10_000L
         const val JOIN_TIMEOUT_MS = 15_000L
+
+        /** Past the client's 15 s connect timeout, which covers only TCP. */
+        const val OPEN_TIMEOUT_MS = 20_000L
     }
 
     private var socket: WebSocket? = null
@@ -193,6 +196,9 @@ internal class PhoenixSocket(
                 }
             },
         )
+        // The client has no read timeout, so a TLS handshake or upgrade that never answers would wait forever,
+        // and check() looks only at a joined socket.
+        handler.postDelayed({ if (current == generation && !joined && joinRef == null) fail("open unanswered") }, OPEN_TIMEOUT_MS)
     }
 
     fun disconnect() {
