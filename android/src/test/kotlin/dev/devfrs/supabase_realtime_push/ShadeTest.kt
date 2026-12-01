@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -219,7 +220,7 @@ internal class ShadeTest {
     @Test
     fun clearRemovesWhatItPosted() {
         val shade = Shade(context)
-        shade.apply(Snapshot(null, listOf(n("a"), n("b")), more = 3), config)
+        shade.apply(Snapshot(null, listOf(n("a").copy(group = "g"), n("b").copy(group = "g")), more = 3), config)
         shade.clear()
 
         assertTrue(manager.activeNotifications.isEmpty())
@@ -257,6 +258,70 @@ internal class ShadeTest {
         shade.apply(Snapshot(1, listOf(n("a"))), config)
         assertTrue(summary().isEmpty())
         assertEquals(setOf("a"), shown().keys)
+    }
+
+    private fun summaries(): Map<String, Notification> =
+        manager.activeNotifications.filter { it.id == Shade.GROUP_ID }.associate { it.tag to it.notification }
+
+    @Test
+    fun twoOrMoreOfAGroupShareOneQuietSummaryThatStaysOutOfReconciling() {
+        val opened = mutableListOf<String?>()
+        val shade = object : Shade(context) {
+            override fun openApp(n: SnapshotNotification?): PendingIntent? = super.openApp(n).also { opened += n?.id }
+        }
+        val chats = listOf(n("a").copy(group = "chats"), n("b").copy(group = "chats"))
+
+        shade.apply(Snapshot(3, chats + n("c").copy(group = "orders") + n("d")), config)
+        // One of "orders" is no bundle.
+        val summary = summaries().getValue("chats")
+        assertEquals(setOf("chats"), summaries().keys)
+        assertTrue(NotificationCompat.isGroupSummary(summary))
+        assertEquals(listOf("chats", "chats", "orders").map { Shade.groupKey(it) }, listOf("a", "b", "c").map { shown().getValue(it).group })
+        assertEquals(Shade.groupKey("chats"), summary.group)
+        // Silent, out of the launcher badge, which stays on the first entry, and no entry of the memory.
+        assertEquals(Notification.GROUP_ALERT_CHILDREN, summary.groupAlertBehavior)
+        assertEquals(Shade.MORE_CHANNEL, summary.channelId)
+        assertEquals(0, summary.number)
+        assertEquals(3, shown().getValue("a").number)
+        assertEquals(setOf("a", "b", "c", "d"), store.memory().posted.keys)
+        // Its tap opens the app with nothing for Dart.
+        assertEquals(listOf("a", "b", "c", "d", null), opened)
+
+        // Unchanged, so not posted again.
+        shade.apply(Snapshot(3, chats + n("c").copy(group = "orders") + n("d")), config)
+        assertEquals(5, opened.size)
+
+        // Cancelling it would take "a" with it: it stays while "a" is shown, and goes with it.
+        shade.apply(Snapshot(3, chats.take(1)), config)
+        assertEquals(setOf("chats"), summaries().keys)
+        shade.apply(Snapshot(3, listOf(n("d"))), config)
+        assertTrue(summaries().isEmpty())
+    }
+
+    @Test
+    fun aSummaryGoesWhenTheLastEntryOfItsGroupLeavesBetweenSnapshots() {
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(n("a").copy(group = "chats"), n("b").copy(group = "chats"))), config)
+
+        // A swipe, a tap or a timeout of one: the other is left.
+        shade.dismissed("a", 1)
+        assertEquals(setOf("chats"), summaries().keys)
+        // Opened in the app: nothing left, so it would show alone, empty.
+        shade.focused("b")
+        assertTrue(summaries().isEmpty())
+    }
+
+    @Test
+    fun aFailedReplyRepostStaysInItsGroup() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true, group = "chats")
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+        assertFalse(Shade.isSealed(Intent(intent).putExtra(Shade.EXTRA_GROUP, "other"), store.tapKey()))
+
+        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
+
+        assertEquals(Shade.groupKey("chats"), shown().getValue("chat").group)
     }
 
     @Test

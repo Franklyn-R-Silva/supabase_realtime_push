@@ -2,6 +2,11 @@
 
 ## 0.2.0 - Unreleased
 
+- Group notifications: a snapshot entry's optional `"group"` bundles the
+  entries that share it in the shade, apart from other groups, such as chats
+  and orders. Each group with two or more entries shown gets one quiet summary,
+  without the badge number, whose tap opens the app. Swiping it swipes the
+  whole group, and each entry counts as swiped. The inbox does not set it.
 - `realtime_push_send_many(p_users, ...)` sends one notification to many
   users in one statement, so each of their devices gets one signal. README
   "Limits" covers Realtime's messages per second and how to send a big fleet

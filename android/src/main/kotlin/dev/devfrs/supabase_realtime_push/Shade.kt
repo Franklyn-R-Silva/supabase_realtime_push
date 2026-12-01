@@ -34,6 +34,9 @@ internal open class Shade(private val context: Context) {
         /** The "+N more" summary: no tag, so [shown] and reconciling never see it. */
         const val MORE_ID = 0x52_50_03
 
+        /** A group's summary, tagged with the group: never [NOTIFICATION_ID], so never an entry. */
+        const val GROUP_ID = 0x52_50_04
+
         const val ACTION_TAP = "dev.devfrs.supabase_realtime_push.TAP"
         const val ACTION_DISMISS = "dev.devfrs.supabase_realtime_push.DISMISS"
         const val ACTION_REPLY = "dev.devfrs.supabase_realtime_push.REPLY"
@@ -50,6 +53,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
         const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
         const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
+        const val EXTRA_GROUP = "dev.devfrs.supabase_realtime_push.GROUP"
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
@@ -71,6 +75,9 @@ internal open class Shade(private val context: Context) {
 
         /** Prefixed, so a channel id given to `start` never takes over one the app created itself. */
         fun channelId(id: String) = "$MESSAGES_CHANNEL.$id"
+
+        /** Prefixed: NotificationCompat puts each silent notification without a group in one named "silent". */
+        fun groupKey(group: String) = "supabase_realtime_push.group.$group"
 
         /**
          * The Reply intent is mutable, so whoever holds it (any app with notification access) can add or
@@ -171,11 +178,15 @@ internal open class Shade(private val context: Context) {
         }
         store.saveMemory(plan.memory)
         more(snapshot.more, config)
+        summaries(ready.notifications.filter { it.id in plan.memory.posted }.mapNotNull { it.group }.groupingBy { it }.eachCount(), config)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
     }
 
     /** The app now shows [id] on screen: its notification leaves the shade at once. */
-    fun focused(id: String) = synchronized(LOCK) { manager.cancel(id, NOTIFICATION_ID) }
+    fun focused(id: String) = synchronized(LOCK) {
+        manager.cancel(id, NOTIFICATION_ID)
+        leftAlone(id)
+    }
 
     /** The user swiped [id] away, or tapped it, while it showed [revision]. */
     fun dismissed(id: String, revision: Long) = synchronized(LOCK) {
@@ -186,7 +197,10 @@ internal open class Shade(private val context: Context) {
         val newer = manager.activeNotifications.any {
             it.id == NOTIFICATION_ID && it.tag == id && it.notification.extras.getLong(EXTRA_REVISION, Long.MIN_VALUE) > revision
         }
-        if (!newer) manager.cancel(id, NOTIFICATION_ID)
+        if (!newer) {
+            manager.cancel(id, NOTIFICATION_ID)
+            leftAlone(id)
+        }
     }
 
     /**
@@ -206,10 +220,44 @@ internal open class Shade(private val context: Context) {
     fun clear() = synchronized(LOCK) {
         for (id in shown()) manager.cancel(id, NOTIFICATION_ID)
         manager.cancel(MORE_ID)
+        for (s in manager.activeNotifications.filter { it.id == GROUP_ID }) manager.cancel(s.tag, GROUP_ID)
     }
 
     private fun shown(): Set<String> =
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag != null }.map { it.tag }.toSet()
+
+    /**
+     * One summary for each group of two or more [sizes] (entries shown, by group): Android 7+ bundles a
+     * group only under one. Like "+N more": no text, no number, never alerting, and its tap opens the
+     * app with no tap for Dart. Nothing in it changes, so a shown one is left alone.
+     */
+    private fun summaries(sizes: Map<String, Int>, config: Config) {
+        val shown = manager.activeNotifications.filter { it.id == GROUP_ID }.map { it.tag }.toSet()
+        // Cancelling a summary cancels its entries too: it stays while one is left, which Android then shows alone.
+        for (group in shown - sizes.keys) manager.cancel(group, GROUP_ID)
+        for (group in sizes.filterValues { it >= 2 }.keys - shown) {
+            if (store.status != Store.RUNNING) return
+            notify(group, GROUP_ID) {
+                NotificationCompat.Builder(context, MORE_CHANNEL)
+                    .setSmallIcon(smallIcon(config))
+                    .setGroup(groupKey(group))
+                    .setGroupSummary(true)
+                    .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setShowWhen(false)
+                    .setSilent(true)
+                    .setContentIntent(openApp(null))
+                    .build()
+            }
+        }
+    }
+
+    /** [id] left the shade: a summary with no entry left would show on its own, an empty notification. */
+    private fun leftAlone(id: String) {
+        val active = manager.activeNotifications
+        val groups = active.filter { it.id == NOTIFICATION_ID && it.tag != id }.mapNotNull { it.notification.group }.toSet()
+        for (s in active.filter { it.id == GROUP_ID && groupKey(it.tag) !in groups }) manager.cancel(s.tag, GROUP_ID)
+    }
 
     /**
      * One quiet "+[count] more" for what the snapshot left out, without the badge number. It opens the
@@ -283,6 +331,7 @@ internal open class Shade(private val context: Context) {
             .setAutoCancel(true)
             .setContentIntent(openApp(n))
             .setDeleteIntent(onDismiss(n))
+            .setGroup(n.group?.let(::groupKey))
             // A late dismissal of an older revision reads it to leave this one shown.
             .addExtras(Bundle().apply { putLong(EXTRA_REVISION, n.revision) })
             // Alerting re-alerts an already shown notification; anything else is a quiet update,
@@ -374,6 +423,8 @@ internal open class Shade(private val context: Context) {
             .putExtra(EXTRA_PUBLIC_TITLE, n.publicTitle)
             // Or the "Not sent" repost loses "Mark as read", and reconciling, which sees no change, never brings it back.
             .putExtra(EXTRA_MARK_READ, n.markRead)
+            // Likewise, or the repost leaves its group.
+            .putExtra(EXTRA_GROUP, n.group)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.

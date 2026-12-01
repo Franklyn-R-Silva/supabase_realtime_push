@@ -564,6 +564,7 @@ set search_path = public, pg_temp as $$
       'time', (extract(epoch from c.last_message_at) * 1000)::bigint,
       'lockScreen', 'redacted',
       'publicTitle', 'New message',
+      'group', 'chats',
       'data', jsonb_build_object('route', '/chat/' || c.id)
     ) order by c.last_message_at desc), '[]'::jsonb))
   from (
@@ -604,6 +605,10 @@ create trigger chat_message_signal after insert on public.chat_messages
   which opens the app; 0 or missing removes it. The inbox sets it to the
   unread keys past its 20. "+15 more" is the Android string
   `supabase_realtime_push_more`, translated and overridden like Reply's.
+- `group` (optional) bundles the notifications that share it in the shade,
+  apart from the others: chats in one bundle, orders in another. Two or more
+  of a group get one quiet summary without the badge number, which opens the
+  app; swiping it swipes the whole group. The inbox sets none.
 - It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
   the snapshot fails every time for that user. Check it with `explain analyze`
   for your busiest user and index what it filters by.

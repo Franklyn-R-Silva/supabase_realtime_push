@@ -32,6 +32,8 @@ internal data class SnapshotNotification(
     val publicTitle: String? = null,
     /** When it stops being true, in milliseconds since the epoch on the server's clock. */
     val expiresAt: Long? = null,
+    /** Entries that share it are bundled in the shade, under one summary of their own. */
+    val group: String? = null,
 )
 
 /**
@@ -105,6 +107,7 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         lockScreen = if (json.isNull("lockScreen")) null else if (json.opt("lockScreen") == "redacted") "redacted" else "hidden",
         publicTitle = json.opt("publicTitle") as? String,
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
+        group = json.opt("group") as? String,
     )
 }
 

@@ -55,7 +55,7 @@ internal class SnapshotTest {
             {
               "badge": 2,
               "notifications": [
-                {"id": "chat:42", "revision": 1017, "title": "Ana", "body": "See you at 3", "silent": false, "reply": true, "data": {"route": "/chat/42"}}
+                {"id": "chat:42", "revision": 1017, "title": "Ana", "body": "See you at 3", "silent": false, "reply": true, "group": "chats", "data": {"route": "/chat/42"}}
               ]
             }
             """,
@@ -69,6 +69,7 @@ internal class SnapshotTest {
         assertEquals("See you at 3", n.body)
         assertEquals(false, n.silent)
         assertEquals(true, n.reply)
+        assertEquals("chats", n.group)
         assertEquals("/chat/42", JSONObject(n.data!!).getString("route"))
     }
 

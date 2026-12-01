@@ -216,6 +216,16 @@ internal class ReconcileTest {
     }
 
     @Test
+    fun aNewGroupAtTheSameRevisionIsAQuietUpdate() {
+        val first = planFor(snapshot(n("a", 1)), shown = emptySet())
+        val grouped = next(first, snapshot(n("a", 1).copy(group = "chats")))
+
+        assertEquals(listOf("a"), grouped.posts())
+        assertTrue(grouped.alerts().isEmpty())
+        assertTrue(next(grouped, snapshot(n("a", 1).copy(group = "chats"))).post.isEmpty())
+    }
+
+    @Test
     fun theBadgeRidesOnTheFirstAndMovesWithIt() {
         val first = planFor(snapshot(n("a", 1), n("b", 1), badge = 2), shown = emptySet())
         assertEquals(listOf(2, null), first.post.map { it.badge })

@@ -112,6 +112,7 @@ Response:
       "lockScreen": "redacted",
       "publicTitle": "New message",
       "expiresAt": 1796137200000,
+      "group": "chats",
       "data": {"route": "/chat/42"}
     }
   ]
@@ -135,6 +136,7 @@ Response:
 | `notifications[].lockScreen` | string, optional | `"hidden"`: no part of it on a secure lock screen, the icon included (`VISIBILITY_SECRET`). `"redacted"`: its public version stands in for it there (`VISIBILITY_PRIVATE` with `setPublicVersion`). Missing or `null`: Android's default, `VISIBILITY_PRIVATE` without a public version. Any other value, a typo or one from a newer contract, counts as `"hidden"`: kept off the lock screen, still in the shade. Unlocked, the shade shows it in full either way. See below for when Android uses each |
 | `notifications[].publicTitle` | string, optional | With `"redacted"`, the public version's only text, such as "New message": no body, picture, time or action. Missing, the public version has no text, so the lock screen shows only what Android adds itself (the app's icon and name), never Android's own stand-in, which may show the title. Ignored without `"redacted"` |
 | `notifications[].expiresAt` | int64, optional | When it stops being true (a sign-in code, an offer that ends), in milliseconds since the epoch. The device posts it with a timeout and Android removes it then, without a snapshot and even offline (Android 8+; below, the next snapshot does); an entry already past it is not shown. Measured against the server's clock, the response's `Date` header, since fleet phones' clocks are often wrong; the phone's own when the header is missing. Keep it absolute: a changed value reposts the notification quietly |
+| `notifications[].group` | string, optional | Entries with the same `group` are bundled in the shade (`setGroup`), apart from other groups and from entries without one. Each group with two or more entries shown gets one summary, which Android 7+ needs to show a bundle. Like "+N more", it is apart from section 4: its own notification id with the group as its tag, never an entry. It has no text and no `badge`, never alerts (`GROUP_ALERT_CHILDREN`), and is on the "+N more" channel, which shows no launcher badge. Its tap opens the app without a `{id, data}` for Dart. Swiping it swipes the whole group, and Android sends each entry's delete intent, so each counts as swiped (from Android's source, not yet checked on a device). Cancelling a summary cancels its entries too, so it stays while one entry is left, which Android then shows on its own |
 | `notifications[].data` | object, optional | Handed back to Dart when the user taps |
 
 Unknown fields are ignored, so the server can add fields without breaking old
@@ -160,7 +162,9 @@ device:
   from untrusted notification listeners. That happens on its own, with or
   without these fields.
 - The "+N more" summary (`more`) shows only its count, never an entry's
-  content, and keeps Android's default.
+  content, and keeps Android's default. A group's summary shows no text at
+  all, so it has nothing to redact: each entry under it follows its own
+  `lockScreen`.
 
 Limits, so that one oversized snapshot cannot hold the shade for minutes or
 fill the app's memory:
@@ -210,13 +214,19 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
-Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, lockScreen, publicTitle, expiresAt, data or badge) or
+Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, lockScreen, publicTitle, expiresAt, group, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
 every snapshot loses changes; for the same reason posts go out at least 250 ms
 apart. What is posted together keeps the snapshot's
 order, first on top; Android sorts those with a `time` by it instead. Only the first shown notification carries `badge`:
 launchers that show a number add them up.
+
+After the entries, each `group` with two or more entries the snapshot leaves
+shown gets its summary (section 3) if it has none, and a summary whose group
+has no entry left is cancelled. A swipe, tap, timeout or focus that removes
+the last entry of a group between snapshots cancels its summary too, so it
+never shows on its own, empty.
 
 Tapping a notification opens the app's launch activity and hands
 `{id, data}` to Dart. A tap counts as a dismissal at the shown revision:
