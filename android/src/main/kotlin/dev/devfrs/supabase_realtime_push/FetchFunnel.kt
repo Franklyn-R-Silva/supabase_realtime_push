@@ -20,6 +20,10 @@ internal class FetchFunnel {
         return true
     }
 
+    /** A fetch is running or about to. */
+    val busy: Boolean
+        @Synchronized get() = running
+
     /** A fetch ended. `true`: run one more now. */
     @Synchronized
     fun done(): Boolean {
