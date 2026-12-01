@@ -345,7 +345,8 @@ export default {
 }
 ```
 
-The secret key never ships in the app: sending is server-side only.
+The secret key never ships in the app: sending is server-side only, except a
+test notification to yourself (below).
 
 From a trigger, for example on every new chat message (`messages` and its
 columns stand for yours):
