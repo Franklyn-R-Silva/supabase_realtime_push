@@ -76,6 +76,15 @@ one, and the database needs no queue.
   Realtime accepts 100 joins per second by default
   (`TENANT_MAX_JOINS_PER_SECOND`), so a fleet that retries in lockstep gets
   most joins refused, wave after wave.
+- A snapshot read that fails with a network error, a timeout, HTTP 5xx
+  (`57014`, the statement timeout, included), 408 or 429 is retried while the
+  screen is on: up to 3 times, after about 2, 4 and 8 s, each multiplied by a
+  random factor between 0.5 and 1.5, since a send to the whole fleet makes
+  every screen-on device read in the same second. A signal, a join, the
+  watchdog's read or a read that works cancels a pending retry, and no wake
+  lock is held while it waits. Not retried, left to the next signal or the
+  watchdog: 401, 404, 406 and other 4xx, a body that is not a snapshot, and
+  any failure with the screen off or during the 5 min wait after refusals.
 
 The topic must be **public** (`private: false`). Projects that turned off
 public Realtime access cannot use this package.
@@ -131,7 +140,8 @@ Response:
 | `notifications[].reply` | bool, optional (false) | Offer a Reply action in the shade (section 9) |
 | `notifications[].markRead` | bool, optional (false) | Offer a "Mark as read" action in the shade (section 10) |
 | `notifications[].channel` | string, optional | One of the channel ids given to `start`; a missing or unknown one posts to the default channel |
-| `notifications[].largeIcon` | string, optional | An `https://` picture shown beside the text, such as the sender's avatar. Anything else is ignored, and so is a host that is a private, loopback or link-local IP address. Downloaded before the shade is updated (at most 1 MB each, 5 s for all of a snapshot's icons together, kept in memory); one that fails or does not fit in time shows the notification without it, which a later snapshot that has the picture posts again, quietly. A URL that failed is tried again after 10 minutes, not on every snapshot |
+| `notifications[].largeIcon` | string, optional | An `https://` picture shown beside the text, such as the sender's avatar. Anything else is ignored, and so is a host that is a private, loopback or link-local IP address. Downloaded before the shade is updated (at most 1 MB each, 5 s for all of a snapshot's icons and images together, icons first, kept in memory); one that fails or does not fit in time shows the notification without it, which a later snapshot that has the picture posts again, quietly. A URL that failed is tried again after 10 minutes, not on every snapshot |
+| `notifications[].image` | string, optional | An `https://` picture shown under the text when the notification is expanded (`BigPictureStyle`, with `body` as its summary instead of the long text), such as a product photo. The same rules as `largeIcon`: anything else, or a private, loopback or link-local IP host, is ignored; at most 1 MB, within the same 5 s, and a URL that failed waits 10 minutes. Decoded to at most 1024 px on its longest side. Until it is downloaded the notification shows its long text, and a later snapshot that has the picture posts it again, quietly. Once shown, the notification keeps its picture: a repost (a new title, a failed reply) takes it from the shade, never downloading it again. Never in a `"redacted"` notification's public version |
 | `notifications[].time` | int64, optional | When it happened, in milliseconds since the epoch, shown next to the title. Without it no time is shown. Android sorts the shade by this time, so notifications with one follow it rather than the snapshot's order |
 | `notifications[].lockScreen` | string, optional | `"hidden"`: no part of it on a secure lock screen, the icon included (`VISIBILITY_SECRET`). `"redacted"`: its public version stands in for it there (`VISIBILITY_PRIVATE` with `setPublicVersion`). Missing or `null`: Android's default, `VISIBILITY_PRIVATE` without a public version. Any other value, a typo or one from a newer contract, counts as `"hidden"`: kept off the lock screen, still in the shade. Unlocked, the shade shows it in full either way. See below for when Android uses each |
 | `notifications[].publicTitle` | string, optional | With `"redacted"`, the public version's only text, such as "New message": no body, picture, time or action. Missing, the public version has no text, so the lock screen shows only what Android adds itself (the app's icon and name), never Android's own stand-in, which may show the title. Ignored without `"redacted"` |
@@ -183,8 +193,8 @@ notifications, stops itself and reports status `rejected`. A known pair never
 gets `null`: when `realtime_push_snapshot_for` returns `null`, the snapshot is
 `{"notifications": []}`.
 
-HTTP errors and timeouts (10 s) are retried on the next signal or reconnect;
-the shade is left as it was.
+HTTP errors and timeouts (10 s) leave the shade as it was. Some are retried
+within seconds (§2); the rest wait for the next signal, reconnect or watchdog.
 
 ## 4. Reconciling the shade
 
@@ -214,7 +224,7 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
-Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, lockScreen, publicTitle, expiresAt, group, data or badge) or
+Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, image, time, lockScreen, publicTitle, expiresAt, group, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
 every snapshot loses changes; for the same reason posts go out at least 250 ms
@@ -325,16 +335,18 @@ no second Realtime connection.
 
 | Object | Who calls it | What it does |
 |---|---|---|
-| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`, `session_id` (references `auth.sessions` on delete cascade; null on rows registered before it). Deleting rows (unregister, the session ended, the user deleted, your own cleanup) sends each deleted topic seen in the last 60 days the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
+| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`, `session_id` (references `auth.sessions` on delete cascade; null on rows registered before it), `info` and `reported_at` (the latest `realtime_push_report` and its time; null until the phone reports). Deleting rows (unregister, the session ended, the user deleted, your own cleanup) sends each deleted topic seen in the last 60 days the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
 | `realtime_push_register(p_topic, p_secret, p_platform default 'android')` | the app, signed in | Upserts the device for `auth.uid()`, with `session_id` from `auth.jwt()`, set again on every call. A topic owned by another user is refused, and so is a session that already ended (error `23503`). Also deletes the caller's other devices not seen for 60 days, and keeps at most 10 per user: this one and the 9 others seen most recently |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
 | `realtime_push_snapshot_for(p_user)` | the snapshot function only | **Yours to replace** with `create or replace`, which keeps the revokes (a `drop` and `create` gets the default grants, letting `anon` call it with any user id, until this file runs again), and as `security invoker`; running the script again keeps your version. It runs inside `realtime_push_snapshot`, whose `search_path` is empty: give yours its own `set search_path`, or schema-qualify every name. The default reads `realtime_push_notifications` |
-| `realtime_push_check(p_user)` | you, in the SQL editor (`service_role`) | Returns `(id, problem)`, one row for each thing in `realtime_push_snapshot_for(p_user)` that the device would skip or ignore under section 3: the result null or not an object; per entry, a required field missing or of the wrong type, an optional one of the wrong type, an empty or duplicate id, an unknown key, a `largeIcon` not `https://`, a `lockScreen` other than `"hidden"` or `"redacted"`, a `publicTitle` without `"redacted"`, `data` over about 4 KB; more than 20 entries; `badge` or `more` negative or not a number. `id` is the entry's id, `notifications[n]` without one, null for the snapshot as a whole. No rows: the device shows all of it. It mirrors `parseSnapshot` in `Snapshot.kt`, except a `largeIcon` host that is a private IP address |
+| `realtime_push_check(p_user)` | you, in the SQL editor (`service_role`) | Returns `(id, problem)`, one row for each thing in `realtime_push_snapshot_for(p_user)` that the device would skip or ignore under section 3: the result null or not an object; per entry, a required field missing or of the wrong type, an optional one of the wrong type, an empty or duplicate id, an unknown key, a `largeIcon` or `image` not `https://`, a `lockScreen` other than `"hidden"` or `"redacted"`, a `publicTitle` without `"redacted"`, `data` over about 4 KB; more than 20 entries; `badge` or `more` negative or not a number. `id` is the entry's id, `notifications[n]` without one, null for the snapshot as a whole. No rows: the device shows all of it. It mirrors `parseSnapshot` in `Snapshot.kt`, except a `largeIcon` or `image` host that is a private IP address |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the reply to `realtime_push_reply_for(user, p_id, p_text)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty `p_id` or a blank or null `p_text` is error `22023` |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key, which signals every device |
+| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
+| `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_notifications` | the user reads own rows (RLS); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
 | `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires. Same `p_key` = same notification |
@@ -348,11 +360,41 @@ with `revision` = that row's id, `time` = its `created_at` and `expiresAt` =
 its `expires_at` (null without one). A key whose newest row has expired is
 left out: an older row of it does not come back. Newest first, at most 20;
 `badge` counts the unread rows that have not expired of the keys left. It
-sets `markRead` and never sets `reply`, `channel`, `largeIcon` or
+sets `markRead` and never sets `reply`, `channel`, `largeIcon`, `image` or
 `lockScreen`.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
+
+The device's report, `p_info`, holds settings and versions only, never
+notification content or anything that names the phone or its user:
+
+```json
+{
+  "exempt": false,
+  "notifications": true,
+  "mutedChannels": ["supabase_realtime_push_connection"],
+  "foregroundService": true,
+  "sdk": 35,
+  "appVersion": "1.4.0"
+}
+```
+
+`exempt` is the battery-optimization exemption, `notifications`
+`areNotificationsEnabled()` of `NotificationManagerCompat`, `mutedChannels`
+the ids of the app's channels set to `IMPORTANCE_NONE` (all of them, the
+app's own included; empty before Android 8), `foregroundService` the `start`
+option, `sdk` `Build.VERSION.SDK_INT` and `appVersion` the package's
+`versionName` (left out when it has none). `POST
+<supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
+`{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
+10 s timeout. The service checks it after every snapshot it applies, the
+watchdog's included, and sends it only when it differs from the last one sent,
+kept in the app's `SharedPreferences`; `start` clears that, so the first
+snapshot after it always sends. Any HTTP answer counts as sent: a failure is
+logged once and tried again only when something changes or `start` runs; a
+network error tries again after the next snapshot. It never changes the shade or
+`lastError`.
 
 ## 8. Self-hosted Realtime
 
@@ -404,8 +446,12 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
   plus "Mark as read" if it had it.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
-  is reposted the same way.
-  This stays until the snapshot changes or removes that notification. Android
+  is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
+  the phone's clock, and the repost times out when the original would have.
+  One that expired while the reply was in flight is removed, not reposted.
+  Its `image` picture stays too.
+  This stays until the snapshot changes or removes that notification, or it
+  expires. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.

@@ -7,6 +7,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 
 /** One entry of the snapshot (contract §3). [data] stays a JSON string: Dart decodes it. */
 internal data class SnapshotNotification(
@@ -32,6 +33,8 @@ internal data class SnapshotNotification(
     val publicTitle: String? = null,
     /** When it stops being true, in milliseconds since the epoch on the server's clock. */
     val expiresAt: Long? = null,
+    /** An https URL of a picture shown under the text when the notification is expanded. */
+    val image: String? = null,
     /** Entries that share it are bundled in the shade, under one summary of their own. */
     val group: String? = null,
 )
@@ -48,7 +51,8 @@ internal sealed class SnapshotResult {
     /** The server answered `null`: this topic/secret pair is not registered. */
     object Rejected : SnapshotResult()
 
-    data class Failed(val reason: String) : SnapshotResult()
+    /** [retry]: a network error, a timeout or a status that [Phoenix.snapshotRetryable] says may pass. */
+    data class Failed(val reason: String, val retry: Boolean = false) : SnapshotResult()
 }
 
 /** The most of a snapshot's body read: a longer one fails the read (contract §3). */
@@ -101,16 +105,20 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         data = json.optJSONObject("data")?.toString(),
         reply = json.opt("reply") as? Boolean ?: false,
         channel = json.opt("channel") as? String,
-        largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) },
+        largeIcon = pictureUrl(json.opt("largeIcon")),
         time = (json.opt("time") as? Number)?.toLong(),
         markRead = json.opt("markRead") as? Boolean ?: false,
         // Any other value (a typo, a newer contract's) errs on the private side: off the lock screen, still in the shade.
         lockScreen = if (json.isNull("lockScreen")) null else if (json.opt("lockScreen") == "redacted") "redacted" else "hidden",
         publicTitle = json.opt("publicTitle") as? String,
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
+        image = pictureUrl(json.opt("image")),
         group = json.opt("group") as? String,
     )
 }
+
+/** [value] if it is an https URL whose host is not a private IP literal: the phone downloads it with the app closed. */
+private fun pictureUrl(value: Any?): String? = (value as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) }
 
 private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
@@ -149,7 +157,7 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
     val request = rpcRequest(config, config.snapshotFunction, body)
     return try {
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response))
+            if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response), Phoenix.snapshotRetryable(response.code))
             val source = response.body?.source()
             // request() is true only when more than the limit is there; otherwise the whole body is buffered.
             if (source?.request(MAX_BODY + 1) == true) return SnapshotResult.Failed("snapshot too large")
@@ -160,6 +168,7 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
             if (snapshot == null) SnapshotResult.Rejected else SnapshotResult.Ok(snapshot.copy(clockOffset = offset))
         }
     } catch (e: Exception) {
-        SnapshotResult.Failed(e.javaClass.simpleName)
+        // OkHttp's timeouts are IOExceptions too. Anything else (a body that is not a snapshot) a retry will not fix.
+        SnapshotResult.Failed(e.javaClass.simpleName, retry = e is IOException)
     }
 }

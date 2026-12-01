@@ -8,6 +8,8 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONException
 import org.json.JSONObject
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.Date
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,6 +48,20 @@ internal class SnapshotTest {
         assertEquals("HTTP 500", failureReason(response(500, " ".repeat(2048) + """{"code":"57014"}""")))
         // A successful body is the user's data: never read.
         assertEquals("HTTP 200", failureReason(response(200, """{"notifications":[{"data":{"code":"ABCDE"}}]}""")))
+    }
+
+    @Test
+    fun aNetworkErrorATimeoutOrAServerErrorMayBeRetriedAnythingElseNot() {
+        val config = Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", null)
+        fun failed(answer: (Request) -> Response) =
+            fetchSnapshot(OkHttpClient.Builder().addInterceptor { answer(it.request()) }.build(), config, Credentials("t", "s")) as SnapshotResult.Failed
+
+        assertEquals(SnapshotResult.Failed("UnknownHostException", retry = true), failed { throw UnknownHostException() })
+        assertEquals(SnapshotResult.Failed("SocketTimeoutException", retry = true), failed { throw SocketTimeoutException() })
+        assertEquals(SnapshotResult.Failed("HTTP 500 (57014)", retry = true), failed { response(500, """{"code":"57014"}""", it) })
+        assertEquals(SnapshotResult.Failed("HTTP 429", retry = true), failed { response(429, "", it) })
+        assertEquals(SnapshotResult.Failed("HTTP 404 (PGRST202)", retry = false), failed { response(404, """{"code":"PGRST202"}""", it) })
+        assertFalse(failed { response(200, "<html>", it) }.retry)
     }
 
     @Test
@@ -122,6 +138,24 @@ internal class SnapshotTest {
 
         assertEquals(listOf("offers", null, null, null), snapshot.notifications.map { it.channel })
         assertEquals(listOf("https://x/a.png", null, null, null), snapshot.notifications.map { it.largeIcon })
+    }
+
+    @Test
+    fun readsOnlyAnHttpsImageOnAPublicHost() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "image": "https://x/map.png"},
+              {"id": "b", "revision": 1, "title": "T", "image": "http://x/map.png"},
+              {"id": "c", "revision": 1, "title": "T", "image": "https://10.0.0.1/map.png"},
+              {"id": "d", "revision": 1, "title": "T", "image": "https://[::1]/map.png"},
+              {"id": "e", "revision": 1, "title": "T", "image": 7},
+              {"id": "f", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf("https://x/map.png", null, null, null, null, null), snapshot.notifications.map { it.image })
     }
 
     @Test

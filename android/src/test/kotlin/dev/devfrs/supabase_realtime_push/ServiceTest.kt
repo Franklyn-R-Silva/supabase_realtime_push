@@ -2,10 +2,12 @@ package dev.devfrs.supabase_realtime_push
 
 import android.app.AlarmManager
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.Build
 import android.os.Looper
 import android.os.PowerManager
 import io.flutter.plugin.common.MethodCall
@@ -14,6 +16,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import org.json.JSONObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -230,6 +234,66 @@ internal class ServiceTest {
         assertNull(store.lastError())
     }
 
+    /** Answers the snapshot with one notification and the report with [code], keeping each report's `p_info`. */
+    private fun reporting(reports: MutableList<JSONObject>, code: Int = 200) = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        val report = request.url.encodedPath.endsWith("/$REPORT_FUNCTION")
+        if (report) reports += JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getJSONObject("p_info")
+        val body = when {
+            !report -> """{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}"""
+            code == 200 -> "true"
+            else -> """{"code":"PGRST202"}"""
+        }
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (report) code else 200).message("")
+            .body(body.toResponseBody()).build()
+    }.build()
+
+    @Test
+    fun theReportGoesOnceThenOnlyWhenSomethingInItChangedOrStartRan() {
+        running(foregroundService = false)
+        manager.createNotificationChannel(NotificationChannel("promotions", "Promotions", NotificationManager.IMPORTANCE_NONE))
+        val reports = mutableListOf<JSONObject>()
+
+        repeat(2) { RealtimePushService.readWithoutService(context, reporting(reports)) }
+
+        assertEquals(1, reports.size)
+        val info = reports[0]
+        // appVersion is left out when the package has no versionName, as in these tests.
+        assertTrue(info.keys().asSequence().all { it in setOf("exempt", "notifications", "mutedChannels", "foregroundService", "sdk", "appVersion") })
+        assertFalse(info.getBoolean("exempt"))
+        assertTrue(info.getBoolean("notifications"))
+        assertEquals("""["promotions"]""", info.getJSONArray("mutedChannels").toString())
+        assertFalse(info.getBoolean("foregroundService"))
+        assertEquals(Build.VERSION.SDK_INT, info.getInt("sdk"))
+
+        exempt()
+        RealtimePushService.readWithoutService(context, reporting(reports))
+        assertEquals(2, reports.size)
+        assertTrue(reports[1].getBoolean("exempt"))
+
+        // The device row may be new (registered again after `rejected`): sent again, though nothing changed.
+        SupabaseRealtimePushPlugin().also { it.context = context }.call(
+            "start",
+            mapOf("supabaseUrl" to "https://x.supabase.co", "publishableKey" to "key", "snapshotFunction" to "snap", "foregroundService" to false),
+        )
+        RealtimePushService.readWithoutService(context, reporting(reports))
+        assertEquals(3, reports.size)
+    }
+
+    @Test
+    fun aFailedReportIsLoggedOnceAndLeavesTheShadeAndTheLastErrorAlone() {
+        running(foregroundService = false)
+        val reports = mutableListOf<JSONObject>()
+
+        // A database whose script was not run again since the update.
+        repeat(2) { RealtimePushService.readWithoutService(context, reporting(reports, code = 404)) }
+
+        assertEquals(1, reports.size)
+        assertEquals(listOf("a"), manager.activeNotifications.map { it.tag })
+        assertNull(store.lastError())
+        assertEquals(listOf("report not stored: HTTP 404 (PGRST202)"), ShadowLog.getLogsForTag(TAG).map { it.msg }.filter { it.startsWith("report") })
+    }
+
     @Test
     fun aDropBeforeTheJoinIsTheLastErrorOneAfterIsNot() {
         val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
@@ -280,6 +344,63 @@ internal class ServiceTest {
         } finally {
             controller.destroy()
         }
+    }
+
+    private val retryable = SnapshotResult.Failed("HTTP 500 (57014)", retry = true)
+
+    private fun retryDelays() = ShadowLog.getLogsForTag(TAG).filter { it.msg.startsWith("retrying the snapshot in ") }.map { it.msg.split(" ")[4].toLong() }
+
+    /** Runs [block] on a service created with the screen on, and destroys it after. */
+    private fun withService(block: (RealtimePushService) -> Unit) {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        try {
+            block(controller.get())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun aRetryableFailureSchedulesOneRetryThatASuccessOrASignalCancels() = withService { service ->
+        service.onRead(retryable)
+        assertEquals(1, service.retries)
+        assertTrue(retryDelays().single() in 1_000L..3_000L)
+
+        service.onRead(SnapshotResult.Ok(Snapshot(null, emptyList())))
+        assertEquals(0, service.retries)
+
+        service.onRead(retryable)
+        assertEquals(1, service.retries)
+        // Last: it starts a read, and a read running leaves the next failure to it.
+        service.onChanged()
+        assertEquals(0, service.retries)
+    }
+
+    @Test
+    fun afterThreeRetriesItLeavesItToTheWatch() = withService { service ->
+        repeat(4) { service.onRead(retryable) }
+
+        val delays = retryDelays()
+        assertEquals(3, delays.size)
+        delays.zip(listOf(2_000L, 4_000L, 8_000L)).forEach { (delay, base) -> assertTrue(delay in base / 2..base * 3 / 2, "$delay") }
+    }
+
+    @Test
+    fun noRetryForAFailureARetryWillNotFixWithTheScreenOffOrDuringTheLongWait() = withService { service ->
+        val power = shadowOf(context.getSystemService(PowerManager::class.java))
+        service.onRead(SnapshotResult.Failed("HTTP 404 (PGRST202)"))
+        service.onRead(SnapshotResult.Failed("JSONException"))
+
+        power.setIsInteractive(false)
+        service.onRead(retryable)
+
+        power.setIsInteractive(true)
+        repeat(3) { service.onDropped("socket failed HTTP 429: ProtocolException", 0L, refused = true) }
+        service.onRead(retryable)
+
+        assertEquals(emptyList<Long>(), retryDelays())
+        assertEquals(0, service.retries)
     }
 
     @Test

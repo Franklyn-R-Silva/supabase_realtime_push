@@ -111,8 +111,8 @@ returns bigint language sql as $$ select null::bigint $$;
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 17,
-         'seventeen functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 18,
+         'eighteen functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -225,6 +225,7 @@ begin
         ('public.realtime_push_snapshot(text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
+        ('public.realtime_push_report(text, text, jsonb)', array['anon', 'authenticated']),
         ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
         ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
         ('public.realtime_push_signal(uuid[])', array[]::text[]),
@@ -259,7 +260,12 @@ begin
            'anon ' || priv || ' on notifications';
     assert has_table_privilege('authenticated', 'public.realtime_push_notifications', priv) = (priv = 'select'),
            'authenticated ' || priv || ' on notifications';
+    assert not has_table_privilege('anon', 'public.realtime_push_device_health', priv), 'anon ' || priv || ' on device health';
+    assert not has_table_privilege('authenticated', 'public.realtime_push_device_health', priv),
+           'authenticated ' || priv || ' on device health';
   end loop;
+  assert has_table_privilege('service_role', 'public.realtime_push_device_health', 'select'),
+         'service_role select on device health';
 
   perform test.act_as('anon');
   perform test.expect_error($q$select public.realtime_push_register(test.pad43('anon'), test.pad43('s'))$q$, '42501');
@@ -275,9 +281,11 @@ begin
   perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_devices$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_notifications$q$, '42501');
+  perform test.expect_error($q$select * from public.realtime_push_device_health$q$, '42501');
   perform public.realtime_push_snapshot(test.pad43('x'), test.pad43('y'));
   perform public.realtime_push_reply(test.pad43('x'), test.pad43('y'), 'k', 'hi');
   perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
+  perform public.realtime_push_report(test.pad43('x'), test.pad43('y'), '{}');
 
   perform test.act_as('authenticated', md5('alice')::uuid);
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
@@ -287,6 +295,7 @@ begin
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_devices$q$, '42501');
+  perform test.expect_error($q$select * from public.realtime_push_device_health$q$, '42501');
   perform test.expect_error(
     $q$insert into public.realtime_push_notifications (user_id, key, title) values (md5('alice')::uuid, 'k', 't')$q$,
     '42501');
@@ -295,10 +304,12 @@ begin
   perform public.realtime_push_snapshot(test.pad43('x'), test.pad43('y'));
   perform public.realtime_push_reply(test.pad43('x'), test.pad43('y'), 'k', 'hi');
   perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
+  perform public.realtime_push_report(test.pad43('x'), test.pad43('y'), '{}');
 
   perform test.act_as('service_role');
   perform public.realtime_push_signal(null);
   perform public.realtime_push_signal('{}');
+  perform count(*) from public.realtime_push_device_health;
   perform test.act_as('postgres');
 end
 $$;
@@ -822,6 +833,91 @@ end
 $$;
 
 -- =============================================================================
+-- Device health
+-- =============================================================================
+
+\echo '== a report needs the right pair, takes only a small object of the known keys, and signals nothing'
+do $$
+declare
+  v_info jsonb := '{"exempt": true, "notifications": true, "mutedChannels": [], "foregroundService": true,
+                    "sdk": 35, "appVersion": "1.4.0"}';
+begin
+  truncate realtime.sent;
+  perform test.act_as('anon');
+  assert public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-1'), v_info) is null,
+         'replaced secret';
+  assert public.realtime_push_report(test.pad43('alice-phone'), test.pad43('bob-secret'), v_info) is null,
+         'another device''s secret';
+  assert public.realtime_push_report(test.pad43('nobody'), test.pad43('alice-secret-2'), v_info) is null,
+         'unknown topic';
+  assert public.realtime_push_report(test.pad43('alice-phone'), null, v_info) is null, 'null secret';
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_devices where info is not null or reported_at is not null),
+         'a refused report stores nothing';
+
+  perform test.act_as('anon');
+  perform test.expect_error(
+    $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '{"name": "x"}')$q$,
+    '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '[]')$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), null)$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'),
+                                          jsonb_build_object('appVersion', repeat('x', 4096)))$q$, '22023');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_devices where info is not null),
+         'nor does one with other keys, or too large';
+
+  perform test.act_as('anon');
+  assert public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), v_info) is true,
+         'the right pair answers true';
+  perform test.act_as('postgres');
+  assert (select (info, reported_at) = (v_info, now()) from public.realtime_push_devices
+           where topic = test.pad43('alice-phone')), 'the info is stored with its time';
+  assert (select count(*) from public.realtime_push_devices where info is not null) = 1, 'on that device only';
+  assert (select count(*) from realtime.sent) = 0, 'and nobody is signalled';
+end
+$$;
+
+\echo '== device health flags each problem'
+do $$
+declare
+  v_ok jsonb := '{"exempt": true, "notifications": true, "foregroundService": true, "sdk": 35, "appVersion": "1.4.0",
+                  "mutedChannels": ["supabase_realtime_push_connection", "promotions"]}';
+  v    text[];
+begin
+  perform test.act_as('anon');
+  perform public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), v_ok);
+  perform public.realtime_push_report(test.pad43('alice-tablet'), test.pad43('alice-secret-3'),
+    v_ok || '{"exempt": false, "notifications": false, "mutedChannels": ["supabase_realtime_push_messages.chat"]}');
+  -- Odd values from a phone flag nothing, and must not make the view fail.
+  perform public.realtime_push_report(test.pad43('bob-phone'), test.pad43('bob-secret'),
+    '{"exempt": "no", "notifications": 0, "mutedChannels": 7}');
+  perform test.act_as('postgres');
+  update public.realtime_push_devices set seen_at = now() where topic <> test.pad43('alice-tablet');
+  update public.realtime_push_devices set seen_at = now() - interval '3 days' where topic = test.pad43('alice-tablet');
+
+  perform test.act_as('service_role');
+  -- alice's tablet (seen 3 days ago), her phone, then bob's phone.
+  v := array(select coalesce(problem, '-') from public.realtime_push_device_health
+              order by user_id = md5('bob')::uuid, seen_at);
+  perform test.act_as('postgres');
+  assert v = array['unseen for 2 days, not exempt, notifications off, channel off', '-', '-'],
+         format('alice''s tablet has every problem, her phone (only the "connected" and an app channel off) and bob''s none, got %s', v);
+
+  update public.realtime_push_devices set info = v_ok || '{"notifications": false}' where topic = test.pad43('alice-phone');
+  assert (select problem from public.realtime_push_device_health
+           where user_id = md5('alice')::uuid and seen_at = now()) = 'notifications off',
+         'one problem alone';
+  update public.realtime_push_devices set info = null, seen_at = now() where topic = test.pad43('alice-tablet');
+  assert (select count(*) from public.realtime_push_device_health where problem is not null) = 1,
+         'a device that never reported, seen today, has no problem';
+end
+$$;
+
+-- =============================================================================
 -- Device lifetime
 -- =============================================================================
 
@@ -1161,7 +1257,8 @@ begin
   -- Every field of contract section 3, of the right type, or null when optional.
   perform test.expect_check(test.entries(
     ok || '{"body": "b", "silent": true, "reply": true, "markRead": true, "channel": "c",
-            "largeIcon": "https://example.com/a.png", "time": 1, "expiresAt": 2, "lockScreen": "redacted",
+            "largeIcon": "https://example.com/a.png", "image": "https://example.com/map.png",
+            "time": 1, "expiresAt": 2, "lockScreen": "redacted",
             "publicTitle": "New message", "group": "g", "data": {"route": "/"}}',
     '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "data": null}'), '{}');
 
@@ -1180,6 +1277,8 @@ begin
                             array['a: unknown key "largeicon": ignored']);
   perform test.expect_check(test.entries(ok || '{"largeIcon": "http://example.com/a.png"}'),
                             array['a: largeIcon is not https://: ignored']);
+  perform test.expect_check(test.entries(ok || '{"image": "http://example.com/map.png"}'),
+                            array['a: image is not https://: ignored']);
   perform test.expect_check(test.entries(ok || jsonb_build_object('data', jsonb_build_object('x', repeat('x', 4096)))),
                             array['a: data is over 4 KB: entry skipped']);
   perform test.expect_check(test.entries(ok || '{"lockScreen": "secret"}'),
