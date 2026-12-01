@@ -331,7 +331,8 @@ await supabase.rpc('realtime_push_mark_all_read');
 
 To check the whole chain from the app, a signed-in user can send themselves a
 test notification through the inbox (key `realtime_push:test`; a new one
-replaces the last):
+replaces the last, and one within 10 s of the last does nothing and returns
+`null`):
 
 ```dart
 await supabase.rpc('realtime_push_send_test');

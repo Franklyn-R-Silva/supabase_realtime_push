@@ -221,7 +221,8 @@ $$;
 
 -- To the caller only. The previous test row goes first, so pressing a test
 -- button ten times leaves one row: a badge of 1, and no way for a signed-in
--- user to grow the table.
+-- user to grow the table. A call within 10 s of the last test does nothing
+-- and returns null: it caps how fast a signed-in user can make signals.
 create or replace function public.realtime_push_send_test(
   p_title text default 'Test notification',
   p_body  text default ''
@@ -234,8 +235,13 @@ set search_path = ''
 as $$
   delete from public.realtime_push_notifications
    where user_id = auth.uid()
-     and key = 'realtime_push:test';
-  select public.realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body);
+     and key = 'realtime_push:test'
+     and created_at < now() - interval '10 seconds';
+  select public.realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)
+   where not exists (select 1 from public.realtime_push_notifications
+                      where user_id = auth.uid()
+                        and key = 'realtime_push:test'
+                        and created_at >= now() - interval '10 seconds');
 $$;
 
 -- =============================================================================

@@ -527,7 +527,7 @@ begin
 end
 $$;
 
-\echo '== send_test sends to the caller only, and a second call replaces the first'
+\echo '== send_test sends to the caller only, at most once per 10 s, and a later call replaces the first'
 do $$
 declare
   v_first  bigint;
@@ -548,11 +548,19 @@ begin
 
   truncate realtime.sent;
   perform test.act_as('authenticated', md5('alice')::uuid);
+  assert public.realtime_push_send_test('Too soon') is null, 'a call within 10 s returns null';
+  perform test.act_as('postgres');
+  assert (select array_agg(id) from public.realtime_push_notifications) = array[v_first],
+         'and leaves the first one alone';
+  assert (select count(*) from realtime.sent) = 0, 'and sends no signal';
+
+  update public.realtime_push_notifications set created_at = now() - interval '11 seconds' where id = v_first;
+  perform test.act_as('authenticated', md5('alice')::uuid);
   v_second := public.realtime_push_send_test('Again', 'Still here');
   perform test.act_as('postgres');
 
-  assert (select array_agg(id) from public.realtime_push_notifications) = array[v_second],
-         'the second call replaces the first, and nobody else got one';
+  assert v_second is not null and (select array_agg(id) from public.realtime_push_notifications) = array[v_second],
+         'a call 10 s later replaces the first, and nobody else got one';
   v := public.realtime_push_snapshot_for(md5('alice')::uuid);
   assert (v ->> 'badge')::int = 1 and jsonb_array_length(v -> 'notifications') = 1
          and v #>> '{notifications,0,title}' = 'Again' and v #>> '{notifications,0,body}' = 'Still here',

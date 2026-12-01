@@ -104,7 +104,8 @@
   clears every device. Run the script again to get it.
 - `realtime_push_send_test(p_title, p_body)` lets a signed-in user send
   themselves a test notification, under the key `realtime_push:test`; a new
-  one replaces the last. Run the script again to get it.
+  one replaces the last, and one within 10 s of the last does nothing and
+  returns null. Run the script again to get it.
 - README: a `pg_cron` job that deletes devices unseen for 90 days, which
   nothing else cleans up for users who never register again.
 
