@@ -792,7 +792,7 @@ as $$
            ('largeIcon', 'string', false), ('image', 'string', false), ('time', 'number', false),
            ('expiresAt', 'number', false),
            ('lockScreen', null, false), ('publicTitle', 'string', false), ('group', 'string', false),
-           ('data', 'object', false)
+           ('progress', 'object', false), ('ongoing', 'boolean', false), ('data', 'object', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
   entry_problems (pos, problem, skipped) as (
@@ -832,6 +832,17 @@ as $$
     select pos, 'publicTitle without lockScreen "redacted": ignored', false
       from entries
      where jsonb_typeof(e -> 'publicTitle') = 'string' and e -> 'lockScreen' is distinct from '"redacted"'
+    union all
+    -- The phone reads value and max as 32-bit integers: 3.0 is not one. The case keeps the casts off anything but numbers.
+    select pos, 'progress is not {"value": n, "max": m} (whole numbers, 0 <= n <= m, 0 < m <= 2147483647) '
+                || 'or {"indeterminate": true}: ignored', false
+      from entries, lateral (select e -> 'progress' -> 'value', e -> 'progress' -> 'max') p (v, m)
+     where jsonb_typeof(e -> 'progress') = 'object'
+       and e -> 'progress' -> 'indeterminate' is distinct from 'true'
+       and case when jsonb_typeof(p.v) = 'number' and jsonb_typeof(p.m) = 'number'
+                then not (scale(p.v::numeric) = 0 and scale(p.m::numeric) = 0
+                          and p.m::numeric between 1 and 2147483647 and p.v::numeric between 0 and p.m::numeric)
+                else true end
   ),
   -- Of the entries it does not skip, the phone keeps the first of each id.
   duplicates (pos) as (

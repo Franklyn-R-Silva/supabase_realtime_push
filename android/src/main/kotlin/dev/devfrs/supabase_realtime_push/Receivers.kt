@@ -124,6 +124,12 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
         expiresAt = intent.getLongExtra(Shade.EXTRA_EXPIRES_AT, 0).takeIf { intent.hasExtra(Shade.EXTRA_EXPIRES_AT) },
         image = intent.getStringExtra(Shade.EXTRA_IMAGE),
         group = intent.getStringExtra(Shade.EXTRA_GROUP),
+        progress = Progress(
+            intent.getIntExtra(Shade.EXTRA_PROGRESS_VALUE, 0),
+            intent.getIntExtra(Shade.EXTRA_PROGRESS_MAX, 0),
+            intent.getBooleanExtra(Shade.EXTRA_PROGRESS_INDETERMINATE, false),
+        ).takeIf { intent.hasExtra(Shade.EXTRA_PROGRESS_MAX) },
+        ongoing = intent.getBooleanExtra(Shade.EXTRA_ONGOING, false),
     )
 }
 

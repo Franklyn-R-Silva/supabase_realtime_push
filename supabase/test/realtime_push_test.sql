@@ -1482,6 +1482,7 @@ $$;
 do $$
 declare
   ok jsonb := '{"id": "a", "revision": 1, "title": "t"}';
+  p jsonb;
 begin
   -- The snapshot as a whole.
   perform test.expect_check(null, array['-: null: the phone shows no notifications']);
@@ -1503,8 +1504,10 @@ begin
     ok || '{"body": "b", "silent": true, "reply": true, "markRead": true, "channel": "c",
             "largeIcon": "https://example.com/a.png", "image": "https://example.com/map.png",
             "time": 1, "expiresAt": 2, "lockScreen": "redacted",
-            "publicTitle": "New message", "group": "g", "data": {"route": "/"}}',
-    '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "data": null}'), '{}');
+            "publicTitle": "New message", "group": "g", "progress": {"value": 3, "max": 5},
+            "ongoing": true, "data": {"route": "/"}}',
+    '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden",
+      "progress": {"indeterminate": true}, "data": null}'), '{}');
 
   -- One entry each.
   perform test.expect_check(test.entries('"a"'), array['notifications[0]: not a JSON object: entry skipped']);
@@ -1529,6 +1532,21 @@ begin
                             array['a: lockScreen is not "hidden" or "redacted": read as "hidden"']);
   perform test.expect_check(test.entries(ok || '{"publicTitle": "New message"}'),
                             array['a: publicTitle without lockScreen "redacted": ignored']);
+  perform test.expect_check(test.entries(ok || '{"ongoing": "true"}'), array['a: ongoing is not a JSON boolean: ignored']);
+  perform test.expect_check(test.entries(ok || '{"progress": 3}'), array['a: progress is not a JSON object: ignored']);
+  -- What the phone draws, then each progress it ignores.
+  foreach p in array array['{"value": 0, "max": 5}', '{"value": 5, "max": 5}', '{"value": 1, "max": 2147483647}',
+                           '{"indeterminate": true, "value": "x"}']::jsonb[] loop
+    perform test.expect_check(test.entries(ok || jsonb_build_object('progress', p)), '{}');
+  end loop;
+  foreach p in array array['{}', '{"value": 6, "max": 5}', '{"value": -1, "max": 5}', '{"value": 0, "max": 0}',
+                           '{"value": 1.5, "max": 5}', '{"value": 3.0, "max": 5}', '{"value": "3", "max": 5}',
+                           '{"value": 1, "max": 2147483648}', '{"value": 3}', '{"indeterminate": "true"}',
+                           '{"indeterminate": false}']::jsonb[] loop
+    perform test.expect_check(test.entries(ok || jsonb_build_object('progress', p)),
+      array['a: progress is not {"value": n, "max": m} (whole numbers, 0 <= n <= m, 0 < m <= 2147483647) '
+            || 'or {"indeterminate": true}: ignored']);
+  end loop;
 
   -- The phone keeps the first entry of an id that it does not skip.
   perform test.expect_check(test.entries(ok, ok || '{"revision": 2}'), array['a: duplicate id: entry skipped']);

@@ -57,6 +57,10 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
         const val EXTRA_GROUP = "dev.devfrs.supabase_realtime_push.GROUP"
         const val EXTRA_EXPIRES_AT = "dev.devfrs.supabase_realtime_push.EXPIRES_AT"
+        const val EXTRA_PROGRESS_VALUE = "dev.devfrs.supabase_realtime_push.PROGRESS_VALUE"
+        const val EXTRA_PROGRESS_MAX = "dev.devfrs.supabase_realtime_push.PROGRESS_MAX"
+        const val EXTRA_PROGRESS_INDETERMINATE = "dev.devfrs.supabase_realtime_push.PROGRESS_INDETERMINATE"
+        const val EXTRA_ONGOING = "dev.devfrs.supabase_realtime_push.ONGOING"
 
         /** On a posted notification, set only when its picture is there; on the reply intent, the URL. */
         const val EXTRA_IMAGE = "dev.devfrs.supabase_realtime_push.IMAGE"
@@ -364,6 +368,7 @@ internal open class Shade(private val context: Context) {
             .setContentIntent(openApp(n))
             .setDeleteIntent(onDismiss(n))
             .setGroup(n.group?.let(::groupKey))
+            .setOngoing(n.ongoing)
             // A late dismissal of an older revision reads it to leave this one shown.
             .addExtras(
                 Bundle().apply {
@@ -378,6 +383,7 @@ internal open class Shade(private val context: Context) {
         // Before Android 8 the notification, not the channel, carries sound and vibration.
         if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
+        n.progress?.let { builder.setProgress(it.max, it.value, it.indeterminate) }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
         if (n.reply) builder.addAction(replyAction(n, clockOffset))
@@ -385,6 +391,7 @@ internal open class Shade(private val context: Context) {
         when (n.lockScreen) {
             "hidden" -> builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
             // Always a public version, even without a title: Android's own stand-in may show the content title.
+            // No progress bar either: how far along it is says something about it.
             "redacted" -> builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(
                 NotificationCompat.Builder(context, channel)
                     .setSmallIcon(smallIcon(config))
@@ -463,7 +470,11 @@ internal open class Shade(private val context: Context) {
             .putExtra(EXTRA_MARK_READ, n.markRead)
             // Likewise, or the repost leaves its group.
             .putExtra(EXTRA_GROUP, n.group)
+            .putExtra(EXTRA_ONGOING, n.ongoing)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
+        n.progress?.let {
+            intent.putExtra(EXTRA_PROGRESS_VALUE, it.value).putExtra(EXTRA_PROGRESS_MAX, it.max).putExtra(EXTRA_PROGRESS_INDETERMINATE, it.indeterminate)
+        }
         // On the phone's clock: replyFailed posts without the snapshot's clock offset.
         n.expiresAt?.let { intent.putExtra(EXTRA_EXPIRES_AT, it - clockOffset) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
