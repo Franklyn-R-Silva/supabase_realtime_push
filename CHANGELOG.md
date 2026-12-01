@@ -2,6 +2,10 @@
 
 ## 0.2.0 - Unreleased
 
+- A reply that fails no longer drops "Mark as read" from the "Not sent"
+  repost. The action stayed missing until the notification's revision
+  changed.
+
 ## 0.1.0 - 2026-12-01
 
 - Lock screen privacy: a snapshot notification with `"lockScreen": "hidden"`
