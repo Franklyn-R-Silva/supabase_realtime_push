@@ -51,6 +51,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
         const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
         const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
+        const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
 
         /** On a posted notification, set only when its picture is there; on the reply intent, the URL. */
         const val EXTRA_IMAGE = "dev.devfrs.supabase_realtime_push.IMAGE"
@@ -402,6 +403,8 @@ internal open class Shade(private val context: Context) {
             // The "Not sent" repost stays as private as the original.
             .putExtra(EXTRA_LOCK_SCREEN, n.lockScreen)
             .putExtra(EXTRA_PUBLIC_TITLE, n.publicTitle)
+            // Or the "Not sent" repost loses "Mark as read", and reconciling, which sees no change, never brings it back.
+            .putExtra(EXTRA_MARK_READ, n.markRead)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.

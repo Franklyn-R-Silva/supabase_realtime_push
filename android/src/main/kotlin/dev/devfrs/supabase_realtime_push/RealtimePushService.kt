@@ -386,12 +386,14 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             // An https icon never redirects to http.
             LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize, shade.shownImages())
             shade.apply(result.snapshot, config)
+            LastSnapshot.applied(result.snapshot, store)
             store.clearError()
         }
         is SnapshotResult.Rejected -> {
             Log.w(TAG, "the server does not know this device: stopping")
             store.status = Store.REJECTED
             shade.clear()
+            LastSnapshot.clear()
             return false
         }
         is SnapshotResult.Failed -> {

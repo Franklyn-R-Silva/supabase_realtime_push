@@ -28,12 +28,12 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  // What the native side does when the user taps a notification. Returns the
-  // reply envelope its Result gets.
-  Future<ByteData?> tapFromAndroid(Object? arguments) {
+  // What the native side sends: a tap, a snapshot. Returns the reply envelope
+  // its Result gets.
+  Future<ByteData?> fromAndroid(String method, Object? arguments) {
     return messenger.handlePlatformMessage(
       channel.name,
-      channel.codec.encodeMethodCall(MethodCall('tap', arguments)),
+      channel.codec.encodeMethodCall(MethodCall(method, arguments)),
       null,
     );
   }
@@ -385,10 +385,10 @@ void main() {
         final received = <PushTap>[];
         final subscription = SupabaseRealtimePush.taps.listen(received.add);
 
-        await tapFromAndroid({'id': 'a', 'data': '{"k":"v"}'});
-        await tapFromAndroid({'data': '{}'}); // no id
-        await tapFromAndroid('garbage');
-        await tapFromAndroid({'id': 'b'});
+        await fromAndroid('tap', {'id': 'a', 'data': '{"k":"v"}'});
+        await fromAndroid('tap', {'data': '{}'}); // no id
+        await fromAndroid('tap', 'garbage');
+        await fromAndroid('tap', {'id': 'b'});
         await pumpEventQueue();
         await subscription.cancel();
 
@@ -400,7 +400,7 @@ void main() {
     test('a tap with no listener is refused, so Android keeps it', () async {
       await SupabaseRealtimePush.launchTap(); // sets the tap handler
 
-      final refused = await tapFromAndroid({'id': 'a'});
+      final refused = await fromAndroid('tap', {'id': 'a'});
       expect(
         () => channel.codec.decodeEnvelope(refused!),
         throwsA(isA<PlatformException>()),
@@ -408,12 +408,65 @@ void main() {
 
       final received = <PushTap>[];
       final subscription = SupabaseRealtimePush.taps.listen(received.add);
-      final taken = await tapFromAndroid({'id': 'b'});
+      final taken = await fromAndroid('tap', {'id': 'b'});
       await pumpEventQueue();
       await subscription.cancel();
 
       expect(channel.codec.decodeEnvelope(taken!), isNull);
       expect(received.map((t) => t.id), ['b']);
+    });
+  });
+
+  group('snapshots', () {
+    // What the service builds after it applied a snapshot.
+    const applied = {
+      'badge': 3,
+      'notifications': [
+        {
+          'id': 'chat:42',
+          'revision': 1017,
+          'title': 'Ana',
+          'body': 'See you at 3',
+          'data': '{"route":"/chat/42"}',
+        },
+        {'id': 'x', 'revision': 1, 'title': 'Hi', 'body': null, 'data': null},
+      ],
+    };
+
+    void expectApplied(PushSnapshot? snapshot) {
+      expect(snapshot?.badge, 3);
+      final [chat, x] = snapshot!.notifications;
+      expect(
+        [chat.id, chat.revision, chat.title, chat.body],
+        ['chat:42', 1017, 'Ana', 'See you at 3'],
+      );
+      expect(chat.data, {'route': '/chat/42'});
+      expect([x.id, x.body, x.data], ['x', null, isEmpty]);
+    }
+
+    test('lastSnapshot decodes the last one, null when none', () async {
+      reply = (_) => applied;
+
+      expectApplied(await SupabaseRealtimePush.lastSnapshot());
+      expect(calls.single.method, 'lastSnapshot');
+
+      reply = (_) => null;
+      expect(await SupabaseRealtimePush.lastSnapshot(), isNull);
+    });
+
+    test('each snapshot from the service reaches the stream', () async {
+      final received = <PushSnapshot>[];
+      final subscription = SupabaseRealtimePush.snapshots.listen(received.add);
+
+      await fromAndroid('snapshot', applied);
+      await fromAndroid('snapshot', {'badge': null, 'notifications': []});
+      await pumpEventQueue();
+      await subscription.cancel();
+
+      expect(received, hasLength(2));
+      expectApplied(received.first);
+      expect(received.last.badge, isNull);
+      expect(received.last.notifications, isEmpty);
     });
   });
 
@@ -435,6 +488,7 @@ void main() {
     expect(await SupabaseRealtimePush.requestNotificationPermission(), isFalse);
     expect(await SupabaseRealtimePush.areNotificationsEnabled(), isFalse);
     expect(await SupabaseRealtimePush.launchTap(), isNull);
+    expect(await SupabaseRealtimePush.lastSnapshot(), isNull);
     expect(calls, isEmpty);
   });
 }

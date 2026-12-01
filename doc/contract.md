@@ -295,11 +295,18 @@ MethodChannel `supabase_realtime_push`.
 | `areNotificationsEnabled` | — | `bool`, never prompts. `false` when the app's notifications are off (on Android 13+ also while the permission is not granted) or, on Android 8+, the `supabase_realtime_push_messages` channel is blocked (`IMPORTANCE_NONE`). The status does not change: the service keeps running |
 | `openNotificationSettings` | — | `null`. Opens the app's notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`); before Android 8, the app's details page |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
+| `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
 
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps
 a notification while the app is running. Dart answers with an error while
 nothing listens to `taps` (and `notImplemented` before it sets its handler);
 Android then keeps the tap, and the next `launchTap` returns it.
+
+Android → Dart: `snapshot` with the map `lastSnapshot` returns, after each
+snapshot the service applies to the shade, on the main thread, to every
+attached Flutter engine. None while no engine is attached, for a snapshot that
+failed, or once `stop` set the status. The service runs in the app's process:
+no second Realtime connection.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 
@@ -383,7 +390,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
 - **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
-  (`setRemoteInputHistory`) and the Reply action, so the user can try again.
+  (`setRemoteInputHistory`) and the Reply action, so the user can try again,
+  plus "Mark as read" if it had it.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
   is reposted the same way. So does its `image` picture.
   This stays until the snapshot changes or removes that notification. Android
