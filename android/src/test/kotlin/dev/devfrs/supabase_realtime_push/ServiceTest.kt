@@ -6,7 +6,10 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.Looper
 import android.os.PowerManager
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -25,6 +28,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 @RunWith(RobolectricTestRunner::class)
 internal class ServiceTest {
@@ -149,6 +153,70 @@ internal class ServiceTest {
 
         assertTrue(manager.activeNotifications.isEmpty())
         assertNull(alarms.peekNextScheduledAlarm())
+    }
+
+    /** What the plugin answers Dart's [method]. */
+    private fun SupabaseRealtimePushPlugin.call(method: String, arguments: Any? = null): Any? {
+        var answer: Any? = null
+        onMethodCall(
+            MethodCall(method, arguments),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    answer = result
+                }
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                    fail(errorCode)
+                }
+
+                override fun notImplemented() {
+                    fail("$method not implemented")
+                }
+            },
+        )
+        return answer
+    }
+
+    @Test
+    fun anAppliedSnapshotGoesToDartAFailedOneDoesNot() {
+        running(foregroundService = false)
+        val handed = mutableListOf<Map<String, Any?>>()
+        val listener: (Map<String, Any?>) -> Unit = { handed += it }
+        LastSnapshot.listen(listener)
+        try {
+            RealtimePushService.readWithoutService(
+                context,
+                snapshot("""{"badge":3,"notifications":[{"id":"a","revision":1,"title":"Hi","silent":true,"data":{"k":"v"}}]}"""),
+            )
+            RealtimePushService.readWithoutService(context, snapshot("""{"code":"PGRST202"}""", code = 404))
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            LastSnapshot.unlisten(listener)
+        }
+
+        val applied = mapOf(
+            "badge" to 3,
+            "notifications" to listOf(mapOf("id" to "a", "revision" to 1L, "title" to "Hi", "body" to null, "data" to """{"k":"v"}""")),
+        )
+        assertEquals(listOf<Map<String, Any?>>(applied), handed)
+        assertEquals(applied, SupabaseRealtimePushPlugin().also { it.context = context }.call("lastSnapshot"))
+    }
+
+    @Test
+    fun theLastSnapshotIsForgottenForARejectedPairAndOnStop() {
+        running(foregroundService = false)
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+        val one = """{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}"""
+
+        RealtimePushService.readWithoutService(context, snapshot(one))
+        assertNotNull(plugin.call("lastSnapshot"))
+        RealtimePushService.readWithoutService(context, snapshot("null"))
+        assertNull(plugin.call("lastSnapshot"))
+
+        store.status = Store.RUNNING
+        RealtimePushService.readWithoutService(context, snapshot(one))
+        plugin.call("stop", mapOf("forgetDevice" to false))
+        assertNull(plugin.call("lastSnapshot"))
     }
 
     @Test
