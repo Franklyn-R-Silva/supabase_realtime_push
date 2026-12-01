@@ -772,7 +772,8 @@ as $$
     values ('id', 'string', true), ('revision', 'number', true), ('title', 'string', true),
            ('body', 'string', false), ('silent', 'boolean', false), ('reply', 'boolean', false),
            ('markRead', 'boolean', false), ('channel', 'string', false),
-           ('largeIcon', 'string', false), ('time', 'number', false), ('expiresAt', 'number', false),
+           ('largeIcon', 'string', false), ('image', 'string', false), ('time', 'number', false),
+           ('expiresAt', 'number', false),
            ('lockScreen', null, false), ('publicTitle', 'string', false), ('data', 'object', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
@@ -797,9 +798,9 @@ as $$
      where k not in (select key from known)
     union all
     -- Not checked: a host that is a private, loopback or link-local IP address, which the phone ignores too.
-    select pos, 'largeIcon is not https://: ignored', false
-      from entries
-     where jsonb_typeof(e -> 'largeIcon') = 'string' and e ->> 'largeIcon' not like 'https://%'
+    select pos, k || ' is not https://: ignored', false
+      from entries, unnest(array['largeIcon', 'image']) k
+     where jsonb_typeof(e -> k) = 'string' and e ->> k not like 'https://%'
     union all
     -- Close to the phone's count, not exact: jsonb's text has a space after each : and ,.
     select pos, 'data is over 4 KB: entry skipped', true
