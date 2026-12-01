@@ -2,6 +2,11 @@
 
 ## 0.2.0 - Unreleased
 
+- `realtime_push_send_many(p_users, ...)` sends one notification to many
+  users in one statement, so each of their devices gets one signal. README
+  "Limits" covers Realtime's messages per second and how to send a big fleet
+  in chunks. Run the script again to get it.
+
 ## 0.1.0 - 2026-12-01
 
 - Lock screen privacy: a snapshot notification with `"lockScreen": "hidden"`
