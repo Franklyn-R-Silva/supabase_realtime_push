@@ -245,17 +245,20 @@ internal class ShadeTest {
     }
 
     @Test
-    fun aFailedReplyKeepsTheBadgeNumber() {
+    fun aFailedReplyKeepsTheBadgeNumberShownNow() {
         val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
         val shade = Shade(context)
         shade.apply(Snapshot(3, listOf(chat)), config)
-        val replyIntent = shadowOf(shown().getValue("chat").actions.single().actionIntent).savedIntent
-        val badge = replyIntent.getIntExtra(Shade.EXTRA_BADGE, -1)
-        assertEquals(3, badge)
 
-        shade.replyFailed(chat, "on my way", config, badge)
-
+        shade.replyFailed(chat, "on my way", config)
         assertEquals(3, shown().getValue("chat").number)
+
+        // While the reply was in flight, a snapshot moved the badge to a newer notification.
+        shade.apply(Snapshot(4, listOf(n("offer"), chat)), config)
+        shade.replyFailed(chat, "on my way", config)
+
+        assertEquals(0, shown().getValue("chat").number)
+        assertEquals(4, shown().getValue("offer").number)
     }
 
     @Test
