@@ -777,7 +777,7 @@ as $$
      where v is null
     union all
     select null, format('a JSON %s, not an object: the phone %s', jsonb_typeof(v),
-                        case jsonb_typeof(v) when 'null' then 'stops, as for an unknown device'
+                        case jsonb_typeof(v) when 'null' then 'shows no notifications'
                                              else 'fails to read it' end)
       from snap
      where jsonb_typeof(v) <> 'object'

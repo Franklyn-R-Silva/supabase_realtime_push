@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.os.Build
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import io.flutter.plugin.common.MethodCall
@@ -25,8 +26,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowLooper
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.time.Duration
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -413,6 +416,55 @@ internal class ServiceTest {
 
         assertEquals(emptyList<Long>(), retryDelays())
         assertEquals(0, service.retries)
+    }
+
+    private fun reads() = ShadowLog.getLogsForTag(TAG).count { it.msg.startsWith("snapshot failed: ") }
+
+    /** Runs what is due on this looper until [done], which the service's other threads may bring about. */
+    private fun ShadowLooper.idleUntil(done: () -> Boolean) {
+        repeat(1_000) {
+            idle()
+            // Again: a message running on the looper's own thread when done() turned true finishes first.
+            if (done()) return idle()
+            Thread.sleep(10)
+        }
+        fail("timed out")
+    }
+
+    @Test
+    fun aReadThatKeepsFailingIsRetriedThreeTimesThenOnlyOnTheNextSignal() {
+        // The closed port of running(): every read fails at once with a network error, which a retry may fix.
+        running(foregroundService = false)
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(true)
+        val threads = { Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push" }.toSet() }
+        val before = threads()
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        // The service's own thread, where the retries wait for the clock.
+        val looper = shadowOf(((threads() - before).single() as HandlerThread).looper)
+        try {
+            controller.startCommand(0, 1)
+            looper.idle()
+
+            controller.get().onChanged()
+            repeat(3) { n ->
+                looper.idleUntil { retryDelays().size == n + 1 }
+                looper.idleFor(Duration.ofMillis(retryDelays().last()))
+            }
+            looper.idleUntil { reads() == 4 }
+            // Time for any retry the fourth failure would schedule to fire.
+            repeat(10) {
+                looper.idleFor(Duration.ofMinutes(1))
+                Thread.sleep(20)
+            }
+            assertEquals(4, reads())
+            assertEquals(3, retryDelays().size)
+
+            controller.get().onChanged()
+            looper.idleUntil { retryDelays().size == 4 }
+            assertTrue(retryDelays().last() in 1_000L..3_000L, "the count starts over")
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test
