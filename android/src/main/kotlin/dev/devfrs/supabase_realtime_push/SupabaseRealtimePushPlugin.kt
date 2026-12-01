@@ -178,6 +178,10 @@ class SupabaseRealtimePushPlugin :
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },
             channelImportance = call.argument<Map<String, String>>("channelImportance").orEmpty()
                 .mapNotNull { (id, name) -> IMPORTANCE[name]?.let { id to it } }.toMap(),
+            channelSound = call.argument<Map<String, String>>("channelSound").orEmpty(),
+            // Dart's ints arrive as Integer or Long, by size.
+            channelVibration = call.argument<Map<String, List<Number>>>("channelVibration").orEmpty()
+                .mapValues { (_, pattern) -> pattern.map { it.toLong() } },
             foregroundService = call.argument<Boolean>("foregroundService") != false,
         )
         // Without the key in the message: it would reach Dart's logs.

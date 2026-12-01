@@ -20,7 +20,8 @@ internal class StoreTest {
     fun keepsTheWholeConfigUntilCleared() {
         val config = Config(
             "https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"),
-            channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW), foregroundService = false,
+            channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW), channelSound = mapOf("offers" to "offer"),
+            channelVibration = mapOf("offers" to listOf(0L, 400L, 200L, 400L)), foregroundService = false,
         )
 
         store.config = config

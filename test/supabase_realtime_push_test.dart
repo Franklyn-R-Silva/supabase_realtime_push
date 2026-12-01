@@ -94,6 +94,8 @@ void main() {
         'smallIcon': null,
         'channels': <String, String>{},
         'channelImportance': <String, String>{},
+        'channelSound': <String, String>{},
+        'channelVibration': <String, List<int>>{},
         'foregroundService': true,
         'allowCleartext': false,
       });
@@ -156,6 +158,45 @@ void main() {
         'news': 'medium',
         'offers': 'low',
       });
+    });
+
+    test('sends a PushChannel sound and vibration and rejects a vibration that '
+        'never vibrates', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        channels: {
+          'chat': const PushChannel('Chat'),
+          'tasks': const PushChannel(
+            'Tasks',
+            sound: 'new_task',
+            vibration: [0, 400, 200, 400],
+          ),
+        },
+      );
+
+      final arguments = calls.single.arguments as Map;
+      expect(arguments['channelSound'], {'tasks': 'new_task'});
+      expect(arguments['channelVibration'], {
+        'tasks': [0, 400, 200, 400],
+      });
+
+      for (final vibration in [
+        <int>[],
+        [0, 0],
+        [0, 400, -200, 400],
+      ]) {
+        await expectLater(
+          SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: 'anon',
+            channels: {'tasks': PushChannel('Tasks', vibration: vibration)},
+          ),
+          throwsArgumentError,
+          reason: '$vibration',
+        );
+      }
+      expect(calls, hasLength(1));
     });
 
     test('rejects a URL that is not http or https', () async {
