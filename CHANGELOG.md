@@ -121,6 +121,13 @@
   deletes the caller's device seen least recently beyond that, and signals
   it, so a script can no longer register thousands of pairs that every
   notification to that user fans out to. Run the script again to get it.
+- Security: a device ends with the session it was registered in.
+  `realtime_push_register` stores the JWT's `session_id`, and when Supabase
+  Auth deletes that session (a sign-out with scope `global` or `others`, a
+  password change, a revoked session) the device is deleted and signalled,
+  so a lost phone stops even if its app never runs again. A session that
+  already ended cannot register a device. Devices registered before have no
+  session and are left alone. Run the script again to get it.
 - Security: a `largeIcon` whose host is a private, loopback or link-local IP
   address is ignored, like a non-https one, so a snapshot cannot make the
   phone send requests inside the network it is on. The README now says to
