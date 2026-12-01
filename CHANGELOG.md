@@ -7,6 +7,14 @@
   and orders. Each group with two or more entries shown gets one quiet summary,
   without the badge number, whose tap opens the app. Swiping it swipes the
   whole group, and each entry counts as swiped. The inbox does not set it.
+- A `realtime_push_snapshot_for` that returns a JSON `null` (a jsonb column
+  holding `null`) now gives an empty snapshot, like a SQL `null`. It reached
+  the phone as `null`, which stopped the service as `rejected` for a device
+  that was still registered. Run the script again to get it.
+- `realtime_push_check(user_id)` lists what the phone would skip or ignore in
+  a user's snapshot (a missing title, a duplicate id, a typo such as
+  `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
+  editor. Run the script again to get it.
 - `realtime_push_send_many(p_users, ...)` sends one notification to many
   users in one statement, so each of their devices gets one signal. README
   "Limits" covers Realtime's messages per second and how to send a big fleet
