@@ -187,7 +187,9 @@ or whose processor another app keeps awake (music, navigation), at the same
 time, not every phone: size the limit for your busiest hour, with room to
 spare. Self-hosted Realtime accepts **200** concurrent
 connections per tenant by default and refuses the rest with `429 Too many
-connected users`. Refused phones silently stop getting notifications.
+connected users`. Refused phones get their notifications late: after three
+refusals in a row the service waits 5 minutes between tries and reads the
+snapshot meanwhile, and `lastError()` reports the refusal.
 
 ```yaml
 # docker-compose, realtime service
