@@ -52,7 +52,7 @@ flutter test integration_test/e2e_test.dart \
   --dart-define=SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" \
   --dart-define=E2E_EMAIL="$email" --dart-define=E2E_PASSWORD="$password" &
 test_pid=$!
-trap 'code=$?; kill "$test_pid" 2>/dev/null; [ "$code" = 0 ] || adb logcat -d -s SupabaseRealtimePush | tail -n 50' EXIT
+trap 'code=$?; kill "$test_pid" 2>/dev/null || true; [ "$code" = 0 ] || adb logcat -d -s SupabaseRealtimePush | tail -n 50' EXIT
 
 # Includes the build. Sending after the join tests the Realtime signal, not
 # the snapshot every join reads.

@@ -38,7 +38,7 @@ starts with the test that shows the bug.
 [`e2e.yaml`](.github/workflows/e2e.yaml) checks the whole path on an Android 14
 emulator against a local Supabase, from the Supabase CLI's latest release. It
 runs every night, from Actions > e2e > Run workflow, and on PRs that change it
-or `example/integration_test/`. It is slow (10 to 15 minutes) and not a required
+or `example/integration_test/`. It takes about 7 minutes and is not a required
 check: a red run is a reason to look, not a blocked merge.
 
 [`example/integration_test/e2e.sh`](example/integration_test/e2e.sh) runs
