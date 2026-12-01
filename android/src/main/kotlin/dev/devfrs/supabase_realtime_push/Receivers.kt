@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.core.app.RemoteInput
+import org.json.JSONArray
 import kotlin.concurrent.thread
 
 /**
@@ -70,8 +71,9 @@ internal class DismissReceiver : BroadcastReceiver() {
 }
 
 /**
- * The user replied from the shade (contract §9). Sent off the main thread; Android keeps the
- * notification's spinner until it is posted again or removed, so both outcomes do one of those.
+ * The user replied, or tapped one of the snapshot's buttons, in the shade (contract §9, §11). Sent off
+ * the main thread; Android keeps a reply's spinner until the notification is posted again or removed,
+ * so both outcomes do one of those.
  */
 internal class ReplyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -80,7 +82,9 @@ internal class ReplyReceiver : BroadcastReceiver() {
             Log.w(TAG, "reply intent not ours")
             return
         }
-        val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Shade.KEY_REPLY_TEXT) ?: return
+        val action = intent.getStringExtra(Shade.EXTRA_ACTION)
+        // A button carries no text: empty, the "Not sent" repost shows none.
+        val text = if (action != null) "" else RemoteInput.getResultsFromIntent(intent)?.getCharSequence(Shade.KEY_REPLY_TEXT) ?: return
         val n = repliedTo(intent) ?: return
         val pending = goAsync()
         thread(name = "supabase-realtime-push-reply") {
@@ -91,7 +95,12 @@ internal class ReplyReceiver : BroadcastReceiver() {
                 val credentials = store.credentials() ?: return@thread
                 val shade = Shade(context)
                 // Sent counts as a dismissal, like a tap: the user has read it, and the next snapshot would put it back.
-                if (sendReply(replyRequest(config, credentials, n.id, text.toString()))) {
+                val sent = if (action != null) {
+                    sendReply(actionRequest(config, credentials, n.id, action), what = "action")
+                } else {
+                    sendReply(replyRequest(config, credentials, n.id, text.toString()))
+                }
+                if (sent) {
                     shade.dismissed(n.id, n.revision)
                 } else {
                     shade.replyFailed(n, text, config)
@@ -105,7 +114,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
     }
 }
 
-/** The notification a Reply intent was built for, as [Shade.replyFailed] posts it again; `null` without its id or title. */
+/** The notification a Reply or button intent was built for, as [Shade.replyFailed] posts it again; `null` without its id or title. */
 internal fun repliedTo(intent: Intent): SnapshotNotification? {
     return SnapshotNotification(
         id = intent.getStringExtra(Shade.EXTRA_ID) ?: return null,
@@ -114,7 +123,7 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
         body = intent.getStringExtra(Shade.EXTRA_BODY),
         silent = false,
         data = intent.getStringExtra(Shade.EXTRA_DATA),
-        reply = true,
+        reply = intent.getBooleanExtra(Shade.EXTRA_REPLY, false),
         channel = intent.getStringExtra(Shade.EXTRA_CHANNEL),
         largeIcon = intent.getStringExtra(Shade.EXTRA_LARGE_ICON),
         time = intent.getLongExtra(Shade.EXTRA_TIME, 0).takeIf { intent.hasExtra(Shade.EXTRA_TIME) },
@@ -130,6 +139,7 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
             intent.getBooleanExtra(Shade.EXTRA_PROGRESS_INDETERMINATE, false),
         ).takeIf { intent.hasExtra(Shade.EXTRA_PROGRESS_MAX) },
         ongoing = intent.getBooleanExtra(Shade.EXTRA_ONGOING, false),
+        actions = parseActions(intent.getStringExtra(Shade.EXTRA_ACTIONS)?.let { JSONArray(it) }),
     )
 }
 

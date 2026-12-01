@@ -62,6 +62,10 @@
 --   - "Mark as read" from the notification: the inbox offers it. With your
 --     own data, add 'markRead', true and replace realtime_push_read_for (it
 --     gets the user id and the notification id) the same way.
+--   - Buttons such as Approve and Decline: add 'actions', a list of
+--     {"id", "title"}, to a notification, and replace realtime_push_action_for
+--     (it gets the user id, the notification id and the action id) the same
+--     way. Only an action that the user's snapshot lists for that id reaches it.
 --   - Read rows stay, so an app can show its history, and so do expired
 --     ones. Trim them on a schedule with the delete in README "5. Send a
 --     notification", which wakes no phone.
@@ -69,7 +73,7 @@
 --     the SQL editor):
 --       select * from public.realtime_push_device_health where problem is not null;
 --
--- Contract: doc/contract.md, sections 1, 3, 7, 9 and 10.
+-- Contract: doc/contract.md, sections 1, 3, 7, 9, 10 and 11.
 
 -- =============================================================================
 -- Devices
@@ -578,6 +582,78 @@ end;
 $$;
 
 -- =============================================================================
+-- Action buttons from the notification
+-- =============================================================================
+
+-- What a button does is yours, like a reply: approve a request, confirm a
+-- pickup. The inbox offers none ("Mark as read" has its own function above),
+-- so the default refuses every action, as realtime_push_reply_for does: a
+-- snapshot of yours that offers buttons before you replace this shows "Not
+-- sent". Created only when missing, so a version you wrote survives running
+-- this file again.
+do $do$
+begin
+  if to_regprocedure('public.realtime_push_action_for(uuid, text, text)') is null then
+    create function public.realtime_push_action_for(p_user uuid, p_id text, p_action text)
+    returns void
+    language plpgsql
+    volatile
+    set search_path = ''
+    as $fn$
+    begin
+      raise exception 'realtime_push_action_for: replace this function to accept actions'
+        using errcode = '0A000';
+    end;
+    $fn$;
+  end if;
+end
+$do$;
+
+-- Called by the device without a session, like the reply: true once your
+-- function took the action, null for a wrong pair without saying which half
+-- was wrong. p_id and p_action come from the phone, so only an entry of the
+-- user's snapshot, as it is now, and one of that entry's actions reach your
+-- function; anything else is error 22023. Any error reaches the phone as
+-- "Not sent".
+create or replace function public.realtime_push_action(p_topic text, p_secret text, p_id text, p_action text)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid;
+  v_snapshot jsonb;
+begin
+  select d.user_id
+    into v_user
+    from public.realtime_push_devices d
+   where d.topic = p_topic
+     and d.secret_hash = sha256(convert_to(p_secret, 'UTF8'));
+
+  if v_user is null then
+    return null;
+  end if;
+
+  v_snapshot := public.realtime_push_snapshot_for(v_user);
+  if not exists (
+    select 1
+      from jsonb_array_elements(case when jsonb_typeof(v_snapshot -> 'notifications') = 'array'
+                                     then v_snapshot -> 'notifications' end) n,
+           jsonb_array_elements(case when jsonb_typeof(n -> 'actions') = 'array' then n -> 'actions' end) a
+     where n ->> 'id' = p_id
+       and a ->> 'id' = p_action
+  ) then
+    raise exception 'realtime_push_action: not an action the snapshot offers' using errcode = '22023';
+  end if;
+
+  perform public.realtime_push_action_for(v_user, p_id, p_action);
+  return true;
+end;
+$$;
+
+-- =============================================================================
 -- Device health
 -- =============================================================================
 
@@ -793,7 +869,8 @@ as $$
            ('largeIcon', 'string', false), ('image', 'string', false), ('time', 'number', false),
            ('expiresAt', 'number', false),
            ('lockScreen', null, false), ('publicTitle', 'string', false), ('group', 'string', false),
-           ('progress', 'object', false), ('ongoing', 'boolean', false), ('data', 'object', false)
+           ('progress', 'object', false), ('ongoing', 'boolean', false), ('data', 'object', false),
+           ('actions', 'array', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
   entry_problems (pos, problem, skipped) as (
@@ -844,6 +921,20 @@ as $$
                 then not (scale(p.v::numeric) = 0 and scale(p.m::numeric) = 0
                           and p.m::numeric between 1 and 2147483647 and p.v::numeric between 0 and p.m::numeric)
                 else true end
+    union all
+    select pos, format('actions[%s] has no non-empty string id and title: ignored', a.i - 1), false
+      from entries,
+           jsonb_array_elements(case when jsonb_typeof(e -> 'actions') = 'array' then e -> 'actions' end)
+             with ordinality as a (x, i)
+     where not coalesce(jsonb_typeof(x -> 'id') = 'string' and x ->> 'id' <> ''
+                        and jsonb_typeof(x -> 'title') = 'string' and x ->> 'title' <> '', false)
+    union all
+    -- Android shows 3: Reply, the actions in order, then Mark as read. Close, not exact: every item counts.
+    select pos, 'reply, actions and markRead make more than 3 buttons: the phone shows the first 3', false
+      from entries
+     where jsonb_typeof(e) = 'object'
+       and (e @> '{"reply": true}')::int + (e @> '{"markRead": true}')::int
+           + jsonb_array_length(case when jsonb_typeof(e -> 'actions') = 'array' then e -> 'actions' else '[]' end) > 3
   ),
   -- Of the entries it does not skip, the phone keeps the first of each id.
   duplicates (pos) as (
@@ -911,6 +1002,8 @@ revoke all on function public.realtime_push_reply_for(uuid, text, text) from pub
 revoke all on function public.realtime_push_reply(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_read_for(uuid, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_read(text, text, text) from public, anon, authenticated;
+revoke all on function public.realtime_push_action_for(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.realtime_push_action(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_report(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal_due() from public, anon, authenticated;
@@ -926,6 +1019,7 @@ grant execute on function public.realtime_push_send_test(text, text) to authenti
 grant execute on function public.realtime_push_snapshot(text, text) to anon, authenticated;
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
+grant execute on function public.realtime_push_action(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_report(text, text, jsonb) to anon, authenticated;
 grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
 grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;

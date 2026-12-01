@@ -136,8 +136,8 @@ returns setof bigint language sql as $$ select null::bigint $$;
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 19,
-         'nineteen functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 21,
+         'twenty-one functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -250,6 +250,7 @@ begin
         ('public.realtime_push_snapshot(text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
+        ('public.realtime_push_action(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_report(text, text, jsonb)', array['anon', 'authenticated']),
         ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz)', array[]::text[]),
         ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz)',
@@ -259,6 +260,7 @@ begin
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
         ('public.realtime_push_read_for(uuid, text)', array[]::text[]),
+        ('public.realtime_push_action_for(uuid, text, text)', array[]::text[]),
         ('public.realtime_push_notifications_changed()', array[]::text[]),
         ('public.realtime_push_devices_deleted()', array[]::text[]),
         ('public.realtime_push_check(uuid)', array[]::text[])
@@ -310,12 +312,14 @@ begin
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_action_for(md5('alice')::uuid, 'k', 'a')$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_devices$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_notifications$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_device_health$q$, '42501');
   perform public.realtime_push_snapshot(test.pad43('x'), test.pad43('y'));
   perform public.realtime_push_reply(test.pad43('x'), test.pad43('y'), 'k', 'hi');
   perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
+  perform public.realtime_push_action(test.pad43('x'), test.pad43('y'), 'k', 'a');
   perform public.realtime_push_report(test.pad43('x'), test.pad43('y'), '{}');
 
   perform test.act_as('authenticated', md5('alice')::uuid);
@@ -326,6 +330,7 @@ begin
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_action_for(md5('alice')::uuid, 'k', 'a')$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_devices$q$, '42501');
   perform test.expect_error($q$select * from public.realtime_push_device_health$q$, '42501');
   perform test.expect_error(
@@ -336,6 +341,7 @@ begin
   perform public.realtime_push_snapshot(test.pad43('x'), test.pad43('y'));
   perform public.realtime_push_reply(test.pad43('x'), test.pad43('y'), 'k', 'hi');
   perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
+  perform public.realtime_push_action(test.pad43('x'), test.pad43('y'), 'k', 'a');
   perform public.realtime_push_report(test.pad43('x'), test.pad43('y'), '{}');
 
   perform test.act_as('service_role');
@@ -1513,7 +1519,8 @@ begin
             "largeIcon": "https://example.com/a.png", "image": "https://example.com/map.png",
             "time": 1, "expiresAt": 2, "lockScreen": "redacted",
             "publicTitle": "New message", "group": "g", "progress": {"value": 3, "max": 5},
-            "ongoing": true, "data": {"route": "/"}}',
+            "ongoing": true, "data": {"route": "/"},
+            "actions": [{"id": "approve", "title": "Approve"}]}',
     '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden",
       "progress": {"indeterminate": true}, "data": null}'), '{}');
 
@@ -1555,10 +1562,93 @@ begin
       array['a: progress is not {"value": n, "max": m} (whole numbers, 0 <= n <= m, 0 < m <= 2147483647) '
             || 'or {"indeterminate": true}: ignored']);
   end loop;
+  perform test.expect_check(test.entries(ok || '{"actions": {"id": "approve", "title": "Approve"}}'),
+                            array['a: actions is not a JSON array: ignored']);
+  perform test.expect_check(test.entries(ok || '{"actions": [{"id": "approve"}, "decline", {"id": "", "title": "Ask"}]}'),
+                            array['a: actions[0] has no non-empty string id and title: ignored',
+                                  'a: actions[1] has no non-empty string id and title: ignored',
+                                  'a: actions[2] has no non-empty string id and title: ignored']);
+  perform test.expect_check(test.entries(ok || '{"actions": [{"id": "a", "title": "A"}, {"id": "b", "title": "B"},
+                                                             {"id": "c", "title": "C"}]}'), '{}');
+  perform test.expect_check(test.entries(ok || '{"reply": true, "markRead": true,
+                                                 "actions": [{"id": "a", "title": "A"}, {"id": "b", "title": "B"}]}'),
+                            array['a: reply, actions and markRead make more than 3 buttons: the phone shows the first 3']);
 
   -- The phone keeps the first entry of an id that it does not skip.
   perform test.expect_check(test.entries(ok, ok || '{"revision": 2}'), array['a: duplicate id: entry skipped']);
   perform test.expect_check(test.entries(ok - 'title', ok), array['a: title is missing: entry skipped']);
+end
+$$;
+
+-- =============================================================================
+-- Action buttons
+-- =============================================================================
+
+\echo '== the default realtime_push_action_for refuses an action the snapshot offers'
+do $$
+begin
+  -- The realtime_push_snapshot_for of the realtime_push_check tests returns test.snapshot.
+  perform set_config('test.snapshot', test.entries(
+    '{"id": "leave:7", "revision": 1, "title": "Leave request",
+      "actions": [{"id": "approve", "title": "Approve"}, {"id": "decline", "title": "Decline"}]}')::text, true);
+  perform test.act_as('anon');
+  perform test.expect_error(
+    $q$select public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'leave:7', 'approve')$q$,
+    '0A000');
+  perform test.act_as('postgres');
+end
+$$;
+
+create table test.actions (user_id uuid, id text, action text);
+create or replace function public.realtime_push_action_for(p_user uuid, p_id text, p_action text)
+returns void language sql as $$
+  insert into test.actions values (p_user, p_id, p_action)
+$$;
+
+\ir ../realtime_push.sql
+
+\echo '== an action needs the right pair and an action the snapshot lists, and the replaced handler survives the script'
+do $$
+begin
+  perform set_config('test.snapshot', test.entries(
+    '{"id": "leave:7", "revision": 1, "title": "Leave request",
+      "actions": [{"id": "approve", "title": "Approve"}, {"id": "decline", "title": "Decline"}]}',
+    '{"id": "leave:8", "revision": 1, "title": "Expense", "markRead": true}')::text, true);
+  perform test.act_as('anon');
+  assert public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-1'), 'leave:7', 'approve') is null,
+         'replaced secret';
+  assert public.realtime_push_action(test.pad43('alice-phone'), test.pad43('bob-secret'), 'leave:7', 'approve') is null,
+         'another device''s secret';
+  assert public.realtime_push_action(test.pad43('nobody'), test.pad43('alice-secret-2'), 'leave:7', 'approve') is null,
+         'unknown topic';
+  assert public.realtime_push_action(test.pad43('alice-phone'), null, 'leave:7', 'approve') is null, 'null secret';
+  -- p_id and p_action come from the phone: only an action the snapshot lists for that id gets through.
+  perform test.expect_error(
+    $q$select public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'leave:7', 'delete')$q$,
+    '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'leave:8', 'approve')$q$,
+    '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'leave:9', 'approve')$q$,
+    '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-2'), null, null)$q$,
+    '22023');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from test.actions), 'a refused action reaches nothing';
+
+  perform test.act_as('anon');
+  assert public.realtime_push_action(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'leave:7', 'decline')
+         is true, 'a listed action answers true';
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform test.expect_error($q$select public.realtime_push_action_for(md5('alice')::uuid, 'leave:7', 'approve')$q$,
+                            '42501');
+  perform test.act_as('postgres');
+  assert (select count(*) from test.actions) = 1
+         and exists (select 1 from test.actions
+                      where user_id = md5('alice')::uuid and id = 'leave:7' and action = 'decline'),
+         'one action handed over, with the device''s user, the notification id and the action';
 end
 $$;
 

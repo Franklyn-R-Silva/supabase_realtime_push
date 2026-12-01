@@ -124,6 +124,37 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun keepsTheFirst3ActionsWithANonEmptyStringIdAndTitle() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "req", "revision": 1, "title": "T", "actions": [
+                {"id": "approve", "title": "Approve"},
+                {"id": "approve", "title": "Approve again"},
+                {"id": "", "title": "Empty id"},
+                {"id": "untitled", "title": ""},
+                {"id": 3, "title": "A number"},
+                {"title": "No id"},
+                "decline",
+                {"id": "decline", "title": "Decline"},
+                {"id": "ask", "title": "Ask"},
+                {"id": "fourth", "title": "Fourth"}
+              ]},
+              {"id": "object", "revision": 1, "title": "T", "actions": {"id": "approve", "title": "Approve"}},
+              {"id": "none", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(
+            listOf(SnapshotAction("approve", "Approve"), SnapshotAction("decline", "Decline"), SnapshotAction("ask", "Ask")),
+            snapshot.notifications[0].actions,
+        )
+        assertEquals(emptyList<SnapshotAction>(), snapshot.notifications[1].actions)
+        assertEquals(emptyList<SnapshotAction>(), snapshot.notifications[2].actions)
+    }
+
+    @Test
     fun readsTheChannelAndOnlyAnHttpsLargeIcon() {
         val snapshot = parseSnapshot(
             """

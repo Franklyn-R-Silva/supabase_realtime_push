@@ -22,16 +22,25 @@ internal fun replyRequest(config: Config, credentials: Credentials, id: String, 
  * Blocking: call it off the main thread. `true` only when the server answered `true`; a wrong
  * pair (`null`), an HTTP error or a timeout is `false`. Never log the text or the response body.
  */
-internal fun sendReply(request: Request, http: OkHttpClient = replyHttp): Boolean = try {
+internal fun sendReply(request: Request, http: OkHttpClient = replyHttp, what: String = "reply"): Boolean = try {
     http.newCall(request).execute().use { response ->
         val sent = response.isSuccessful && response.body?.string()?.trim() == "true"
-        if (!sent) Log.w(TAG, "reply not sent: ${failureReason(response)}")
+        if (!sent) Log.w(TAG, "$what not sent: ${failureReason(response)}")
         sent
     }
 } catch (e: Exception) {
-    Log.w(TAG, "reply not sent: ${e.javaClass.simpleName}")
+    Log.w(TAG, "$what not sent: ${e.javaClass.simpleName}")
     false
 }
+
+/** The SQL function behind the snapshot's action buttons (contract §11). Sent and answered like a reply. */
+internal const val ACTION_FUNCTION = "realtime_push_action"
+
+internal fun actionRequest(config: Config, credentials: Credentials, id: String, action: String): Request = rpcRequest(
+    config,
+    ACTION_FUNCTION,
+    JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret).put("p_id", id).put("p_action", action),
+)
 
 /** The SQL function behind the "Mark as read" action (contract §10). */
 internal const val READ_FUNCTION = "realtime_push_read"

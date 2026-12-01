@@ -73,6 +73,33 @@ internal class ReplyTest {
     }
 
     @Test
+    fun anActionGoesToItsOwnFunctionWithThePairTheIdAndTheAction() {
+        val request = actionRequest(config, credentials, "leave:7", "approve")
+
+        assertEquals("POST", request.method)
+        assertEquals("https://xyz.supabase.co/rest/v1/rpc/realtime_push_action", request.url.toString())
+        assertEquals("sb_publishable_abc", request.header("apikey"))
+        assertNull(request.header("Authorization"))
+        assertEquals("public", request.header("Content-Profile"))
+
+        val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+        assertEquals(setOf("p_topic", "p_secret", "p_id", "p_action"), body.keys().asSequence().toSet())
+        assertEquals(credentials.topic, body.getString("p_topic"))
+        assertEquals(credentials.secret, body.getString("p_secret"))
+        assertEquals("leave:7", body.getString("p_id"))
+        assertEquals("approve", body.getString("p_action"))
+    }
+
+    @Test
+    fun aRefusedActionLogsAsAnAction() {
+        val error = """{"code":"22023","message":"realtime_push_action: not an action the snapshot offers"}"""
+
+        assertFalse(sendReply(actionRequest(config, credentials, "leave:7", "approve"), answering(400, error), what = "action"))
+
+        assertEquals(listOf("action not sent: HTTP 400 (22023)"), ShadowLog.getLogsForTag(TAG).map { it.msg })
+    }
+
+    @Test
     fun markAsReadGoesToItsOwnFunctionWithThePairAndNoBearer() {
         val request = readRequest(config, credentials, "chat:42")
 

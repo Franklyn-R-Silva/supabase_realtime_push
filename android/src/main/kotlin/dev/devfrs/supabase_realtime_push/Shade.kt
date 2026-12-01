@@ -61,6 +61,11 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_PROGRESS_MAX = "dev.devfrs.supabase_realtime_push.PROGRESS_MAX"
         const val EXTRA_PROGRESS_INDETERMINATE = "dev.devfrs.supabase_realtime_push.PROGRESS_INDETERMINATE"
         const val EXTRA_ONGOING = "dev.devfrs.supabase_realtime_push.ONGOING"
+        const val EXTRA_REPLY = "dev.devfrs.supabase_realtime_push.REPLY"
+        const val EXTRA_ACTIONS = "dev.devfrs.supabase_realtime_push.ACTIONS"
+
+        /** On an action button's intent, the tapped action's id; null on the Reply intent. */
+        const val EXTRA_ACTION = "dev.devfrs.supabase_realtime_push.ACTION"
 
         /** On a posted notification, set only when its picture is there; on the reply intent, the URL. */
         const val EXTRA_IMAGE = "dev.devfrs.supabase_realtime_push.IMAGE"
@@ -219,10 +224,10 @@ internal open class Shade(private val context: Context) {
     }
 
     /**
-     * The reply typed under [n] did not reach the server. Posted again, alerting, with "Not sent"
-     * in the header, the text under it and the Reply action to try again. Posted even if a
-     * snapshot removed [n] meanwhile: the next snapshot takes it away, the text is not lost silently.
-     * Not if [n] expired meanwhile: it is removed, as reconciling does.
+     * The reply typed under [n], or the action tapped on it ([text] empty), did not reach the server.
+     * Posted again, alerting, with "Not sent" in the header, the text under it and its actions to try
+     * again. Posted even if a snapshot removed [n] meanwhile: the next snapshot takes it away, the text
+     * is not lost silently. Not if [n] expired meanwhile: it is removed, as reconciling does.
      */
     fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
@@ -386,8 +391,11 @@ internal open class Shade(private val context: Context) {
         n.progress?.let { builder.setProgress(it.max, it.value, it.indeterminate) }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
+        // Android shows 3 actions. In this order, past 3: Mark as read is left out first, then the last buttons.
+        val room = if (n.reply) 2 else 3
         if (n.reply) builder.addAction(replyAction(n, clockOffset))
-        if (n.markRead) builder.addAction(readAction(n))
+        for (button in n.actions.take(room)) builder.addAction(replyAction(n, clockOffset, button))
+        if (n.markRead && n.actions.size < room) builder.addAction(readAction(n))
         when (n.lockScreen) {
             "hidden" -> builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
             // Always a public version, even without a title: Android's own stand-in may show the content title.
@@ -402,7 +410,8 @@ internal open class Shade(private val context: Context) {
             )
         }
         if (unsent != null) {
-            builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed)).setRemoteInputHistory(arrayOf(unsent))
+            builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed))
+                .setRemoteInputHistory(arrayOf(unsent).takeIf { unsent.isNotEmpty() })
         }
         return builder.build()
     }
@@ -447,14 +456,17 @@ internal open class Shade(private val context: Context) {
     )
 
     /**
-     * Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile,
-     * sealed ([seal]) because the intent is mutable.
+     * Reply, or with [button] one of the snapshot's action buttons (contract §11). Carries what
+     * [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile, sealed ([seal])
+     * because the Reply intent is mutable. A button's is not, and is sealed too: same receiver, same check.
      */
-    private fun replyAction(n: SnapshotNotification, clockOffset: Long): NotificationCompat.Action {
-        val label = context.getString(R.string.supabase_realtime_push_reply)
+    private fun replyAction(n: SnapshotNotification, clockOffset: Long, button: SnapshotAction? = null): NotificationCompat.Action {
+        val label = button?.title ?: context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
             .setAction(ACTION_REPLY)
-            .setData(Uri.fromParts("supabase-realtime-push", n.id, null))
+            // The data makes each (id, action) pair its own PendingIntent; extras do not count.
+            .setData(Uri.fromParts("supabase-realtime-push", n.id, button?.id))
+            .putExtra(EXTRA_ACTION, button?.id)
             .putExtra(EXTRA_ID, n.id)
             .putExtra(EXTRA_REVISION, n.revision)
             .putExtra(EXTRA_TITLE, n.title)
@@ -471,21 +483,24 @@ internal open class Shade(private val context: Context) {
             // Likewise, or the repost leaves its group.
             .putExtra(EXTRA_GROUP, n.group)
             .putExtra(EXTRA_ONGOING, n.ongoing)
+            // And its Reply and buttons: a failed action reposts them too.
+            .putExtra(EXTRA_REPLY, n.reply)
+            .putExtra(EXTRA_ACTIONS, actionsJson(n.actions))
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         n.progress?.let {
             intent.putExtra(EXTRA_PROGRESS_VALUE, it.value).putExtra(EXTRA_PROGRESS_MAX, it.max).putExtra(EXTRA_PROGRESS_INDETERMINATE, it.indeterminate)
         }
         // On the phone's clock: replyFailed posts without the snapshot's clock offset.
         n.expiresAt?.let { intent.putExtra(EXTRA_EXPIRES_AT, it - clockOffset) }
-        // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
-        // component stops a redirect, the seal a changed extra.
+        // Last, over every extra above. Mutable for Reply, or the system cannot add the typed text: the
+        // explicit component stops a redirect, the seal a changed extra. A button needs no fill-in.
         intent.putExtra(EXTRA_SEAL, seal(intent.extras, store.tapKey()))
-        val reply = PendingIntentCompat.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT, true)
-        return NotificationCompat.Action.Builder(0, label, reply)
-            .addRemoteInput(RemoteInput.Builder(KEY_REPLY_TEXT).setLabel(label).build())
-            // Someone holding the locked phone must not reply as its owner.
+        val pending = PendingIntentCompat.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT, button == null)
+        val action = NotificationCompat.Action.Builder(0, label, pending)
+            // Someone holding the locked phone must not reply, or approve, as its owner.
             .setAuthenticationRequired(true)
-            .build()
+        if (button == null) action.addRemoteInput(RemoteInput.Builder(KEY_REPLY_TEXT).setLabel(label).build())
+        return action.build()
     }
 
     private fun readAction(n: SnapshotNotification): NotificationCompat.Action {
