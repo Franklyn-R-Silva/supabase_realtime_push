@@ -2,6 +2,11 @@
 
 ## 0.2.0 - Unreleased
 
+- `realtime_push_check(user_id)` lists what the phone would skip or ignore in
+  a user's snapshot (a missing title, a duplicate id, a typo such as
+  `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
+  editor. Run the script again to get it.
+
 ## 0.1.0 - 2026-12-01
 
 - Lock screen privacy: a snapshot notification with `"lockScreen": "hidden"`
@@ -170,10 +175,6 @@
   sound, `PushImportance.medium` rings without popping up. A plain name still
   works and stays high. Android keeps a channel's importance once created, so
   changing it later needs a new channel id.
-- `realtime_push_check(user_id)` lists what the phone would skip or ignore in
-  a user's snapshot (a missing title, a duplicate id, a typo such as
-  `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
-  editor. Run the script again to get it.
 
 ## 0.0.1 - 2026-11-28
 
