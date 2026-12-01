@@ -100,19 +100,44 @@ values (md5('alice')::uuid), (md5('bob')::uuid), (md5('carol')::uuid), (md5('dav
 \ir ../realtime_push.sql
 \ir ../realtime_push.sql
 
-\echo '== an install from before expires_at gets the column, and its 6-argument realtime_push_send is replaced'
-alter table public.realtime_push_notifications drop column expires_at;
-drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz);
+\echo '== an install of 0.1.0 gets expires_at and send_at, and its 6-argument realtime_push_send is replaced'
+-- Their select policy, without send_at, which the script replaces.
+drop policy realtime_push_notifications_own on public.realtime_push_notifications;
+create policy realtime_push_notifications_own on public.realtime_push_notifications
+  for select to authenticated using (user_id = (select auth.uid()));
+alter table public.realtime_push_notifications drop column expires_at, drop column send_at;
+drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function public.realtime_push_signal_due();
 create function public.realtime_push_send(p_user uuid, p_key text, p_title text, p_body text default '',
                                           p_data jsonb default '{}', p_silent boolean default false)
 returns bigint language sql as $$ select null::bigint $$;
 \ir ../realtime_push.sql
 
+\echo '== an install from before send_at gets the column, and its 7-argument send and send_many are replaced'
+-- Their select policy, without send_at, which the script replaces.
+drop policy realtime_push_notifications_own on public.realtime_push_notifications;
+create policy realtime_push_notifications_own on public.realtime_push_notifications
+  for select to authenticated using (user_id = (select auth.uid()));
+alter table public.realtime_push_notifications drop column send_at;
+drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function public.realtime_push_signal_due();
+create function public.realtime_push_send(p_user uuid, p_key text, p_title text, p_body text default '',
+                                          p_data jsonb default '{}', p_silent boolean default false,
+                                          p_expires_at timestamptz default null)
+returns bigint language sql as $$ select null::bigint $$;
+create function public.realtime_push_send_many(p_users uuid[], p_key text, p_title text, p_body text default '',
+                                               p_data jsonb default '{}', p_silent boolean default false,
+                                               p_expires_at timestamptz default null)
+returns setof bigint language sql as $$ select null::bigint $$;
+\ir ../realtime_push.sql
+
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 18,
-         'eighteen functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 19,
+         'nineteen functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -132,8 +157,8 @@ begin
   assert (select count(*) from pg_constraint
            where conrelid = 'public.realtime_push_devices'::regclass and contype = 'f') = 2,
          'two foreign keys on devices, to the user and to the session';
-  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 2,
-         'two indexes on notifications';
+  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 3,
+         'three indexes on notifications';
   assert not exists (select 1 from pg_proc
                       where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%'
                         and prosecdef and not ('search_path=""' = any (coalesce(proconfig, '{}')))),
@@ -226,9 +251,11 @@ begin
         ('public.realtime_push_reply(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_report(text, text, jsonb)', array['anon', 'authenticated']),
-        ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
-        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)', array[]::text[]),
+        ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz)', array[]::text[]),
+        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz)',
+         array[]::text[]),
         ('public.realtime_push_signal(uuid[])', array[]::text[]),
+        ('public.realtime_push_signal_due()', array[]::text[]),
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
         ('public.realtime_push_read_for(uuid, text)', array[]::text[]),
@@ -241,14 +268,17 @@ begin
     assert has_function_privilege(r.who, r.fn, 'execute') = (r.who = any (r.allowed)),
            format('%s execute on %s', r.who, r.fn);
   end loop;
-  assert has_function_privilege('service_role', 'public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz)',
+  assert has_function_privilege('service_role',
+                                'public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz)',
                                 'execute'), 'service_role execute on send';
   assert has_function_privilege('service_role',
-                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz)',
+                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz)',
                                 'execute'),
          'service_role execute on send_many';
   assert has_function_privilege('service_role', 'public.realtime_push_signal(uuid[])', 'execute'),
          'service_role execute on signal';
+  assert has_function_privilege('service_role', 'public.realtime_push_signal_due()', 'execute'),
+         'service_role execute on signal_due';
   assert has_function_privilege('service_role', 'public.realtime_push_check(uuid)', 'execute'),
          'service_role execute on check';
 
@@ -276,6 +306,7 @@ begin
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_send_many(array[md5('alice')::uuid], 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_signal_due()$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
@@ -291,6 +322,7 @@ begin
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_send_many(array[md5('alice')::uuid], 'k', 't')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_signal(array[md5('alice')::uuid])$q$, '42501');
+  perform test.expect_error($q$select public.realtime_push_signal_due()$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_snapshot_for(md5('alice')::uuid)$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_reply_for(md5('alice')::uuid, 'k', 'hi')$q$, '42501');
   perform test.expect_error($q$select public.realtime_push_read_for(md5('alice')::uuid, 'k')$q$, '42501');
@@ -309,6 +341,7 @@ begin
   perform test.act_as('service_role');
   perform public.realtime_push_signal(null);
   perform public.realtime_push_signal('{}');
+  perform public.realtime_push_signal_due();
   perform count(*) from public.realtime_push_device_health;
   perform test.act_as('postgres');
 end
@@ -589,6 +622,94 @@ begin
   v := array(select coalesce(c.id, '-') || ': ' || c.problem from public.realtime_push_check(md5('alice')::uuid) c);
   assert v = '{}', format('expiresAt, as a number and as null, got %s', v);
   perform test.act_as('postgres');
+end
+$$;
+
+\echo '== a row not due yet is in neither the snapshot nor the badge, signals nobody, and is signalled once due'
+do $$
+declare
+  v_due    bigint;
+  v_booked bigint;
+  v_soon   bigint;
+  v        jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  v_booked := public.realtime_push_send(md5('alice')::uuid, 'appt', 'Booked for 9:00');
+  perform test.act_as('postgres');
+  truncate realtime.sent;
+
+  perform test.act_as('service_role');
+  v_soon := public.realtime_push_send(md5('alice')::uuid, 'appt', 'In one hour', p_send_at => now() + interval '1 hour');
+  perform public.realtime_push_send_many(array[md5('alice')::uuid, md5('carol')::uuid], 'pay', 'Payment due today',
+                                         '', '{}', false, null, now() + interval '1 hour');
+  -- Already expired when it becomes due: never shown.
+  perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Your code', p_expires_at => now() - interval '1 second',
+                                    p_send_at => now() + interval '1 hour');
+  perform test.act_as('postgres');
+
+  assert not exists (select 1 from realtime.sent), 'inserting rows not due yet signals nobody';
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].revision') = jsonb_build_array(v_booked)
+     and (v ->> 'badge')::int = 1 and (v ->> 'more')::int = 0,
+         format('only the due row, which the newer row of its key does not hide before it is due, got %s', v);
+  assert public.realtime_push_snapshot_for(md5('carol')::uuid) = '{"badge": 0, "more": 0, "notifications": []}'::jsonb,
+         'send_many waits too';
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  assert (select array_agg(id) from public.realtime_push_notifications) = array[v_booked],
+         'alice''s select on the table shows her due row, not the ones not due yet';
+  perform test.act_as('postgres');
+
+  -- Reading now would cancel what the user has not seen yet.
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_mark_read('pay');
+  perform public.realtime_push_mark_all_read();
+  perform test.act_as('anon');
+  perform public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'appt');
+  perform test.act_as('postgres');
+  assert (select count(*) from public.realtime_push_notifications where read_at is null and send_at is not null) = 4,
+         'reading leaves the rows not due yet unread';
+  assert (select read_at is not null from public.realtime_push_notifications where id = v_booked), 'and reads the due one';
+  update public.realtime_push_notifications set read_at = null where id = v_booked;
+
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal_due();
+  perform test.act_as('postgres');
+  assert not exists (select 1 from realtime.sent), 'signal_due signals nobody before the time';
+
+  -- An hour later: the rows, written an hour ago, became due 30 s ago.
+  update public.realtime_push_notifications
+     set created_at = now() - interval '1 hour', send_at = now() - interval '30 seconds'
+   where send_at is not null;
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal_due();
+  perform test.act_as('postgres');
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'signal_due signals each of alice''s devices once, and carol has none';
+
+  v_due := (extract(epoch from now() - interval '30 seconds') * 1000)::bigint;
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].id') = '["pay", "appt"]'::jsonb,
+         format('the due rows show, the expired one does not, got %s', v);
+  assert (v #>> '{notifications,1,revision}')::bigint = v_soon and v #>> '{notifications,1,title}' = 'In one hour'
+     and (v #>> '{notifications,1,time}')::bigint = v_due and (v #>> '{notifications,0,time}')::bigint = v_due,
+         format('the scheduled row replaces the older one of its key, with its due time as time, got %s', v);
+  assert (v ->> 'badge')::int = 3, format('the badge counts both rows of appt and pay, got %s', v);
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  assert (select count(*) from public.realtime_push_notifications) = 4
+     and exists (select 1 from public.realtime_push_notifications where id = v_soon),
+         'once due, her select shows all four';
+  perform test.act_as('postgres');
+
+  update public.realtime_push_notifications set send_at = now() - interval '2 minutes' where send_at is not null;
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal_due();
+  perform test.act_as('postgres');
+  assert not exists (select 1 from realtime.sent), 'signal_due looks back one minute only';
 end
 $$;
 

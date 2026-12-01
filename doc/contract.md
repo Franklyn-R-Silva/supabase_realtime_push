@@ -344,23 +344,29 @@ no second Realtime connection.
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the reply to `realtime_push_reply_for(user, p_id, p_text)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty `p_id` or a blank or null `p_text` is error `22023` |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
-| `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key, which signals every device |
+| `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due, which signals every device |
 | `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
 | `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
-| `realtime_push_notifications` | the user reads own rows (RLS); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
-| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires. Same `p_key` = same notification |
-| `realtime_push_send_many(p_users uuid[], p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null)` | your backend, `service_role` | `realtime_push_send` to every listed user in one `insert ... select`, so the trigger runs once and signals each device once; returns the row ids. A user listed twice gets one row; a null user, and a null or empty `p_users`, add nothing. Every signal leaves at commit: keeping under Realtime's messages per second (README "Limits") is the caller's job, by sending in chunks, each its own transaction |
-| `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
-| `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows, in one statement, so one signal |
+| `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
+| `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody, and neither does inserting rows whose `send_at` is still ahead |
+| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires, a null `p_send_at` is due now. Same `p_key` = same notification |
+| `realtime_push_send_many(p_users uuid[], p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | `realtime_push_send` to every listed user in one `insert ... select`, so the trigger runs once and signals each device once; returns the row ids. A user listed twice gets one row; a null user, and a null or empty `p_users`, add nothing. Every signal leaves at commit: keeping under Realtime's messages per second (README "Limits") is the caller's job, by sending in chunks, each its own transaction |
+| `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key that are due |
+| `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows that are due, in one statement, so one signal |
 | `realtime_push_send_test(p_title default 'Test notification', p_body default '')` | the app, signed in | Deletes the caller's rows of key `realtime_push:test`, then `realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)` and returns its id: one test notification at most, and only to the caller. Within 10 s of the caller's last test it does nothing and returns `null`, which caps how fast a signed-in user can make signals |
 
-The default snapshot has one notification per `key`: its newest unread row,
-with `revision` = that row's id, `time` = its `created_at` and `expiresAt` =
-its `expires_at` (null without one). A key whose newest row has expired is
-left out: an older row of it does not come back. Newest first, at most 20;
-`badge` counts the unread rows that have not expired of the keys left. It
-sets `markRead` and never sets `reply`, `channel`, `largeIcon`, `image` or
+The default snapshot reads only rows that are due (`send_at` null or past):
+until then a row is as if not sent, and an older row of its key stays. It
+has one notification per `key`: its newest unread row that is due, with
+`revision` = that row's id, `time` = the later of its `created_at` and
+`send_at`, and `expiresAt` = its `expires_at` (null without one). Newest is
+by id, so `revision` only grows: a row of the same key sent while a
+scheduled one waits replaces it for good. A key whose newest row has expired
+is left out: an older row of it does not come back, and a row that expires
+before it is due is never shown. Newest first, at most 20; `badge` counts the
+unread rows that are due and have not expired of the keys left. It sets
+`markRead` and never sets `reply`, `channel`, `largeIcon`, `image` or
 `lockScreen`.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
