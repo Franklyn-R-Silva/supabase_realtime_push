@@ -286,6 +286,7 @@ abstract final class SupabaseRealtimePush {
     if (!isSupported) {
       throw UnsupportedError('supabase_realtime_push runs on Android only.');
     }
+    _listen();
     final raw = await _channel.invokeMapMethod<String, Object?>('device');
     final topic = raw?['topic'];
     final secret = raw?['secret'];
@@ -436,6 +437,7 @@ abstract final class SupabaseRealtimePush {
       }
     }
     if (!isSupported) return;
+    _listen();
     await _channel.invokeMethod<void>('start', {
       'supabaseUrl': supabaseUrl.toString(),
       'publishableKey': publishableKey,
@@ -475,12 +477,14 @@ abstract final class SupabaseRealtimePush {
   /// `realtime_push_unregister`.
   static Future<void> stop({bool forgetDevice = false}) async {
     if (!isSupported) return;
+    _listen();
     await _channel.invokeMethod<void>('stop', {'forgetDevice': forgetDevice});
   }
 
   /// What the service is doing now.
   static Future<PushStatus> status() async {
     if (!isSupported) return PushStatus.stopped;
+    _listen();
     final name = await _channel.invokeMethod<String>('status');
     return PushStatus.values.asNameMap()[name] ?? PushStatus.stopped;
   }
@@ -495,6 +499,7 @@ abstract final class SupabaseRealtimePush {
   /// [stop] and [start] until the next snapshot that works.
   static Future<PushError?> lastError() async {
     if (!isSupported) return null;
+    _listen();
     final raw = await _channel.invokeMapMethod<String, Object?>('lastError');
     final reason = raw?['reason'];
     final at = raw?['at'];
@@ -515,6 +520,7 @@ abstract final class SupabaseRealtimePush {
   /// comes back, quietly, with the next snapshot.
   static Future<void> setFocus(String? id) async {
     if (!isSupported) return;
+    _listen();
     await _channel.invokeMethod<void>('setFocus', {'id': id});
   }
 
@@ -522,6 +528,7 @@ abstract final class SupabaseRealtimePush {
   /// apps run the service without the "connected" notification.
   static Future<bool> isIgnoringBatteryOptimizations() async {
     if (!isSupported) return false;
+    _listen();
     return await _channel.invokeMethod<bool>(
           'isIgnoringBatteryOptimizations',
         ) ??
@@ -537,6 +544,7 @@ abstract final class SupabaseRealtimePush {
   /// use FCM.
   static Future<void> requestIgnoreBatteryOptimizations() async {
     if (!isSupported) return;
+    _listen();
     await _channel.invokeMethod<void>('requestIgnoreBatteryOptimizations');
   }
 
@@ -546,14 +554,17 @@ abstract final class SupabaseRealtimePush {
   /// Android 14+ the user can also just swipe that notification away.
   static Future<void> openConnectedNotificationSettings() async {
     if (!isSupported) return;
+    _listen();
     await _channel.invokeMethod<void>('openConnectedNotificationSettings');
   }
 
   /// Asks for the notification permission (Android 13+). True when granted,
-  /// and always true below Android 13. To check without prompting, use
+  /// and always true below Android 13. A call while the dialog shows, a double
+  /// tap say, gets that dialog's answer. To check without prompting, use
   /// [areNotificationsEnabled].
   static Future<bool> requestNotificationPermission() async {
     if (!isSupported) return false;
+    _listen();
     return await _channel.invokeMethod<bool>('requestNotificationPermission') ??
         false;
   }
@@ -565,6 +576,7 @@ abstract final class SupabaseRealtimePush {
   /// and offer [openNotificationSettings]. Never prompts.
   static Future<bool> areNotificationsEnabled() async {
     if (!isSupported) return false;
+    _listen();
     return await _channel.invokeMethod<bool>('areNotificationsEnabled') ??
         false;
   }
@@ -573,6 +585,7 @@ abstract final class SupabaseRealtimePush {
   /// notifications back on. Before Android 8, the app's settings page.
   static Future<void> openNotificationSettings() async {
     if (!isSupported) return;
+    _listen();
     await _channel.invokeMethod<void>('openNotificationSettings');
   }
 
@@ -609,11 +622,15 @@ abstract final class SupabaseRealtimePush {
   /// at startup; later ones arrive on [snapshots]. Kept in memory only.
   static Future<PushSnapshot?> lastSnapshot() async {
     if (!isSupported) return null;
+    _listen();
     return PushSnapshot._fromPlatform(
       await _channel.invokeMethod<Object?>('lastSnapshot'),
     );
   }
 
+  // Called first by every method that talks to Android. Until the handler is
+  // set, Flutter holds the latest message from Android and hands it to it
+  // later: a previous user's snapshot after stop(forgetDevice: true), say.
   static void _listen() {
     if (_listening || !isSupported) return;
     _listening = true;

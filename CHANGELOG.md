@@ -109,6 +109,16 @@
   `start`, `stop`, `setFocus` and the other calls, and lets the test emit
   snapshots, taps and a `launchTap` (README, "In your tests"). The package now
   depends on `flutter_test`, from the Flutter SDK, for it.
+- A tap made before the app's first call to the package waited in Flutter for
+  whoever listened to `taps` next, even after `stop(forgetDevice: true)`, and
+  the first `launchTap()` returned null. Every call now takes it, so it waits
+  for the next `launchTap()` like any tap nothing listens to. And
+  `stop(forgetDevice: true)` forgets a tap waiting there: the next user's
+  `launchTap()` no longer returns the previous user's.
+- A second `requestNotificationPermission()` while the dialog shows gets that
+  dialog's answer; it threw a `PlatformException` with code `busy`.
+- README "6. Handle taps" opens the tap that launched the app, and listens to
+  `taps` before it reads `launchTap()`.
 
 ## 0.1.0 - 2026-12-01
 

@@ -19,6 +19,21 @@ void main() {
     );
   });
 
+  // First in the file: the package sets its handler once, on the app's first
+  // call to it, and Flutter holds a message from Android until then.
+  test(
+    'a tap before the app first calls the package waits for that call',
+    () async {
+      await push.emitTap(const PushTap(id: 'chat:1'));
+      expect(push.launchTap, isNull);
+
+      // Nothing listens to taps: refused, so it waits for launchTap.
+      await SupabaseRealtimePush.status();
+
+      expect((await SupabaseRealtimePush.launchTap())?.id, 'chat:1');
+    },
+  );
+
   // One check for each public member of SupabaseRealtimePush, through the fake.
   final checks = <String, Future<void> Function()>{
     'isSupported': () async {
@@ -38,15 +53,22 @@ void main() {
       expect(push.status, PushStatus.running);
     },
     'stop': () async {
+      // No device pair to keep yet, as on Android.
+      await SupabaseRealtimePush.stop();
+      expect(push.status, PushStatus.unregistered);
+
       push.status = PushStatus.running;
       await push.emitSnapshot(const PushSnapshot(badge: 1));
       await SupabaseRealtimePush.stop();
       expect(push.status, PushStatus.stopped);
       expect(push.lastSnapshot, isNull);
 
+      push.launchTap = const PushTap(id: 'previous user');
       await SupabaseRealtimePush.stop(forgetDevice: true);
       expect(push.status, PushStatus.unregistered);
+      expect(push.launchTap, isNull);
       expect(push.calls.map((c) => c.arguments), [
+        {'forgetDevice': false},
         {'forgetDevice': false},
         {'forgetDevice': true},
       ]);

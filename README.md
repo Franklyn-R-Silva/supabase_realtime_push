@@ -580,10 +580,13 @@ the app registers it again on its next launch, as
 ### 6. Handle taps
 
 ```dart
-final launch = await SupabaseRealtimePush.launchTap(); // opened the app
-SupabaseRealtimePush.taps.listen((tap) {               // app was running
+void open(PushTap tap) {
   if (tap.data['route'] case final String route) router.go(route);
-});
+}
+
+// Listen first: a tap while nothing listens waits for launchTap.
+SupabaseRealtimePush.taps.listen(open); // app was running
+if (await SupabaseRealtimePush.launchTap() case final tap?) open(tap); // opened the app
 ```
 
 ## Your own data instead of the inbox
@@ -980,7 +983,8 @@ testWidgets('shows the unread count', (tester) async {
   `lastSnapshot`. `start` and `stop` change `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
-  `taps` becomes the next `launchTap`.
+  `taps` becomes the next `launchTap`. Sent before the app's first call to the
+  package, Flutter holds the latest one until that call, as on a phone.
 - The package calls it on Android only, the platform `flutter test` runs as
   unless a test sets `debugDefaultTargetPlatformOverride`.
 
