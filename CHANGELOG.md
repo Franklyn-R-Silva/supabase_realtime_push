@@ -2,6 +2,11 @@
 
 ## 0.1.0 - Unreleased
 
+- Lock screen privacy: a snapshot notification with `"lockScreen": "hidden"`
+  stays off a secure lock screen; `"redacted"` shows only its `publicTitle`
+  there ("New message") when the user hides sensitive content, and during
+  screen sharing on Android 15+. Any other value counts as `"hidden"`. A
+  failed reply reposts it just as private. The inbox sets neither.
 - `lastError()`: the service's latest failure (a snapshot that failed, a
   connection refused before it joined, the foreground refused) and when it
   happened, or `null` once a snapshot works. It tells an app why nothing
