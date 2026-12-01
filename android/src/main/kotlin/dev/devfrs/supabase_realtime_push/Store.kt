@@ -21,8 +21,6 @@ internal data class Config(
     val channels: Map<String, String> = emptyMap(),
     /** False: never the "connected" notification; without the exemption the service then runs only while the app is open. */
     val foregroundService: Boolean = true,
-    /** True: `http` to any host, not only local development. Insecure, the app's explicit choice. */
-    val allowCleartext: Boolean = false,
 )
 
 internal data class Credentials(val topic: String, val secret: String)
@@ -87,7 +85,6 @@ internal class Store(context: Context) {
                 smallIcon = prefs.getString("smallIcon", null),
                 channels = readMap("channels") { json, id -> json.optString(id) },
                 foregroundService = prefs.getBoolean("foregroundService", true),
-                allowCleartext = prefs.getBoolean("allowCleartext", false),
             )
         }
         set(value) {
@@ -102,7 +99,6 @@ internal class Store(context: Context) {
                 .putString("smallIcon", value?.smallIcon)
                 .putString("channels", value?.channels?.let { JSONObject(it).toString() })
                 .putBoolean("foregroundService", value?.foregroundService ?: true)
-                .putBoolean("allowCleartext", value?.allowCleartext ?: false)
                 .commit()
         }
 

@@ -161,11 +161,10 @@ class SupabaseRealtimePushPlugin :
             channels = call.argument<Map<String, String>>("channels").orEmpty()
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },
             foregroundService = call.argument<Boolean>("foregroundService") != false,
-            allowCleartext = call.argument<Boolean>("allowCleartext") == true,
         )
         // Without the key in the message: it would reach Dart's logs.
         if (isSecretKey(config.publishableKey)) return bad("publishableKey is a secret or service_role key, which bypasses RLS")
-        insecureCleartextHost(config.supabaseUrl, config.allowCleartext)?.let {
+        insecureCleartextHost(config.supabaseUrl, call.argument<Boolean>("allowCleartext") == true)?.let {
             return bad("cleartext http to $it is readable on the network: use https, or start(allowCleartext: true)")
         }
         blockedCleartextHost(config.supabaseUrl, NetworkSecurityPolicy.getInstance()::isCleartextTrafficPermitted)?.let {
