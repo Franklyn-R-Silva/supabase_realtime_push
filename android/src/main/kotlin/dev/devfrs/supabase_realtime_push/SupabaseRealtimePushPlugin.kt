@@ -42,7 +42,8 @@ class SupabaseRealtimePushPlugin :
         val FUNCTION_NAME = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
     }
 
-    private lateinit var context: Context
+    // internal: TapTest attaches to an activity without a Flutter engine.
+    internal lateinit var context: Context
     private var channel: MethodChannel? = null
     private var binding: ActivityPluginBinding? = null
     private var launchTap: Map<String, String?>? = null

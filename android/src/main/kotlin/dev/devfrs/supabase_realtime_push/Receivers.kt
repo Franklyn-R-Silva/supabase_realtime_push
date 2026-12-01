@@ -105,7 +105,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
                 if (sendReply(replyRequest(config, credentials, n.id, text.toString()))) {
                     shade.dismissed(n.id, n.revision)
                 } else {
-                    shade.replyFailed(n, text, config, intent.getIntExtra(Shade.EXTRA_BADGE, -1).takeIf { it >= 0 })
+                    shade.replyFailed(n, text, config)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "reply not handled: ${e.javaClass.simpleName}")
