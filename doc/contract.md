@@ -381,10 +381,10 @@ option, `sdk` `Build.VERSION.SDK_INT` and `appVersion` the package's
 10 s timeout. The service checks it after every snapshot it applies, the
 watchdog's included, and sends it only when it differs from the last one sent,
 kept in the app's `SharedPreferences`; `start` clears that, so the first
-snapshot after it always sends. Any HTTP answer counts as sent: a failure is
-logged once and tried again only when something changes or `start` runs; a
-network error tries again after the next snapshot. It never changes the shade or
-`lastError`.
+snapshot after it always sends. A network error, HTTP 5xx, 408 or 429 tries
+again after the next snapshot. Any other HTTP answer counts as sent: a failure
+is logged once and tried again only when something changes or `start` runs. It
+never changes the shade or `lastError`.
 
 ## 8. Self-hosted Realtime
 
