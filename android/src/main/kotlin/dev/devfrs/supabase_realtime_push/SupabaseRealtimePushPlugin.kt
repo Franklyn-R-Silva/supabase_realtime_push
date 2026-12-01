@@ -191,6 +191,8 @@ class SupabaseRealtimePushPlugin :
         val store = Store(context)
         store.credentialsOrCreate()
         store.config = config
+        // Reported again after the first snapshot: the row may be new (a new pair, or registered again after `rejected`).
+        store.reported = null
         store.status = Store.RUNNING
         try {
             RealtimePushService.start(context)

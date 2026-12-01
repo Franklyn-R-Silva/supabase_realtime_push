@@ -100,6 +100,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
+- [Device health](#device-health)
 - [Security](#security)
 - [Limits](#limits)
 - [Feedback and contributing](#feedback-and-contributing)
@@ -878,6 +879,37 @@ the status bar falls back to the app icon.
 Some manufacturers kill background apps more aggressively than Android does.
 If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyapp.com).
 
+## Device health
+
+Which phones will miss notifications, and why? Each phone reports its
+settings to the database after the first snapshot that follows `start`, and
+again whenever one of them changes. The `realtime_push_device_health` view
+lists every device with a `problem`. It reads every user's devices, so only
+`service_role` (your backend) and the SQL editor can query it:
+
+```sql
+select user_id, seen_at, problem, info ->> 'appVersion' as app_version
+  from realtime_push_device_health
+ where problem is not null
+ order by seen_at;
+```
+
+`problem` is `null` when nothing is wrong, or lists what is, such as
+`not exempt, notifications off`:
+
+- `unseen for 2 days`: no snapshot read in two days. The phone is off or
+  offline, the app was uninstalled, or Android has restricted the app.
+- `not exempt`: not exempt from battery optimization (see
+  [Battery](#battery-and-the-connected-notification)).
+- `notifications off`: the user turned off the app's notifications, or did
+  not grant the permission on Android 13+.
+- `channel off`: the user turned off one of the package's message channels.
+
+`info` is the phone's latest report (`exempt`, `notifications`,
+`mutedChannels`, `foregroundService`, `sdk`, `appVersion`) and `reported_at`
+its time. Both stay `null` until the phone reports, for example while it runs
+a version of your app from before this feature.
+
 ## Security
 
 - The topic is public and the signal carries nothing: knowing a topic tells
@@ -906,6 +938,14 @@ If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyap
   changing the password or revoking that session deletes and signals it, so a
   lost phone stops without its app running. A session that ended cannot
   register a device again, though its access token works until it expires.
+- Each phone reports to its own device row whether it is exempt from battery
+  optimization, whether its notifications are on, the ids of the app's
+  notification channels the user turned off, `foregroundService`, the
+  Android SDK level and the app's version name
+  ([Device health](#device-health)). That is all: no notification content,
+  and nothing that identifies the phone or its user beyond the row it
+  already has. Only `service_role` can read it. The database refuses a
+  report with other keys or over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

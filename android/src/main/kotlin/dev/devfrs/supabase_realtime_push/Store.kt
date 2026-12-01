@@ -57,6 +57,7 @@ internal class Store(context: Context) {
         private const val POSTED = "posted"
         private const val LAST_ERROR = "lastError"
         private const val LAST_ERROR_AT = "lastErrorAt"
+        private const val REPORTED = "reported"
         private val LOCK = Any()
 
         private fun randomToken(): String {
@@ -149,6 +150,13 @@ internal class Store(context: Context) {
     fun clearError() {
         prefs.edit().remove(LAST_ERROR).remove(LAST_ERROR_AT).apply()
     }
+
+    /** The last [deviceInfo] sent to `realtime_push_report`, as JSON; null sends the next one whatever it says. */
+    var reported: String?
+        get() = prefs.getString(REPORTED, null)
+        set(value) {
+            prefs.edit().putString(REPORTED, value).apply()
+        }
 
     private fun <T> readMap(key: String, value: (JSONObject, String) -> T): Map<String, T> {
         val json = try {

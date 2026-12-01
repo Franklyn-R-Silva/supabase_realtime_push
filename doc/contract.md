@@ -324,7 +324,7 @@ no second Realtime connection.
 
 | Object | Who calls it | What it does |
 |---|---|---|
-| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`, `session_id` (references `auth.sessions` on delete cascade; null on rows registered before it). Deleting rows (unregister, the session ended, the user deleted, your own cleanup) sends each deleted topic seen in the last 60 days the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
+| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`, `session_id` (references `auth.sessions` on delete cascade; null on rows registered before it), `info` and `reported_at` (the latest `realtime_push_report` and its time; null until the phone reports). Deleting rows (unregister, the session ended, the user deleted, your own cleanup) sends each deleted topic seen in the last 60 days the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
 | `realtime_push_register(p_topic, p_secret, p_platform default 'android')` | the app, signed in | Upserts the device for `auth.uid()`, with `session_id` from `auth.jwt()`, set again on every call. A topic owned by another user is refused, and so is a session that already ended (error `23503`). Also deletes the caller's other devices not seen for 60 days, and keeps at most 10 per user: this one and the 9 others seen most recently |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
@@ -334,6 +334,8 @@ no second Realtime connection.
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
 | `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due, which signals every device |
+| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
+| `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
 | `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody, and neither does inserting rows whose `send_at` is still ahead |
@@ -357,6 +359,36 @@ unread rows that are due and have not expired of the keys left. It sets
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
+
+The device's report, `p_info`, holds settings and versions only, never
+notification content or anything that names the phone or its user:
+
+```json
+{
+  "exempt": false,
+  "notifications": true,
+  "mutedChannels": ["supabase_realtime_push_connection"],
+  "foregroundService": true,
+  "sdk": 35,
+  "appVersion": "1.4.0"
+}
+```
+
+`exempt` is the battery-optimization exemption, `notifications`
+`areNotificationsEnabled()` of `NotificationManagerCompat`, `mutedChannels`
+the ids of the app's channels set to `IMPORTANCE_NONE` (all of them, the
+app's own included; empty before Android 8), `foregroundService` the `start`
+option, `sdk` `Build.VERSION.SDK_INT` and `appVersion` the package's
+`versionName` (left out when it has none). `POST
+<supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
+`{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
+10 s timeout. The service checks it after every snapshot it applies, the
+watchdog's included, and sends it only when it differs from the last one sent,
+kept in the app's `SharedPreferences`; `start` clears that, so the first
+snapshot after it always sends. Any HTTP answer counts as sent: a failure is
+logged once and tried again only when something changes or `start` runs; a
+network error tries again after the next snapshot. It never changes the shade or
+`lastError`.
 
 ## 8. Self-hosted Realtime
 
