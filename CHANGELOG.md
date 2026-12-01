@@ -6,6 +6,10 @@
   a user's snapshot (a missing title, a duplicate id, a typo such as
   `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
   editor. Run the script again to get it.
+- `realtime_push_send_many(p_users, ...)` sends one notification to many
+  users in one statement, so each of their devices gets one signal. README
+  "Limits" covers Realtime's messages per second and how to send a big fleet
+  in chunks. Run the script again to get it.
 - `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
   shade (its `badge` and notifications) reaches Dart while the app runs, for an
   unread badge without a Realtime connection of the app's own. Kept in memory
