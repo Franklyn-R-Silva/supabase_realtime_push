@@ -38,7 +38,7 @@ starts with the test that shows the bug.
 [`e2e.yaml`](.github/workflows/e2e.yaml) checks the whole path on an Android 14
 emulator against a local Supabase, from the Supabase CLI's latest release. It
 runs every night, from Actions > e2e > Run workflow, and on PRs that change it
-or `example/integration_test/`. It takes about 13 minutes and is not a required
+or `example/integration_test/`. It takes about 10 minutes and is not a required
 check: a red run is a reason to look, not a blocked merge.
 
 [`example/integration_test/e2e.sh`](example/integration_test/e2e.sh) runs
@@ -74,7 +74,10 @@ Then the test ends; flutter test force stops the app and, with
   it: the service's restart reads it;
 - `adb install -r` of the same APK, then a send: shown;
 - `adb reboot`, then a send: shown without opening the app;
-- Doze (`dumpsys deviceidle force-idle`, screen off, on battery): shown;
+- Doze (`dumpsys deviceidle force-idle`, screen off, on battery): shown. The
+  socket brings it within seconds: Doze leaves a foreground service its
+  network, and the emulator never suspends its CPU. The watch's delay in Doze
+  is not measured; it needs a phone;
 - deleting the device row: status `rejected`.
 
 Those are emulator numbers, not a phone's. `image` is not covered: the emulator

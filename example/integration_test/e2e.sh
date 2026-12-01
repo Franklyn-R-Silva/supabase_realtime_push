@@ -84,6 +84,13 @@ bundled() {
     flags=$(record e2e-group | grep -om1 'flags=0x[0-9a-f]*') && ((${flags#flags=} & 0x200))
 }
 
+# PostgREST answers the snapshot function (null, for an unknown pair).
+served() {
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$API_URL/rest/v1/rpc/realtime_push_snapshot" \
+    -H "apikey: $PUBLISHABLE_KEY" -H 'Content-Type: application/json' \
+    -d '{"p_topic": "", "p_secret": ""}')" = 200 ]
+}
+
 # The status the plugin keeps, from its preferences: the app is debuggable.
 status() {
   adb shell run-as "$pkg" cat shared_prefs/dev.devfrs.supabase_realtime_push.xml |
@@ -186,6 +193,9 @@ sql "alter function public.realtime_push_snapshot(text, text) rename to realtime
 send "'error', 'Not read'"
 check 'lastError: says why a snapshot failed' 30 logged flutter 'lastError: snapshot failed'
 sql "alter function public.realtime_push_snapshot_gone(text, text) rename to realtime_push_snapshot; notify pgrst, 'reload schema'"
+# A signal before PostgREST reloads its schema fails too, and nothing reads
+# again until the next one.
+within 10 served || true
 sql "select realtime_push_read_for('$uid', 'error')" >/dev/null
 check 'lastError: null after a snapshot that works' 30 logged flutter 'lastError: null'
 adb logcat -d -s flutter | grep 'lastError:' || true
