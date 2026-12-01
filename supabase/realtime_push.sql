@@ -363,8 +363,9 @@ $$;
 -- The default reads the inbox: one notification per key (its newest row that
 -- is due; a key whose newest due row was read or expired is gone), newest
 -- first, at most 20; badge = the unexpired unread rows of the keys left,
--- newer than any read one, except a scheduled row that a newer row of its key
--- replaced while it waited; more = the keys past those 20. Created only when
+-- not hidden by a newer row read before they were due, nor a scheduled row
+-- that a newer row of its key replaced while it waited; more = the keys past
+-- those 20. Created only when
 -- missing, so a version you wrote survives running this file again.
 do $do$
 begin
@@ -382,11 +383,13 @@ begin
            and n.read_at is null
            -- Not due yet: not sent, so the row it will replace stays until then.
            and (n.send_at is null or n.send_at <= now())
-           -- Replaced for good by a newer row of its key that was read: a reminder
-           -- that waited must not come back once due.
+           -- Replaced for good by a newer row of its key read before it was due: a
+           -- reminder that waited must not come back once due. A row that was due
+           -- then and is still unread was not seen by that read (its transaction
+           -- committed after it), so it stays.
            and not exists (select 1 from public.realtime_push_notifications r
                             where r.user_id = p_user and r.key = n.key and r.id > n.id
-                              and r.read_at is not null)
+                              and r.read_at is not null and r.read_at < n.send_at)
       ),
       newest as (
         select distinct on (u.key) u.*
