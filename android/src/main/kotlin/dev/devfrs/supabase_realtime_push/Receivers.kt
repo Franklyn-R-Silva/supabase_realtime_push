@@ -123,6 +123,7 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
         markRead = intent.getBooleanExtra(Shade.EXTRA_MARK_READ, false),
         expiresAt = intent.getLongExtra(Shade.EXTRA_EXPIRES_AT, 0).takeIf { intent.hasExtra(Shade.EXTRA_EXPIRES_AT) },
         image = intent.getStringExtra(Shade.EXTRA_IMAGE),
+        group = intent.getStringExtra(Shade.EXTRA_GROUP),
     )
 }
 

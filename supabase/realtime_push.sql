@@ -721,7 +721,8 @@ as $$
            ('markRead', 'boolean', false), ('channel', 'string', false),
            ('largeIcon', 'string', false), ('image', 'string', false), ('time', 'number', false),
            ('expiresAt', 'number', false),
-           ('lockScreen', null, false), ('publicTitle', 'string', false), ('data', 'object', false)
+           ('lockScreen', null, false), ('publicTitle', 'string', false), ('group', 'string', false),
+           ('data', 'object', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
   entry_problems (pos, problem, skipped) as (
