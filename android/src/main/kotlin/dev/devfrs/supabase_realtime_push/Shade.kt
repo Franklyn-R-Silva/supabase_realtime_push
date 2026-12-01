@@ -42,7 +42,6 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_BODY = "dev.devfrs.supabase_realtime_push.BODY"
         const val EXTRA_CHANNEL = "dev.devfrs.supabase_realtime_push.CHANNEL"
         const val EXTRA_LARGE_ICON = "dev.devfrs.supabase_realtime_push.LARGE_ICON"
-        const val EXTRA_BADGE = "dev.devfrs.supabase_realtime_push.BADGE"
         const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
@@ -180,9 +179,12 @@ internal open class Shade(private val context: Context) {
      * in the header, the text under it and the Reply action to try again. Posted even if a
      * snapshot removed [n] meanwhile: the next snapshot takes it away, the text is not lost silently.
      */
-    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config, badge: Int?): Unit = synchronized(LOCK) {
+    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
         if (store.status != Store.RUNNING) return
+        // The badge rides on one notification, and a snapshot may have moved it while the reply was in flight: keep what shows now.
+        val badge = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == n.id }
+            ?.notification?.number?.takeIf { it > 0 }
         notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text)
     }
 
@@ -235,7 +237,7 @@ internal open class Shade(private val context: Context) {
         // Before Android 8 the notification, not the channel, carries sound and vibration.
         if (post.alert) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
-        if (n.reply) builder.addAction(replyAction(n, post.badge))
+        if (n.reply) builder.addAction(replyAction(n))
         if (n.markRead) builder.addAction(readAction(n))
         if (unsent != null) {
             builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed)).setRemoteInputHistory(arrayOf(unsent))
@@ -285,7 +287,7 @@ internal open class Shade(private val context: Context) {
      * Carries what [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile,
      * sealed ([seal]) because the intent is mutable.
      */
-    private fun replyAction(n: SnapshotNotification, badge: Int?): NotificationCompat.Action {
+    private fun replyAction(n: SnapshotNotification): NotificationCompat.Action {
         val label = context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
             .setAction(ACTION_REPLY)
@@ -297,8 +299,6 @@ internal open class Shade(private val context: Context) {
             .putExtra(EXTRA_DATA, n.data)
             .putExtra(EXTRA_CHANNEL, n.channel)
             .putExtra(EXTRA_LARGE_ICON, n.largeIcon)
-        // The launcher badge rides on one notification only: a failed reply keeps it on the repost.
-        badge?.let { intent.putExtra(EXTRA_BADGE, it) }
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.
