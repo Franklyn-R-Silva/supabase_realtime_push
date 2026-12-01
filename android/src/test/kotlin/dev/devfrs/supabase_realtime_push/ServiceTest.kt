@@ -1,6 +1,7 @@
 package dev.devfrs.supabase_realtime_push
 
 import android.app.AlarmManager
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,8 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import java.net.InetAddress
+import java.net.ServerSocket
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -73,6 +76,28 @@ internal class ServiceTest {
         running(foregroundService = true)
         exempt()
         assertFalse(startsForeground())
+    }
+
+    @Test
+    fun refusedTheForegroundItStaysStartedUntilTheWatchReadEnds() {
+        running(foregroundService = true)
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val shadow = shadowOf(controller.get())
+        shadow.setThrowInStartForeground(ForegroundServiceStartNotAllowedException("from the background"))
+        try {
+            // A server that never answers holds the read until it closes.
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 10_000
+                store.config = store.config!!.copy(supabaseUrl = "http://127.0.0.1:${server.localPort}")
+                controller.startCommand(0, 7)
+                server.accept().use { assertFalse(shadow.isStoppedBySelf) }
+            }
+            Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-watch" }.forEach { it.join(5_000) }
+            // This start only: a later one would keep the service.
+            assertEquals(7, shadow.stopSelfId)
+        } finally {
+            controller.destroy()
+        }
     }
 
     @Test
