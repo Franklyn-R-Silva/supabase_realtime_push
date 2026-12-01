@@ -1,3 +1,6 @@
 # Fake JWT in a test fixture ({"alg":"HS256"}.{"role":"anon"}."signature"), checked by hand on 2026-11-27.
 # The test now builds it at run time; this only covers the commit that had it as a literal.
 9845c904a5f3e55ee593f4f74017786a10808205:android/src/test/kotlin/dev/devfrs/supabase_realtime_push/PhoenixTest.kt:jwt:11
+# A cache key (avd-34-default-x86_64) read as a generic API key, checked by hand on 2026-12-01.
+# The key is now built from env.API_LEVEL; this only covers the PR commit that had it as a literal.
+18b35ee192acfe6ba63d3424c424caaeb04c756d:.github/workflows/e2e.yaml:generic-api-key:76

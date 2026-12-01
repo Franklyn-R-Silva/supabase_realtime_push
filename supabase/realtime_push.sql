@@ -61,6 +61,9 @@
 --     schedule, for example with pg_cron:
 --       delete from public.realtime_push_notifications
 --        where read_at < now() - interval '30 days';
+--   - Which phones will miss notifications, and why (as service_role, or in
+--     the SQL editor):
+--       select * from public.realtime_push_device_health where problem is not null;
 --
 -- Contract: doc/contract.md, sections 1, 3, 7, 9 and 10.
 
@@ -91,6 +94,12 @@ alter table public.realtime_push_devices
 -- Ending a session deletes by this column, inside Supabase Auth's transaction.
 create index if not exists realtime_push_devices_session_id
   on public.realtime_push_devices (session_id);
+
+-- What the phone last said about itself (realtime_push_report), and when.
+-- Null until it reports.
+alter table public.realtime_push_devices
+  add column if not exists info jsonb,
+  add column if not exists reported_at timestamptz;
 
 -- No policies on purpose: only the functions below touch this table.
 alter table public.realtime_push_devices enable row level security;
@@ -530,6 +539,65 @@ end;
 $$;
 
 -- =============================================================================
+-- Device health
+-- =============================================================================
+
+-- Called by the device without a session, like the snapshot: true once
+-- stored, null for a wrong pair. p_info comes from the phone, so anything but
+-- an object of the keys below, at most 4 KB, is error 22023. It updates one
+-- row and signals nothing: a device calling it in a loop wakes no phone.
+create or replace function public.realtime_push_report(p_topic text, p_secret text, p_info jsonb)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p_info) is distinct from 'object'
+     or octet_length(p_info::text) > 4096
+     or p_info - array['exempt', 'notifications', 'mutedChannels', 'foregroundService', 'sdk', 'appVersion'] <> '{}' then
+    raise exception 'realtime_push_report: info must be an object of the known keys, at most 4 KB'
+      using errcode = '22023';
+  end if;
+
+  update public.realtime_push_devices
+     set info = p_info,
+         reported_at = now()
+   where topic = p_topic
+     and secret_hash = sha256(convert_to(p_secret, 'UTF8'));
+
+  if not found then
+    return null;
+  end if;
+  return true;
+end;
+$$;
+
+-- For admins: every device, and why it may miss notifications. problem is
+-- null when nothing is wrong. It compares jsonb values instead of casting
+-- them, so a phone that stored odd values cannot make the view fail.
+create or replace view public.realtime_push_device_health as
+select d.user_id,
+       d.seen_at,
+       d.info,
+       d.reported_at,
+       nullif(concat_ws(', ',
+         case when d.seen_at < now() - interval '2 days' then 'unseen for 2 days' end,
+         case when d.info -> 'exempt' = 'false' then 'not exempt' end,
+         case when d.info -> 'notifications' = 'false' then 'notifications off' end,
+         -- A message channel: the "connected" one is the user's to hide.
+         case when d.info @? '$.mutedChannels[*] ? (@ starts with "supabase_realtime_push_messages")'
+              then 'channel off' end
+       ), '') as problem
+  from public.realtime_push_devices d;
+
+-- It reads every user's devices: a view in public is in the API unless
+-- revoked, and Supabase grants new ones to anon and authenticated.
+revoke all on table public.realtime_push_device_health from public, anon, authenticated;
+grant select on table public.realtime_push_device_health to service_role;
+
+-- =============================================================================
 -- The "changed" signal
 -- =============================================================================
 
@@ -760,6 +828,7 @@ revoke all on function public.realtime_push_reply_for(uuid, text, text) from pub
 revoke all on function public.realtime_push_reply(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_read_for(uuid, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_read(text, text, text) from public, anon, authenticated;
+revoke all on function public.realtime_push_report(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
 revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
@@ -773,6 +842,7 @@ grant execute on function public.realtime_push_send_test(text, text) to authenti
 grant execute on function public.realtime_push_snapshot(text, text) to anon, authenticated;
 grant execute on function public.realtime_push_reply(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
+grant execute on function public.realtime_push_report(text, text, jsonb) to anon, authenticated;
 grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz) to service_role;
 grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;
