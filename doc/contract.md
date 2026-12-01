@@ -111,6 +111,7 @@ Response:
       "time": 1796050800000,
       "lockScreen": "redacted",
       "publicTitle": "New message",
+      "expiresAt": 1796137200000,
       "data": {"route": "/chat/42"}
     }
   ]
@@ -133,6 +134,7 @@ Response:
 | `notifications[].time` | int64, optional | When it happened, in milliseconds since the epoch, shown next to the title. Without it no time is shown. Android sorts the shade by this time, so notifications with one follow it rather than the snapshot's order |
 | `notifications[].lockScreen` | string, optional | `"hidden"`: no part of it on a secure lock screen, the icon included (`VISIBILITY_SECRET`). `"redacted"`: its public version stands in for it there (`VISIBILITY_PRIVATE` with `setPublicVersion`). Missing or `null`: Android's default, `VISIBILITY_PRIVATE` without a public version. Any other value, a typo or one from a newer contract, counts as `"hidden"`: kept off the lock screen, still in the shade. Unlocked, the shade shows it in full either way. See below for when Android uses each |
 | `notifications[].publicTitle` | string, optional | With `"redacted"`, the public version's only text, such as "New message": no body, picture, time or action. Missing, the public version has no text, so the lock screen shows only what Android adds itself (the app's icon and name), never Android's own stand-in, which may show the title. Ignored without `"redacted"` |
+| `notifications[].expiresAt` | int64, optional | When it stops being true (a sign-in code, an offer that ends), in milliseconds since the epoch. The device posts it with a timeout and Android removes it then, without a snapshot and even offline (Android 8+; below, the next snapshot does); an entry already past it is not shown. Measured against the server's clock, the response's `Date` header, since fleet phones' clocks are often wrong; the phone's own when the header is missing. Keep it absolute: a changed value reposts the notification quietly |
 | `notifications[].data` | object, optional | Handed back to Dart when the user taps |
 
 Unknown fields are ignored, so the server can add fields without breaking old
@@ -187,8 +189,9 @@ For each fetched snapshot, in order:
 1. Every notification this package posted whose `id` is not in the snapshot is
    cancelled.
 2. For each listed notification:
-   - if the user swiped it away at revision `r` and `revision <= r`: skip it
-     (and cancel it if it is still shown);
+   - if the user swiped it away at revision `r` and `revision <= r`, or its
+     `expiresAt` has passed on the server's clock: skip it (and cancel it if
+     it is still shown);
    - else post it (Android tag = `id`), alerting only if `revision` is greater
      than the last revision alerted for that `id` and `silent` is false;
      otherwise update it silently (`setOnlyAlertOnce`). Every listed `id`
@@ -207,7 +210,7 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
-Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, lockScreen, publicTitle, data or badge) or
+Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, lockScreen, publicTitle, expiresAt, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
 every snapshot loses changes; for the same reason posts go out at least 250 ms
@@ -316,14 +319,18 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key, which signals every device |
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_notifications` | the user reads own rows (RLS); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
-| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default. Same `p_key` = same notification |
+| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires. Same `p_key` = same notification |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
 | `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows, in one statement, so one signal |
 | `realtime_push_send_test(p_title default 'Test notification', p_body default '')` | the app, signed in | Deletes the caller's rows of key `realtime_push:test`, then `realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)` and returns its id: one test notification at most, and only to the caller. Within 10 s of the caller's last test it does nothing and returns `null`, which caps how fast a signed-in user can make signals |
 
 The default snapshot has one notification per `key`: its newest unread row,
-with `revision` = that row's id and `time` = its `created_at`. Newest first, at most 20; `badge` counts every
-unread row. It sets `markRead` and never sets `reply`, `channel`, `largeIcon` or `lockScreen`.
+with `revision` = that row's id, `time` = its `created_at` and `expiresAt` =
+its `expires_at` (null without one). A key whose newest row has expired is
+left out: an older row of it does not come back. Newest first, at most 20;
+`badge` counts the unread rows that have not expired of the keys left. It
+sets `markRead` and never sets `reply`, `channel`, `largeIcon` or
+`lockScreen`.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
@@ -375,7 +382,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
 - **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
-  (`setRemoteInputHistory`) and the Reply action, so the user can try again.
+  (`setRemoteInputHistory`) and the Reply action, so the user can try again,
+  plus "Mark as read" if it had it.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
   is reposted the same way.
   This stays until the snapshot changes or removes that notification. Android
