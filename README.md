@@ -162,7 +162,7 @@ It creates, in `public`:
 | `realtime_push_register(p_topic, p_secret, p_platform)` | the app, signed in | Links this device to `auth.uid()` |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Unlinks it (on sign-out) |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service (`anon`) | Returns the snapshot, or `null` for an unknown device |
-| `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
+| `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent, p_expires_at)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Clears that notification on every device |
 | `realtime_push_mark_all_read()` | the app, signed in | Clears all of the user's notifications on every device |
 | `realtime_push_send_test(p_title, p_body)` | the app, signed in | Sends the user a test notification |
@@ -353,6 +353,17 @@ select realtime_push_send(
   'It leaves the warehouse today',
   '{"route": "/orders/42"}'     -- handed back to the app on tap
 );
+```
+
+A notification that stops being true at a known time (a sign-in code, an
+offer that ends tonight) takes `p_expires_at`. The phone removes it then by
+itself, without waiting for a snapshot, even offline (Android 8+; older ones
+at their next snapshot), and from then on the inbox leaves it out of the
+snapshot and the badge, without bringing back an older one of the same key:
+
+```sql
+select realtime_push_send('9f3c…'::uuid, 'login-code', 'Your code is 482913', '',
+                          p_expires_at => now() + interval '5 minutes');
 ```
 
 From any backend, over HTTP, with a secret key (`sb_secret_…`):
