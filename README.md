@@ -961,7 +961,8 @@ testWidgets('shows the unread count', (tester) async {
 ```
 
 - `calls` lists every call the app made, in order: `start`, `stop`,
-  `setFocus` and the rest, each with its arguments by name.
+  `setFocus` and the rest, each with the arguments the package sends to
+  Android, by name ([doc/contract.md](doc/contract.md) §6).
 - Set what the calls return: `device`, `status`, `lastError`,
   `notificationsEnabled`, `ignoringBatteryOptimizations`, `launchTap`,
   `lastSnapshot`. `start` and `stop` change `status` as on a phone.

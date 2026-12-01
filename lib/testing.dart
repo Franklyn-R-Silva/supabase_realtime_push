@@ -41,7 +41,9 @@ class FakeSupabaseRealtimePush {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
 
   /// Every call the app made, in order: `method` is the [SupabaseRealtimePush]
-  /// method's name and `arguments` its arguments by name, or `null` for none.
+  /// method's name and `arguments` what the package sends to Android, by name
+  /// (doc/contract.md §6: `start`'s `supabaseUrl` is a string, for one), or
+  /// `null` for none.
   final List<MethodCall> calls = [];
 
   /// What [SupabaseRealtimePush.device] returns.
