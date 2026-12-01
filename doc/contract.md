@@ -294,11 +294,18 @@ MethodChannel `supabase_realtime_push`.
 | `areNotificationsEnabled` | — | `bool`, never prompts. `false` when the app's notifications are off (on Android 13+ also while the permission is not granted) or, on Android 8+, the `supabase_realtime_push_messages` channel is blocked (`IMPORTANCE_NONE`). The status does not change: the service keeps running |
 | `openNotificationSettings` | — | `null`. Opens the app's notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`); before Android 8, the app's details page |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
+| `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
 
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps
 a notification while the app is running. Dart answers with an error while
 nothing listens to `taps` (and `notImplemented` before it sets its handler);
 Android then keeps the tap, and the next `launchTap` returns it.
+
+Android → Dart: `snapshot` with the map `lastSnapshot` returns, after each
+snapshot the service applies to the shade, on the main thread, to every
+attached Flutter engine. None while no engine is attached, for a snapshot that
+failed, or once `stop` set the status. The service runs in the app's process:
+no second Realtime connection.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 
@@ -320,6 +327,7 @@ Android then keeps the tap, and the next `launchTap` returns it.
 | `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_notifications` | the user reads own rows (RLS); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row, signals the owners, once per statement: trimming read rows wakes nobody |
 | `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires. Same `p_key` = same notification |
+| `realtime_push_send_many(p_users uuid[], p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null)` | your backend, `service_role` | `realtime_push_send` to every listed user in one `insert ... select`, so the trigger runs once and signals each device once; returns the row ids. A user listed twice gets one row; a null user, and a null or empty `p_users`, add nothing. Every signal leaves at commit: keeping under Realtime's messages per second (README "Limits") is the caller's job, by sending in chunks, each its own transaction |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key |
 | `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows, in one statement, so one signal |
 | `realtime_push_send_test(p_title default 'Test notification', p_body default '')` | the app, signed in | Deletes the caller's rows of key `realtime_push:test`, then `realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)` and returns its id: one test notification at most, and only to the caller. Within 10 s of the caller's last test it does nothing and returns `null`, which caps how fast a signed-in user can make signals |

@@ -98,6 +98,18 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      # The NDK that Flutter pins, as in android.yaml.
+      - id: ndk
+        run: |
+          v=$(grep -oP 'val ndkVersion: String = "\K[^"]+' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt" || true)
+          [ -n "$v" ] && { echo "version=$v"; echo "dir=$ANDROID_HOME/ndk/$v"; } >> "$GITHUB_OUTPUT" || echo "::warning::NDK version not found in FlutterExtension.kt: not cached"
+
+      - if: steps.ndk.outputs.version != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.ndk.outputs.dir }}
+          key: ndk-${{ steps.ndk.outputs.version }}
+
       # The Kotlin side builds inside the host app, with that app's Android
       # Gradle plugin and Kotlin. The example pins its own, so a fresh app from
       # this SDK's template is what a user on the floor actually builds.
