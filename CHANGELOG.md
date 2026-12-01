@@ -2,6 +2,20 @@
 
 ## 0.2.0 - Unreleased
 
+- A big picture under the text: a snapshot entry's `"image"` (`https://` only,
+  like `largeIcon`) shows when the notification is expanded, with the body as
+  its caption. It is downloaded in the same 5 seconds, scaled to 1024 px, and
+  until it arrives the notification shows its full text. Once shown, a repost
+  keeps the picture without downloading it again. The inbox does not set it.
+- Device health: the service reports whether the phone is exempt from
+  battery optimization, whether its notifications or a channel are off,
+  `foregroundService`, the Android SDK level and the app's version to the new
+  `realtime_push_report`, after the first snapshot that follows `start` and
+  whenever one of them changes. The `realtime_push_device_health` view, for
+  `service_role` only, lists each device with a `problem` such as
+  `not exempt` or `unseen for 2 days`, so an admin finds the phones that
+  will miss notifications before someone misses a dispatch. Run the script
+  again to get it.
 - A snapshot read that fails with a network error, a timeout, HTTP 5xx (the
   `57014` statement timeout too), 408 or 429 is retried while the screen is
   on: up to 3 times, after about 2, 4 and 8 s, randomly spread like

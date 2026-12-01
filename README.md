@@ -100,6 +100,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
+- [Device health](#device-health)
 - [Security](#security)
 - [Limits](#limits)
 - [Feedback and contributing](#feedback-and-contributing)
@@ -717,7 +718,8 @@ await SupabaseRealtimePush.start(
 
 ```sql
 'channel', 'offers',
-'largeIcon', 'https://<ref>.supabase.co/storage/v1/object/public/avatars/' || c.sender_id || '.png'
+'largeIcon', 'https://<ref>.supabase.co/storage/v1/object/public/avatars/' || c.sender_id || '.png',
+'image', 'https://<ref>.supabase.co/storage/v1/object/public/chat-photos/' || c.photo_path
 ```
 
 - A notification without `channel`, or with one `start` did not declare, goes
@@ -730,19 +732,25 @@ await SupabaseRealtimePush.start(
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
   shows without it.
-- Build `largeIcon` only from storage you control, such as your project's
-  Supabase Storage, never from a URL a user typed (a profile's `avatar_url`).
-  The phone downloads it with the app closed, so the owner of that server
-  learns each recipient's IP address and when the notification arrived, and
-  a URL to a private address makes the phone send requests inside its own
-  network. The device skips a host that is a private, loopback or link-local
-  IP address.
+- `image` is a bigger picture under the text, shown when the notification is
+  expanded, such as a product photo or a delivery map, with the body as its
+  caption: `https://` only, at most 1 MB, within the same 5 seconds, and
+  scaled to 1024 px on its longest side. Until it arrives the notification
+  shows its full body text instead, then gets the picture quietly. A
+  `"redacted"` notification's lock screen version never shows it.
+- Build `largeIcon` and `image` only from storage you control, such as your
+  project's Supabase Storage, never from a URL a user typed (a profile's
+  `avatar_url`). The phone downloads them with the app closed, so the owner
+  of that server learns each recipient's IP address and when the notification
+  arrived, and a URL to a private address makes the phone send requests
+  inside its own network. The device skips a host that is a private, loopback
+  or link-local IP address.
 - Android keeps a channel's sound and importance as the user set them, and
   the importance it was created with: raising it later does nothing, and
   lowering it works only until the user changes that channel's settings. To
   change it, give the channel a new id. A channel you stop declaring stays in
   the app's settings until a reinstall.
-- The ready-made inbox sets neither.
+- The ready-made inbox sets none of them.
 
 ## The screen the user is looking at
 
@@ -859,6 +867,37 @@ the status bar falls back to the app icon.
 Some manufacturers kill background apps more aggressively than Android does.
 If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyapp.com).
 
+## Device health
+
+Which phones will miss notifications, and why? Each phone reports its
+settings to the database after the first snapshot that follows `start`, and
+again whenever one of them changes. The `realtime_push_device_health` view
+lists every device with a `problem`. It reads every user's devices, so only
+`service_role` (your backend) and the SQL editor can query it:
+
+```sql
+select user_id, seen_at, problem, info ->> 'appVersion' as app_version
+  from realtime_push_device_health
+ where problem is not null
+ order by seen_at;
+```
+
+`problem` is `null` when nothing is wrong, or lists what is, such as
+`not exempt, notifications off`:
+
+- `unseen for 2 days`: no snapshot read in two days. The phone is off or
+  offline, the app was uninstalled, or Android has restricted the app.
+- `not exempt`: not exempt from battery optimization (see
+  [Battery](#battery-and-the-connected-notification)).
+- `notifications off`: the user turned off the app's notifications, or did
+  not grant the permission on Android 13+.
+- `channel off`: the user turned off one of the package's message channels.
+
+`info` is the phone's latest report (`exempt`, `notifications`,
+`mutedChannels`, `foregroundService`, `sdk`, `appVersion`) and `reported_at`
+its time. Both stay `null` until the phone reports, for example while it runs
+a version of your app from before this feature.
+
 ## Security
 
 - The topic is public and the signal carries nothing: knowing a topic tells
@@ -887,6 +926,14 @@ If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyap
   changing the password or revoking that session deletes and signals it, so a
   lost phone stops without its app running. A session that ended cannot
   register a device again, though its access token works until it expires.
+- Each phone reports to its own device row whether it is exempt from battery
+  optimization, whether its notifications are on, the ids of the app's
+  notification channels the user turned off, `foregroundService`, the
+  Android SDK level and the app's version name
+  ([Device health](#device-health)). That is all: no notification content,
+  and nothing that identifies the phone or its user beyond the row it
+  already has. Only `service_role` can read it. The database refuses a
+  report with other keys or over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

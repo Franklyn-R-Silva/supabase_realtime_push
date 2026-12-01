@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.PendingIntentCompat
 import androidx.core.app.RemoteInput
+import androidx.core.os.BundleCompat
 import org.json.JSONObject
 import java.security.MessageDigest
 import javax.crypto.Mac
@@ -51,6 +53,10 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
         const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
         const val EXTRA_EXPIRES_AT = "dev.devfrs.supabase_realtime_push.EXPIRES_AT"
+
+        /** On a posted notification, set only when its picture is there; on the reply intent, the URL. */
+        const val EXTRA_IMAGE = "dev.devfrs.supabase_realtime_push.IMAGE"
+
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
@@ -155,10 +161,14 @@ internal open class Shade(private val context: Context) {
         if (store.status != Store.RUNNING) return
         createChannels(config)
         // An icon not downloaded yet leaves its URL out of the signature: posted without it now, posted
-        // again (quietly, same revision) once a later snapshot has it.
+        // again (quietly, same revision) once a later snapshot has it. An image too, with BigTextStyle meanwhile.
+        val pictured = shownImages()
         val ready = snapshot.copy(
             notifications = snapshot.notifications.map { n ->
                 if (n.largeIcon != null && LargeIcons.get(n.largeIcon) == null) n.copy(largeIcon = null) else n
+            }.map { n ->
+                // Unless the shade shows it with that picture already: a repost takes the picture from there.
+                if (n.image != null && LargeIcons.image(n.image) == null && pictured[n.id] != n.image) n.copy(image = null) else n
             },
         )
         val plan = reconcile(ready, shown(), store.memory(), Focus.current(), System.currentTimeMillis() + snapshot.clockOffset)
@@ -218,6 +228,17 @@ internal open class Shade(private val context: Context) {
     private fun shown(): Set<String> =
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag != null }.map { it.tag }.toSet()
 
+    /** By id, the image whose picture each shown notification has: Android keeps it, no download or cache needed. */
+    fun shownImages(): Map<String, String> = manager.activeNotifications
+        .filter { it.id == NOTIFICATION_ID && it.tag != null }
+        .mapNotNull { s -> s.notification.extras.getString(EXTRA_IMAGE)?.let { s.tag to it } }
+        .toMap()
+
+    /** The picture of [image] that [id] shows already. */
+    private fun shownPicture(id: String, image: String): Bitmap? = manager.activeNotifications
+        .firstOrNull { it.id == NOTIFICATION_ID && it.tag == id && it.notification.extras.getString(EXTRA_IMAGE) == image }
+        ?.let { BundleCompat.getParcelable(it.notification.extras, Notification.EXTRA_PICTURE, Bitmap::class.java) }
+
     /**
      * One quiet "+[count] more" for what the snapshot left out, without the badge number. It opens the
      * app with no tap for Dart, and a swipe hides it until the next snapshot.
@@ -270,12 +291,16 @@ internal open class Shade(private val context: Context) {
         val declared = n.channel?.takeIf { it in config.channels }
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
         val channel = declared?.let(::channelId) ?: MESSAGES_CHANNEL
+        val picture = n.image?.let { LargeIcons.image(it) ?: shownPicture(n.id, it) }
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(smallIcon(config))
             .setLargeIcon(LargeIcons.get(n.largeIcon))
             .setContentTitle(n.title)
             .setContentText(n.body)
-            .setStyle(n.body?.let { NotificationCompat.BigTextStyle().bigText(it) })
+            .setStyle(
+                if (picture != null) NotificationCompat.BigPictureStyle().bigPicture(picture).setSummaryText(n.body)
+                else n.body?.let { NotificationCompat.BigTextStyle().bigText(it) },
+            )
             // Before Android 8 the priority stands in for the channel's importance.
             .setPriority(
                 when (importance) {
@@ -291,7 +316,12 @@ internal open class Shade(private val context: Context) {
             .setContentIntent(openApp(n))
             .setDeleteIntent(onDismiss(n))
             // A late dismissal of an older revision reads it to leave this one shown.
-            .addExtras(Bundle().apply { putLong(EXTRA_REVISION, n.revision) })
+            .addExtras(
+                Bundle().apply {
+                    putLong(EXTRA_REVISION, n.revision)
+                    if (picture != null) putString(EXTRA_IMAGE, n.image)
+                },
+            )
             // Alerting re-alerts an already shown notification; anything else is a quiet update,
             // also when it is new to the shade (after a reboot, say).
             .setOnlyAlertOnce(!post.alert)
@@ -376,6 +406,7 @@ internal open class Shade(private val context: Context) {
             .putExtra(EXTRA_DATA, n.data)
             .putExtra(EXTRA_CHANNEL, n.channel)
             .putExtra(EXTRA_LARGE_ICON, n.largeIcon)
+            .putExtra(EXTRA_IMAGE, n.image)
             // The "Not sent" repost stays as private as the original.
             .putExtra(EXTRA_LOCK_SCREEN, n.lockScreen)
             .putExtra(EXTRA_PUBLIC_TITLE, n.publicTitle)

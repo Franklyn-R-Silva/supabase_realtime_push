@@ -412,9 +412,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 }
 
 /**
- * Reads the snapshot and makes the shade match it. [SnapshotResult.Rejected] when the server does
- * not know the pair: the status is then `rejected` and the shade empty. `null` when the pair changed
- * meanwhile. Blocking: off the main thread.
+ * Reads the snapshot and makes the shade match it, then reports the phone's settings if they
+ * changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
+ * `rejected` and the shade empty. `null` when the pair changed meanwhile. Blocking: off the main thread.
  */
 internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store): SnapshotResult? {
     val result = fetchSnapshot(http, config, credentials)
@@ -424,10 +424,12 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
         is SnapshotResult.Ok -> {
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
             // An https icon never redirects to http.
-            LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize)
+            LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize, shade.shownImages())
             shade.apply(result.snapshot, config)
             LastSnapshot.applied(result.snapshot, store)
             store.clearError()
+            // After the shade, and only for a pair the server just accepted.
+            reportIfChanged(context, http, config, credentials, store)
         }
         is SnapshotResult.Rejected -> {
             Log.w(TAG, "the server does not know this device: stopping")
