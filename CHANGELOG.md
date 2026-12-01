@@ -7,6 +7,17 @@
   its caption. It is downloaded in the same 5 seconds, scaled to 1024 px, and
   until it arrives the notification shows its full text. Once shown, a repost
   keeps the picture without downloading it again. The inbox does not set it.
+- Notifications that expire on the phone: a snapshot entry's optional
+  `"expiresAt"` (milliseconds since the epoch) is posted with a timeout, so
+  Android removes it then without waiting for a snapshot, even offline
+  (Android 8+; older ones at the next snapshot), and one already past it is
+  not shown. The time is the server's, from the snapshot response's `Date`
+  header, since phones' clocks are often wrong. `realtime_push_send` takes a
+  `p_expires_at`, and the inbox leaves an expired notification out of the
+  snapshot and the badge, without bringing back an older one of the same
+  key. Calls without it work as before. Run the script again to get it,
+  after `drop function public.realtime_push_snapshot_for(uuid);` if you never
+  replaced the default: the script keeps an existing one, as for `"time"`.
 
 ## 0.1.0 - 2026-12-01
 

@@ -9,7 +9,7 @@ internal data class Plan(val cancel: Set<String>, val post: List<Post>, val memo
 
 /** Everything a posted notification shows or carries; equal signatures need no repost. */
 internal fun signature(post: Post): String = post.notification.run {
-    JSONArray(listOf(revision, title, body, silent, data, post.badge, reply, channel, largeIcon, time, markRead, lockScreen, publicTitle, image)).toString()
+    JSONArray(listOf(revision, title, body, silent, data, post.badge, reply, channel, largeIcon, time, markRead, lockScreen, publicTitle, expiresAt, image)).toString()
 }
 
 /**
@@ -21,10 +21,11 @@ internal fun signature(post: Post): String = post.notification.run {
  * @param shown ids this package has in the shade now.
  * @param focus the id the user is looking at in the app: kept out of the shade, and its revision
  *   remembered as alerted, so it comes back quietly once the user leaves that screen.
+ * @param now the server's clock: an entry whose `expiresAt` has passed is skipped, and cancelled if shown.
  */
-internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, focus: String? = null): Plan {
+internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, focus: String? = null, now: Long = System.currentTimeMillis()): Plan {
     val wanted = snapshot.notifications
-        .filter { n -> n.id != focus && memory.dismissed[n.id]?.let { n.revision > it } ?: true }
+        .filter { n -> n.id != focus && (n.expiresAt ?: Long.MAX_VALUE) > now && memory.dismissed[n.id]?.let { n.revision > it } ?: true }
         .mapIndexed { i, n ->
             Post(
                 notification = n,
