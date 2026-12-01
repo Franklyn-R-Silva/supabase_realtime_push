@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -92,6 +94,7 @@ void main() {
         'smallIcon': null,
         'channels': <String, String>{},
         'foregroundService': true,
+        'allowCleartext': false,
       });
     });
 
@@ -151,6 +154,68 @@ void main() {
         ),
         throwsArgumentError,
       );
+    });
+
+    // Built here: a JWT literal in the repo trips the secret scanner.
+    String part(String json) =>
+        base64Url.encode(utf8.encode(json)).replaceAll('=', '');
+    String jwt(String role) =>
+        '${part('{"alg":"HS256"}')}.${part('{"role":"$role"}')}.signature';
+
+    test('refuses a secret or service_role key, never echoing it', () async {
+      for (final key in ['sb_secret_abc', jwt('service_role')]) {
+        await expectLater(
+          SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: key,
+          ),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.toString(),
+              'message',
+              isNot(contains(key)),
+            ),
+          ),
+          reason: key,
+        );
+      }
+      expect(calls, isEmpty);
+    });
+
+    test(
+      'accepts a publishable key, an anon JWT and one it cannot parse',
+      () async {
+        for (final key in ['sb_publishable_abc', jwt('anon'), 'eyJ.not.json']) {
+          await SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: key,
+          );
+        }
+        expect(calls, hasLength(3));
+      },
+    );
+
+    test('refuses cleartext http outside local development', () async {
+      await expectLater(
+        SupabaseRealtimePush.start(
+          supabaseUrl: Uri.parse('http://192.168.1.10'),
+          publishableKey: 'anon',
+        ),
+        throwsArgumentError,
+      );
+      expect(calls, isEmpty);
+
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('http://10.0.2.2:54321'),
+        publishableKey: 'anon',
+      );
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('http://192.168.1.10'),
+        publishableKey: 'anon',
+        allowCleartext: true,
+      );
+      expect(calls, hasLength(2));
+      expect((calls.last.arguments as Map)['allowCleartext'], true);
     });
 
     test(

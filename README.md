@@ -188,6 +188,31 @@ bigger. `TENANT_MAX_EVENTS_PER_SECOND` (also 100) counts every signal: an
 announcement to the whole fleet at once goes past it and Realtime drops
 broadcasts for a while, so raise it or spread such sends out.
 
+#### Self-hosted Supabase: serve it over https
+
+Over `http`, anyone on the phone's network reads the device secret (and with
+it that user's notifications, until the device is unregistered), every
+notification and the topic. So `start` takes `http://` only for local
+development. Put TLS in front of the gateway: a reverse proxy with a
+certificate (Caddy, nginx, Traefik) that also passes the WebSocket upgrade of
+`/realtime/v1/`. If the certificate comes from your company's internal CA,
+which Android does not trust, add that CA to the app's network security
+config:
+
+```xml
+<!-- android/app/src/main/res/xml/network_security_config.xml, with
+     android:networkSecurityConfig="@xml/network_security_config" on
+     <application>, and the CA's certificate in res/raw/internal_ca.pem -->
+<network-security-config>
+  <domain-config>
+    <domain includeSubdomains="true">supabase.example.internal</domain>
+    <trust-anchors>
+      <certificates src="@raw/internal_ca" />
+    </trust-anchors>
+  </domain-config>
+</network-security-config>
+```
+
 ### 2. Flutter
 
 ```yaml
@@ -203,9 +228,12 @@ Google Play's policy allows it for your app (see
 [Battery](#battery-and-the-connected-notification)). Without it,
 `requestIgnoreBatteryOptimizations()` opens the system list instead.
 
-An `http://` `supabaseUrl` (the local `supabase start`, a self-hosted server
-on the LAN) needs cleartext allowed for that host, which apps targeting
-Android 9+ block: in your debug build only, set
+`start` takes an `http://` `supabaseUrl` only for local development:
+`localhost`, `127.0.0.1`, `::1`, or `10.0.2.2` (the emulator reaching
+`supabase start` on your computer). Any other host needs `https://` (see
+[Self-hosted Supabase](#self-hosted-supabase-serve-it-over-https)) or the
+insecure `allowCleartext: true`. Cleartext must also be allowed for the host,
+which apps targeting Android 9+ block: in your debug build only, set
 `android:usesCleartextTraffic="true"` on `<application>` in
 `android/app/src/debug/AndroidManifest.xml`, or add a network security config
 there that names the host. Otherwise `start` throws `bad_arguments`.

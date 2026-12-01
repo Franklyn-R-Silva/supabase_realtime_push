@@ -16,7 +16,7 @@ internal class StoreTest {
 
     @Test
     fun keepsTheWholeConfigUntilCleared() {
-        val config = Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"), foregroundService = false)
+        val config = Config("https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"), foregroundService = false, allowCleartext = true)
 
         store.config = config
         assertEquals(config, Store(context).config)

@@ -23,6 +23,9 @@ import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
 import io.flutter.plugin.common.PluginRegistry
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okio.ByteString.Companion.decodeBase64
+import org.json.JSONException
+import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /** The `supabase_realtime_push` MethodChannel (contract §6). The service does the work; this only configures it. */
@@ -158,7 +161,13 @@ class SupabaseRealtimePushPlugin :
             channels = call.argument<Map<String, String>>("channels").orEmpty()
                 .filter { (id, name) -> id.isNotBlank() && name.isNotBlank() },
             foregroundService = call.argument<Boolean>("foregroundService") != false,
+            allowCleartext = call.argument<Boolean>("allowCleartext") == true,
         )
+        // Without the key in the message: it would reach Dart's logs.
+        if (isSecretKey(config.publishableKey)) return bad("publishableKey is a secret or service_role key, which bypasses RLS")
+        insecureCleartextHost(config.supabaseUrl, config.allowCleartext)?.let {
+            return bad("cleartext http to $it is readable on the network: use https, or start(allowCleartext: true)")
+        }
         blockedCleartextHost(config.supabaseUrl, NetworkSecurityPolicy.getInstance()::isCleartextTrafficPermitted)?.let {
             return bad("Android blocks cleartext http to $it: use https, or allow that host in a debug-only network security config")
         }
@@ -323,4 +332,24 @@ internal fun blockedCleartextHost(url: String, permitted: (String) -> Boolean): 
     // OkHttp's own parse: the host it asks the policy about.
     val parsed = url.toHttpUrlOrNull() ?: return null
     return parsed.host.takeIf { !parsed.isHttps && !permitted(it) }
+}
+
+/** Where `http` is local development: this device, or the emulator's host. */
+private val LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
+
+/** The host of an `http` [url] outside local development, where others on the network read the traffic, or null. */
+internal fun insecureCleartextHost(url: String, allowCleartext: Boolean): String? =
+    blockedCleartextHost(url) { allowCleartext || it in LOCAL_HOSTS }
+
+/** A key that bypasses RLS: a secret key, or a legacy JWT whose payload says service_role. One that does not parse passes. */
+internal fun isSecretKey(key: String): Boolean {
+    val trimmed = key.trim()
+    if (trimmed.startsWith("sb_secret_")) return true
+    if (!Phoenix.isJwt(trimmed)) return false
+    val payload = trimmed.split('.')[1].decodeBase64()?.utf8() ?: return false
+    return try {
+        JSONObject(payload).optString("role") == "service_role"
+    } catch (e: JSONException) {
+        false
+    }
 }
