@@ -75,16 +75,88 @@ class PushTap {
     if (raw is! Map) return null;
     final id = raw['id'];
     if (id is! String) return null;
-    final data = raw['data'];
-    final decoded = data is String && data.isNotEmpty ? jsonDecode(data) : null;
-    return PushTap(
-      id: id,
-      data: decoded is Map ? decoded.cast<String, Object?>() : const {},
-    );
+    return PushTap(id: id, data: _decodeData(raw['data']));
   }
 
   @override
   String toString() => 'PushTap(id: $id, data: $data)';
+}
+
+// `data` crosses the channel as a JSON string.
+Map<String, Object?> _decodeData(Object? data) {
+  final decoded = data is String && data.isNotEmpty ? jsonDecode(data) : null;
+  return decoded is Map ? decoded.cast<String, Object?>() : const {};
+}
+
+/// A snapshot as the service applied it to the shade, from
+/// [SupabaseRealtimePush.snapshots] and [SupabaseRealtimePush.lastSnapshot].
+@immutable
+class PushSnapshot {
+  /// Creates a snapshot.
+  const PushSnapshot({this.badge, this.notifications = const []});
+
+  /// The snapshot's `badge`, or `null` when it has none. In the ready-made
+  /// inbox, the unread count.
+  final int? badge;
+
+  /// Its notifications, in the snapshot's order. Only what the snapshot lists
+  /// (the inbox's newest 20), not the whole inbox.
+  final List<PushNotification> notifications;
+
+  // The service builds the map (contract §6), so its types hold.
+  static PushSnapshot? _fromPlatform(Object? raw) {
+    if (raw is! Map) return null;
+    return PushSnapshot(
+      badge: raw['badge'] as int?,
+      notifications: [
+        for (final n in raw['notifications'] as List<Object?>)
+          if (n is Map)
+            PushNotification(
+              id: n['id'] as String,
+              revision: n['revision'] as int,
+              title: n['title'] as String,
+              body: n['body'] as String?,
+              data: _decodeData(n['data']),
+            ),
+      ],
+    );
+  }
+
+  @override
+  String toString() =>
+      'PushSnapshot(badge: $badge, notifications: ${notifications.length})';
+}
+
+/// One notification of a [PushSnapshot].
+@immutable
+class PushNotification {
+  /// Creates a notification.
+  const PushNotification({
+    required this.id,
+    required this.revision,
+    required this.title,
+    this.body,
+    this.data = const {},
+  });
+
+  /// Its `id` in the snapshot.
+  final String id;
+
+  /// Its `revision` in the snapshot.
+  final int revision;
+
+  /// Its `title`.
+  final String title;
+
+  /// Its `body`, or `null`.
+  final String? body;
+
+  /// Its `data` in the snapshot.
+  final Map<String, Object?> data;
+
+  // Keeps what it says out of logs and error reports.
+  @override
+  String toString() => 'PushNotification(id: $id, revision: $revision)';
 }
 
 /// How a notification channel interrupts the user.
@@ -162,6 +234,9 @@ abstract final class SupabaseRealtimePush {
 
   static final StreamController<PushTap> _taps =
       StreamController<PushTap>.broadcast();
+
+  static final StreamController<PushSnapshot> _snapshots =
+      StreamController<PushSnapshot>.broadcast();
 
   static bool _listening = false;
 
@@ -466,7 +541,7 @@ abstract final class SupabaseRealtimePush {
   /// you start listening later.
   static Future<PushTap?> launchTap() async {
     if (!isSupported) return null;
-    _listenForTaps();
+    _listen();
     return PushTap._fromPlatform(
       await _channel.invokeMethod<Object?>('launchTap'),
     );
@@ -475,14 +550,38 @@ abstract final class SupabaseRealtimePush {
   /// Taps on notifications while the app is running. A tap that arrives while
   /// nothing listens is not lost: the next [launchTap] returns it.
   static Stream<PushTap> get taps {
-    _listenForTaps();
+    _listen();
     return _taps.stream;
   }
 
-  static void _listenForTaps() {
+  /// Each snapshot the service applies to the shade, a second or two after
+  /// your database signals a change, while the app's Flutter engine runs. For
+  /// an unread badge or a list to refresh, without a Realtime connection of
+  /// the app's own. A snapshot that fails to load sends nothing.
+  static Stream<PushSnapshot> get snapshots {
+    _listen();
+    return _snapshots.stream;
+  }
+
+  /// The last snapshot the service applied, or `null` when none was applied
+  /// since the process started, or after [stop] or a rejected device. Read it
+  /// at startup; later ones arrive on [snapshots]. Kept in memory only.
+  static Future<PushSnapshot?> lastSnapshot() async {
+    if (!isSupported) return null;
+    return PushSnapshot._fromPlatform(
+      await _channel.invokeMethod<Object?>('lastSnapshot'),
+    );
+  }
+
+  static void _listen() {
     if (_listening || !isSupported) return;
     _listening = true;
     _channel.setMethodCallHandler((call) async {
+      if (call.method == 'snapshot') {
+        final snapshot = PushSnapshot._fromPlatform(call.arguments);
+        if (snapshot != null) _snapshots.add(snapshot);
+        return;
+      }
       if (call.method != 'tap') return;
       // An error makes the platform keep the tap for the next [launchTap].
       if (!_taps.hasListener) throw PlatformException(code: 'no_listener');
