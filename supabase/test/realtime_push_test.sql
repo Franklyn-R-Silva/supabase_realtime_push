@@ -1162,7 +1162,7 @@ begin
   perform test.expect_check(test.entries(
     ok || '{"body": "b", "silent": true, "reply": true, "markRead": true, "channel": "c",
             "largeIcon": "https://example.com/a.png", "time": 1, "expiresAt": 2, "lockScreen": "redacted",
-            "publicTitle": "New message", "data": {"route": "/"}}',
+            "publicTitle": "New message", "group": "g", "data": {"route": "/"}}',
     '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "data": null}'), '{}');
 
   -- One entry each.
