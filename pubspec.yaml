@@ -27,10 +27,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
-dev_dependencies:
+  # For lib/testing.dart only. Part of the SDK, so it adds no package to an app
+  # that already has it as a dev dependency, and nothing to its release build.
   flutter_test:
     sdk: flutter
+
+dev_dependencies:
   flutter_lints: ">=5.0.0 <7.0.0"
 
 flutter:

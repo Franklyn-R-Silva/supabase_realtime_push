@@ -101,6 +101,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 - [Live status](#live-status)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
+- [In your tests](#in-your-tests)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
 - [Device health](#device-health)
 - [Security](#security)
@@ -939,6 +940,38 @@ if (last != null) setState(() => unread = last.badge);
 - The last one lives in memory, never on disk. `lastSnapshot()` is `null`
   after `stop()`, after the database rejects the device, and in a new process
   until the first snapshot.
+
+## In your tests
+
+`FakeSupabaseRealtimePush` stands in for the Android side in your unit and
+widget tests, so they need no mock of the package's platform channel. It is
+removed when the test ends:
+
+```dart
+import 'package:supabase_realtime_push/supabase_realtime_push.dart';
+import 'package:supabase_realtime_push/testing.dart';
+
+testWidgets('shows the unread count', (tester) async {
+  final push = FakeSupabaseRealtimePush.install();
+  await tester.pumpWidget(const MyApp());
+  await push.emitSnapshot(const PushSnapshot(badge: 3));
+  await tester.pump();
+  expect(find.text('3'), findsOneWidget);
+  expect(push.calls.map((c) => c.method), contains('start'));
+});
+```
+
+- `calls` lists every call the app made, in order: `start`, `stop`,
+  `setFocus` and the rest, each with the arguments the package sends to
+  Android, by name ([doc/contract.md](doc/contract.md) §6).
+- Set what the calls return: `device`, `status`, `lastError`,
+  `notificationsEnabled`, `ignoringBatteryOptimizations`, `launchTap`,
+  `lastSnapshot`. `start` and `stop` change `status` as on a phone.
+- `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
+  does: a snapshot also clears `lastError`, and a tap while nothing listens to
+  `taps` becomes the next `launchTap`.
+- The package calls it on Android only, the platform `flutter test` runs as
+  unless a test sets `debugDefaultTargetPlatformOverride`.
 
 ## Battery and the "connected" notification
 

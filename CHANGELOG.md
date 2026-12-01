@@ -96,6 +96,11 @@
 - Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
   (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
   when this package is the wrong choice. Linked from README "Who it is for".
+- `package:supabase_realtime_push/testing.dart`: `FakeSupabaseRealtimePush`,
+  installed with one call in a test, answers the package in memory, records
+  `start`, `stop`, `setFocus` and the other calls, and lets the test emit
+  snapshots, taps and a `launchTap` (README, "In your tests"). The package now
+  depends on `flutter_test`, from the Flutter SDK, for it.
 
 ## 0.1.0 - 2026-12-01
 
