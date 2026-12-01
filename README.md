@@ -81,6 +81,9 @@ you cannot ask, `start(foregroundService: false)` never shows it, and
 notifications then arrive more slowly with the app closed (see
 [Battery](#battery-and-the-connected-notification)).
 
+How it compares with FCM, UnifiedPush, Pushy and OneSignal, and when it is the
+wrong choice: [doc/comparison.md](doc/comparison.md).
+
 ## Contents
 
 - [How it works](#how-it-works)

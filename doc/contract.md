@@ -76,6 +76,15 @@ one, and the database needs no queue.
   Realtime accepts 100 joins per second by default
   (`TENANT_MAX_JOINS_PER_SECOND`), so a fleet that retries in lockstep gets
   most joins refused, wave after wave.
+- A snapshot read that fails with a network error, a timeout, HTTP 5xx
+  (`57014`, the statement timeout, included), 408 or 429 is retried while the
+  screen is on: up to 3 times, after about 2, 4 and 8 s, each multiplied by a
+  random factor between 0.5 and 1.5, since a send to the whole fleet makes
+  every screen-on device read in the same second. A signal, a join, the
+  watchdog's read or a read that works cancels a pending retry, and no wake
+  lock is held while it waits. Not retried, left to the next signal or the
+  watchdog: 401, 404, 406 and other 4xx, a body that is not a snapshot, and
+  any failure with the screen off or during the 5 min wait after refusals.
 
 The topic must be **public** (`private: false`). Projects that turned off
 public Realtime access cannot use this package.
@@ -180,8 +189,8 @@ notifications, stops itself and reports status `rejected`. A known pair never
 gets `null`: when `realtime_push_snapshot_for` returns `null`, the snapshot is
 `{"notifications": []}`.
 
-HTTP errors and timeouts (10 s) are retried on the next signal or reconnect;
-the shade is left as it was.
+HTTP errors and timeouts (10 s) leave the shade as it was. Some are retried
+within seconds (§2); the rest wait for the next signal, reconnect or watchdog.
 
 ## 4. Reconciling the shade
 
