@@ -251,6 +251,53 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsAProgressOfWholeNumbersInRangeOrIndeterminateAndIgnoresAnyOther() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "a", "revision": 1, "title": "T", "progress": {"value": 3, "max": 5}},
+              {"id": "b", "revision": 1, "title": "T", "progress": {"value": 0, "max": 5}},
+              {"id": "c", "revision": 1, "title": "T", "progress": {"value": 5, "max": 5}},
+              {"id": "d", "revision": 1, "title": "T", "progress": {"indeterminate": true, "value": "x"}},
+              {"id": "e", "revision": 1, "title": "T", "progress": {"value": 6, "max": 5}},
+              {"id": "f", "revision": 1, "title": "T", "progress": {"value": -1, "max": 5}},
+              {"id": "g", "revision": 1, "title": "T", "progress": {"value": 0, "max": 0}},
+              {"id": "h", "revision": 1, "title": "T", "progress": {"value": 1.5, "max": 5}},
+              {"id": "i", "revision": 1, "title": "T", "progress": {"value": 3.0, "max": 5}},
+              {"id": "j", "revision": 1, "title": "T", "progress": {"value": "3", "max": 5}},
+              {"id": "k", "revision": 1, "title": "T", "progress": {"value": 1, "max": 2147483648}},
+              {"id": "l", "revision": 1, "title": "T", "progress": {"value": 3}},
+              {"id": "m", "revision": 1, "title": "T", "progress": {"indeterminate": "true"}},
+              {"id": "n", "revision": 1, "title": "T", "progress": [3, 5]},
+              {"id": "o", "revision": 1, "title": "T", "progress": null},
+              {"id": "p", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(
+            listOf(Progress(3, 5), Progress(0, 5), Progress(5, 5), Progress(0, 0, indeterminate = true)) + List(12) { null },
+            snapshot.notifications.map { it.progress },
+        )
+    }
+
+    @Test
+    fun ongoingOnlyForATrueBoolean() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "yes", "revision": 1, "title": "T", "ongoing": true},
+              {"id": "missing", "revision": 1, "title": "T"},
+              {"id": "text", "revision": 1, "title": "T", "ongoing": "true"},
+              {"id": "null", "revision": 1, "title": "T", "ongoing": null}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf("yes"), snapshot.notifications.filter { it.ongoing }.map { it.id })
+    }
+
+    @Test
     fun optionalFieldsHaveDefaults() {
         val snapshot = parseSnapshot("""{"notifications":[{"id":"a","revision":1,"title":"T","body":null,"data":null}]}""")!!
 
