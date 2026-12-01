@@ -5,6 +5,10 @@
 - Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
   (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
   when this package is the wrong choice. Linked from README "Who it is for".
+- `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
+  shade (its `badge` and notifications) reaches Dart while the app runs, for an
+  unread badge without a Realtime connection of the app's own. Kept in memory
+  only, never on disk; `stop()` and a rejected device clear it.
 - A reply that fails no longer drops "Mark as read" from the "Not sent"
   repost. The action stayed missing until the notification's revision
   changed.
