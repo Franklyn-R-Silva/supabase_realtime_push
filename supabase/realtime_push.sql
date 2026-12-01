@@ -19,7 +19,8 @@
 -- snapshot. Nothing is lost and there is no queue to grow.
 --
 -- How to use:
---   - The app, signed in: realtime_push_register(topic, secret) after start,
+--   - The app, signed in: realtime_push_register(topic, secret) before start
+--     (or the first snapshot can find no device and reject it),
 --     realtime_push_unregister(topic) on sign-out.
 --   - Your backend (service_role) notifies with the ready-made inbox:
 --       select realtime_push_send(user_id, 'chat:42', 'Ana', 'See you at 3',

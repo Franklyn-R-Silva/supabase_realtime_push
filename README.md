@@ -138,8 +138,24 @@ you can keep one code path and check `SupabaseRealtimePush.isSupported`.
 
 ### 1. Database
 
-Run [`supabase/realtime_push.sql`](supabase/realtime_push.sql) as a migration.
-It is idempotent and creates, in `public`:
+Add `supabase/realtime_push.sql`, at the tag of the package version you
+depend on, as a migration with the
+[Supabase CLI](https://supabase.com/docs/guides/local-development), then push it:
+
+```sh
+curl -o "supabase/migrations/$(date +%Y%m%d%H%M%S)_realtime_push.sql" \
+  https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.1.0/supabase/realtime_push.sql
+supabase db push
+```
+
+Without the CLI, run that file in the SQL editor.
+
+To upgrade, when the CHANGELOG says the SQL changed, add a new migration with
+the new version's file the same way; do not edit the old one. The script is
+re-runnable and keeps your own `realtime_push_snapshot_for`,
+`realtime_push_reply_for` and `realtime_push_read_for`.
+
+It creates, in `public`:
 
 | Object | Called by | Does |
 |---|---|---|
@@ -282,7 +298,7 @@ supabase.auth.onAuthStateChange.listen((state) {
 
 ### 5. Send a notification
 
-From SQL, an Edge Function with the service role, or a trigger:
+From SQL, any backend, an Edge Function, or a trigger:
 
 ```sql
 select realtime_push_send(
@@ -293,6 +309,43 @@ select realtime_push_send(
   '{"route": "/orders/42"}'     -- handed back to the app on tap
 );
 ```
+
+From any backend, over HTTP, with a secret key (`sb_secret_…`):
+
+```sh
+curl -X POST 'https://<ref>.supabase.co/rest/v1/rpc/realtime_push_send' \
+  -H "apikey: $SUPABASE_SECRET_KEY" \
+  -H 'Content-Profile: public' \
+  -H 'Content-Type: application/json' \
+  -d '{"p_user": "9f3c…", "p_key": "order:42", "p_title": "Order shipped",
+       "p_body": "It leaves the warehouse today", "p_data": {"route": "/orders/42"}}'
+```
+
+It answers with the row id. A secret key goes in `apikey` only, not in
+`Authorization: Bearer`. The legacy `service_role` key is a JWT and goes in
+both: `apikey: <key>` and `Authorization: Bearer <key>`.
+
+From an Edge Function, with
+[`@supabase/server`](https://www.npmjs.com/package/@supabase/server): it takes
+the secret key from the function's environment and lets in only callers that
+send it in `apikey`.
+
+```ts
+// supabase/functions/notify/index.ts, with verify_jwt = false for it in supabase/config.toml
+import { withSupabase } from 'npm:@supabase/server@1'
+
+export default {
+  fetch: withSupabase({ auth: 'secret' }, async (req, ctx) => {
+    const { user, key, title, body, data } = await req.json()
+    const { data: id, error } = await ctx.supabaseAdmin.rpc('realtime_push_send', {
+      p_user: user, p_key: key, p_title: title, p_body: body, p_data: data,
+    })
+    return error ? Response.json(error, { status: 500 }) : Response.json({ id })
+  }),
+}
+```
+
+The secret key never ships in the app: sending is server-side only.
 
 From a trigger, for example on every new chat message (`messages` and its
 columns stand for yours):
