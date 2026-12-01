@@ -204,6 +204,18 @@ internal class ReconcileTest {
     }
 
     @Test
+    fun aNewLockScreenOrPublicTitleAtTheSameRevisionIsAQuietUpdate() {
+        val first = planFor(snapshot(n("a", 1)), shown = emptySet())
+        val redacted = next(first, snapshot(n("a", 1).copy(lockScreen = "redacted")))
+        val titled = next(redacted, snapshot(n("a", 1).copy(lockScreen = "redacted", publicTitle = "New message")))
+
+        for (plan in listOf(redacted, titled)) {
+            assertEquals(listOf("a"), plan.posts())
+            assertTrue(plan.alerts().isEmpty())
+        }
+    }
+
+    @Test
     fun theBadgeRidesOnTheFirstAndMovesWithIt() {
         val first = planFor(snapshot(n("a", 1), n("b", 1), badge = 2), shown = emptySet())
         assertEquals(listOf(2, null), first.post.map { it.badge })

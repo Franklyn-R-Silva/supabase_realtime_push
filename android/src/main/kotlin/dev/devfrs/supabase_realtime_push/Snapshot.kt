@@ -26,6 +26,10 @@ internal data class SnapshotNotification(
     val time: Long? = null,
     /** Offer a "Mark as read" action; it goes to `realtime_push_read`. */
     val markRead: Boolean = false,
+    /** `"hidden"` keeps it off a secure lock screen; `"redacted"` shows [publicTitle] there instead; `null`, Android's default. */
+    val lockScreen: String? = null,
+    /** The only text a `"redacted"` notification shows on a secure lock screen. */
+    val publicTitle: String? = null,
     /** When it stops being true, in milliseconds since the epoch on the server's clock. */
     val expiresAt: Long? = null,
 )
@@ -97,6 +101,9 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         largeIcon = (json.opt("largeIcon") as? String)?.takeIf { it.startsWith("https://") && !isPrivateIpHost(it) },
         time = (json.opt("time") as? Number)?.toLong(),
         markRead = json.opt("markRead") as? Boolean ?: false,
+        // Any other value (a typo, a newer contract's) errs on the private side: off the lock screen, still in the shade.
+        lockScreen = if (json.isNull("lockScreen")) null else if (json.opt("lockScreen") == "redacted") "redacted" else "hidden",
+        publicTitle = json.opt("publicTitle") as? String,
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
     )
 }

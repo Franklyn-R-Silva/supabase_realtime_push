@@ -109,6 +109,8 @@ Response:
       "channel": "chat",
       "largeIcon": "https://example.com/avatars/ana.png",
       "time": 1796050800000,
+      "lockScreen": "redacted",
+      "publicTitle": "New message",
       "expiresAt": 1796137200000,
       "data": {"route": "/chat/42"}
     }
@@ -130,11 +132,35 @@ Response:
 | `notifications[].channel` | string, optional | One of the channel ids given to `start`; a missing or unknown one posts to the default channel |
 | `notifications[].largeIcon` | string, optional | An `https://` picture shown beside the text, such as the sender's avatar. Anything else is ignored, and so is a host that is a private, loopback or link-local IP address. Downloaded before the shade is updated (at most 1 MB each, 5 s for all of a snapshot's icons together, kept in memory); one that fails or does not fit in time shows the notification without it, which a later snapshot that has the picture posts again, quietly. A URL that failed is tried again after 10 minutes, not on every snapshot |
 | `notifications[].time` | int64, optional | When it happened, in milliseconds since the epoch, shown next to the title. Without it no time is shown. Android sorts the shade by this time, so notifications with one follow it rather than the snapshot's order |
+| `notifications[].lockScreen` | string, optional | `"hidden"`: no part of it on a secure lock screen, the icon included (`VISIBILITY_SECRET`). `"redacted"`: its public version stands in for it there (`VISIBILITY_PRIVATE` with `setPublicVersion`). Missing or `null`: Android's default, `VISIBILITY_PRIVATE` without a public version. Any other value, a typo or one from a newer contract, counts as `"hidden"`: kept off the lock screen, still in the shade. Unlocked, the shade shows it in full either way. See below for when Android uses each |
+| `notifications[].publicTitle` | string, optional | With `"redacted"`, the public version's only text, such as "New message": no body, picture, time or action. Missing, the public version has no text, so the lock screen shows only what Android adds itself (the app's icon and name), never Android's own stand-in, which may show the title. Ignored without `"redacted"` |
 | `notifications[].expiresAt` | int64, optional | When it stops being true (a sign-in code, an offer that ends), in milliseconds since the epoch. The device posts it with a timeout and Android removes it then, without a snapshot and even offline (Android 8+; below, the next snapshot does); an entry already past it is not shown. Measured against the server's clock, the response's `Date` header, since fleet phones' clocks are often wrong; the phone's own when the header is missing. Keep it absolute: a changed value reposts the notification quietly |
 | `notifications[].data` | object, optional | Handed back to Dart when the user taps |
 
 Unknown fields are ignored, so the server can add fields without breaking old
 clients.
+
+When Android uses `lockScreen`, from its documentation (`Notification.visibility`,
+`setPublicVersion`, the Android 15 behavior changes), not yet checked on a
+device:
+
+- Only a secure lock screen (PIN, pattern, password) counts. Without one,
+  every notification shows in full.
+- `"hidden"`: nothing of it on a secure lock screen, whatever the user's
+  lock screen setting, nor, from Android 15, while the screen is shared.
+- `"redacted"`: the public version shows where Android hides private
+  content: on a secure lock screen when the user chose to hide sensitive
+  content (for the whole phone, or for the app or its channel), and, from
+  Android 15, during screen sharing. When the user lets the lock screen show
+  all content, the notification shows there in full: for content that must
+  never show, use `"hidden"`.
+- The user always has the last word: a lock screen set to show no
+  notifications at all shows none, whatever the snapshot says.
+- Android 15 also hides notifications in which it detects a one-time code
+  from untrusted notification listeners. That happens on its own, with or
+  without these fields.
+- The "+N more" summary (`more`) shows only its count, never an entry's
+  content, and keeps Android's default.
 
 Limits, so that one oversized snapshot cannot hold the shade for minutes or
 fill the app's memory:
@@ -184,7 +210,7 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
-Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, expiresAt, data or badge) or
+Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, time, lockScreen, publicTitle, expiresAt, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
 every snapshot loses changes; for the same reason posts go out at least 250 ms
@@ -303,7 +329,8 @@ with `revision` = that row's id, `time` = its `created_at` and `expiresAt` =
 its `expires_at` (null without one). A key whose newest row has expired is
 left out: an older row of it does not come back. Newest first, at most 20;
 `badge` counts the unread rows that have not expired of the keys left. It
-sets `markRead` and never sets `reply`, `channel` or `largeIcon`.
+sets `markRead` and never sets `reply`, `channel`, `largeIcon` or
+`lockScreen`.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
@@ -354,6 +381,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
   (`setRemoteInputHistory`) and the Reply action, so the user can try again.
+  Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
+  is reposted the same way.
   This stays until the snapshot changes or removes that notification. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
@@ -361,9 +390,9 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
 - After `stop` (or a `rejected` status), a reply still in flight posts
   nothing: the shade was cleared for a reason.
 - The Reply intent must be mutable for Android to add the typed text, so any
-  app with notification access could change what it carries (the title and
-  body of the repost, the id); its extras are sealed with an HMAC keyed by a
-  per-install secret, and a reply whose extras were added to or changed is
+  app with notification access could change what it carries (the title,
+  body and `lockScreen` of the repost, the id); its extras are sealed with an
+  HMAC keyed by a per-install secret, and a reply whose extras were added to or changed is
   ignored (`reply intent not ours` in the log).
 
 "Reply" and "Not sent" are the Android string resources

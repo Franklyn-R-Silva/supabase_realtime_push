@@ -47,6 +47,8 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_CHANNEL = "dev.devfrs.supabase_realtime_push.CHANNEL"
         const val EXTRA_LARGE_ICON = "dev.devfrs.supabase_realtime_push.LARGE_ICON"
         const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
+        const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
+        const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
@@ -259,7 +261,8 @@ internal open class Shade(private val context: Context) {
         val n = post.notification
         val declared = n.channel?.takeIf { it in config.channels }
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
-        val builder = NotificationCompat.Builder(context, declared?.let(::channelId) ?: MESSAGES_CHANNEL)
+        val channel = declared?.let(::channelId) ?: MESSAGES_CHANNEL
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(smallIcon(config))
             .setLargeIcon(LargeIcons.get(n.largeIcon))
             .setContentTitle(n.title)
@@ -292,6 +295,18 @@ internal open class Shade(private val context: Context) {
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
         if (n.reply) builder.addAction(replyAction(n))
         if (n.markRead) builder.addAction(readAction(n))
+        when (n.lockScreen) {
+            "hidden" -> builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            // Always a public version, even without a title: Android's own stand-in may show the content title.
+            "redacted" -> builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(
+                NotificationCompat.Builder(context, channel)
+                    .setSmallIcon(smallIcon(config))
+                    .setContentTitle(n.publicTitle)
+                    // Its own `when` is the time of each repost, not of the notification.
+                    .setShowWhen(false)
+                    .build(),
+            )
+        }
         if (unsent != null) {
             builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed)).setRemoteInputHistory(arrayOf(unsent))
         }
@@ -353,6 +368,9 @@ internal open class Shade(private val context: Context) {
             .putExtra(EXTRA_DATA, n.data)
             .putExtra(EXTRA_CHANNEL, n.channel)
             .putExtra(EXTRA_LARGE_ICON, n.largeIcon)
+            // The "Not sent" repost stays as private as the original.
+            .putExtra(EXTRA_LOCK_SCREEN, n.lockScreen)
+            .putExtra(EXTRA_PUBLIC_TITLE, n.publicTitle)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.

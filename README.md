@@ -504,6 +504,8 @@ set search_path = public, pg_temp as $$
       'title', c.title,
       'body', c.last_message_text,
       'time', (extract(epoch from c.last_message_at) * 1000)::bigint,
+      'lockScreen', 'redacted',
+      'publicTitle', 'New message',
       'data', jsonb_build_object('route', '/chat/' || c.id)
     ) order by c.last_message_at desc), '[]'::jsonb))
   from (
@@ -532,6 +534,10 @@ create trigger chat_message_signal after insert on public.chat_messages
 - `revision` must grow whenever the notification should alert again.
 - `time` (milliseconds since the epoch, optional) is shown next to the title.
   Android sorts the shade by it, so notifications with a time follow it.
+- `lockScreen` (optional) keeps sensitive content off the lock screen:
+  `'redacted'` shows only `publicTitle` there, `'hidden'` nothing at all. See
+  [Security](#security) for when Android applies each. The inbox sets
+  neither.
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
   at most 50 per app and drops the rest without an error. The device keeps the
   first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
@@ -772,6 +778,19 @@ If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyap
   sign the user out.
 - Unregistering a device (or deleting the user) signals it at once: its next
   snapshot is `null`, and the service clears its notifications and stops.
+- The lock screen shows a notification's text unless the user chose to hide
+  sensitive content. For content that must not show to whoever picks up the
+  phone (a test result, an overdue invoice), set `lockScreen` on it in your
+  `realtime_push_snapshot_for`. `'hidden'` keeps it off a secure lock screen
+  whatever the user's setting. `'redacted'` shows only its `publicTitle`
+  ("New message") instead, but only where Android hides private content: when
+  the user's setting hides sensitive content, and while the screen is shared
+  on Android 15+; with the lock screen set to show all content, it shows in
+  full. Any other value counts as `'hidden'`, and a redacted notification
+  with no `publicTitle` shows no text there. Without a PIN, pattern or
+  password, everything shows. This follows Android's documentation and is not
+  yet checked on a device; details in
+  [doc/contract.md §3](doc/contract.md#3-snapshot).
 - A device ends with the session it was registered in: signing out everywhere,
   changing the password or revoking that session deletes and signals it, so a
   lost phone stops without its app running. A session that ended cannot

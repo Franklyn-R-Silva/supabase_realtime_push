@@ -109,6 +109,52 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aHiddenOrRedactedNotificationKeepsItsContentOffTheLockScreen() {
+        Shade(context).apply(
+            n("hidden").copy(body = "Exam result: positive", lockScreen = "hidden"),
+            n("redacted").copy(body = "Invoice overdue", reply = true, lockScreen = "redacted", publicTitle = "New message"),
+            n("untitled").copy(lockScreen = "redacted"),
+            n("plain"),
+        )
+
+        val shown = shown()
+        assertEquals(Notification.VISIBILITY_SECRET, shown.getValue("hidden").visibility)
+        assertNull(shown.getValue("hidden").publicVersion)
+        val redacted = shown.getValue("redacted")
+        assertEquals(Notification.VISIBILITY_PRIVATE, redacted.visibility)
+        // The lock screen gets the public title alone: no body, picture or action.
+        assertEquals("New message", redacted.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertNull(redacted.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertNull(redacted.publicVersion.getLargeIcon())
+        assertTrue(redacted.publicVersion.actions.isNullOrEmpty())
+        // Without a public title, still a public version: none of the notification's text.
+        assertNull(shown.getValue("untitled").publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE))
+        // Untouched: Android's default, which follows the user's lock screen setting.
+        assertEquals(Notification.VISIBILITY_PRIVATE, shown.getValue("plain").visibility)
+        assertNull(shown.getValue("plain").publicVersion)
+    }
+
+    @Test
+    fun aFailedReplyRepostsARedactedNotificationStillRedacted() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true, lockScreen = "redacted", publicTitle = "New message")
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        // The reply receiver rebuilds the entry from these extras, sealed with the rest.
+        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+        assertEquals("redacted", intent.getStringExtra(Shade.EXTRA_LOCK_SCREEN))
+        assertEquals("New message", intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE))
+        assertFalse(Shade.isSealed(Intent(intent).apply { removeExtra(Shade.EXTRA_LOCK_SCREEN) }, store.tapKey()))
+
+        shade.replyFailed(chat, "on my way", config)
+
+        val repost = shown().getValue("chat")
+        assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+        assertEquals(Notification.VISIBILITY_PRIVATE, repost.visibility)
+        assertEquals("New message", repost.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertNull(repost.publicVersion.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test
     fun postsNothingOnceStopped() {
         store.status = Store.STOPPED
         Shade(context).apply(n("a"))
