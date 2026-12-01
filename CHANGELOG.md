@@ -2,6 +2,14 @@
 
 ## 0.2.0 - Unreleased
 
+- `realtime_push_send_many(p_users, ...)` sends one notification to many
+  users in one statement, so each of their devices gets one signal. README
+  "Limits" covers Realtime's messages per second and how to send a big fleet
+  in chunks. Run the script again to get it.
+- `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
+  shade (its `badge` and notifications) reaches Dart while the app runs, for an
+  unread badge without a Realtime connection of the app's own. Kept in memory
+  only, never on disk; `stop()` and a rejected device clear it.
 - A reply that fails no longer drops "Mark as read" from the "Not sent"
   repost. The action stayed missing until the notification's revision
   changed.
