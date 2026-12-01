@@ -886,6 +886,47 @@ begin
 end
 $$;
 
+\echo '== deleting a read or expired row that hid an older unread row of its key signals once'
+do $$
+declare
+  v jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  -- 8:00: a visit for 9:00, and a newer row of its key.
+  perform public.realtime_push_send(md5('alice')::uuid, 'visit', 'Visit at 9:00', p_send_at => now() + interval '1 hour');
+  perform public.realtime_push_send(md5('alice')::uuid, 'visit', 'Visit moved');
+  perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Code 1');
+  perform public.realtime_push_send(md5('alice')::uuid, 'code', 'Code 2', p_expires_at => now() - interval '1 second');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appt', 'Dentist at 9:00');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appt', 'Moved to 10:30', p_send_at => now() + interval '1 hour');
+  perform test.act_as('postgres');
+  -- 9:00: the newer row was read at 8:00, before the visit was due, so it hides it.
+  update public.realtime_push_notifications set read_at = now() - interval '1 hour' where title = 'Visit moved';
+  update public.realtime_push_notifications set send_at = now() - interval '1 second' where title = 'Visit at 9:00';
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert not v @? '$.notifications[*] ? (@.title == "Visit at 9:00")', format('the read row hides the visit, got %s', v);
+
+  truncate realtime.sent;
+  delete from public.realtime_push_notifications where title = 'Visit moved';
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'deleting the read row that hid the visit signals each of alice''s devices once';
+  truncate realtime.sent;
+  delete from public.realtime_push_notifications where title = 'Code 2';
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'so does deleting the expired row that hid Code 1';
+  v := public.realtime_push_snapshot_for(md5('alice')::uuid);
+  assert jsonb_path_query_array(v, '$.notifications[*].title') = '["Dentist at 9:00", "Code 1", "Visit at 9:00"]'::jsonb,
+         format('both come back, got %s', v);
+
+  truncate realtime.sent;
+  delete from public.realtime_push_notifications where title = 'Moved to 10:30';
+  assert not exists (select 1 from realtime.sent), 'deleting a row not due yet still signals nobody';
+end
+$$;
+
 \echo '== the README''s trim deletes old read and expired rows, a key''s whole run of expired ones at once, but not those hiding an older unread row, and wakes nobody'
 do $$
 declare
