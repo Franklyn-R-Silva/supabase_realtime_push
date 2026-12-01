@@ -89,6 +89,18 @@ internal class ShadeTest {
     }
 
     @Test
+    fun anExpiringEntryTimesOutOnTheServersClock() {
+        // The server's clock is an hour ahead of the phone's; the entry expires a minute from the server's now.
+        val hour = 3_600_000L
+        val expiresAt = System.currentTimeMillis() + hour + 60_000
+        Shade(context).apply(Snapshot(null, listOf(n("a").copy(expiresAt = expiresAt), n("b")), clockOffset = hour), config)
+
+        val timeout = shown().getValue("a").timeoutAfter
+        assertTrue(timeout in 50_000L..60_000L, "$timeout")
+        assertEquals(0L, shown().getValue("b").timeoutAfter)
+    }
+
+    @Test
     fun offersMarkAsReadOnlyWhenTheSnapshotAsks() {
         Shade(context).apply(n("a").copy(markRead = true), n("b"))
 
@@ -133,13 +145,29 @@ internal class ShadeTest {
         assertEquals("New message", intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE))
         assertFalse(Shade.isSealed(Intent(intent).apply { removeExtra(Shade.EXTRA_LOCK_SCREEN) }, store.tapKey()))
 
-        shade.replyFailed(chat, "on my way", config)
+        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
 
         val repost = shown().getValue("chat")
         assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
         assertEquals(Notification.VISIBILITY_PRIVATE, repost.visibility)
         assertEquals("New message", repost.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertNull(repost.publicVersion.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test
+    fun aFailedReplyRepostKeepsMarkAsRead() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true, markRead = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        val intent = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+        assertFalse(Shade.isSealed(Intent(intent).putExtra(Shade.EXTRA_MARK_READ, false), store.tapKey()))
+
+        // As the reply receiver does: the entry comes back from the intent.
+        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
+
+        val repost = shown().getValue("chat")
+        assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+        assertEquals(listOf("Reply", "Mark as read"), repost.actions.map { it.title.toString() })
     }
 
     @Test

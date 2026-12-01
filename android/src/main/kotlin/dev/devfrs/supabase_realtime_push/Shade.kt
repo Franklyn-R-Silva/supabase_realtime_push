@@ -49,6 +49,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
         const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
         const val EXTRA_PUBLIC_TITLE = "dev.devfrs.supabase_realtime_push.PUBLIC_TITLE"
+        const val EXTRA_MARK_READ = "dev.devfrs.supabase_realtime_push.MARK_READ"
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** The RemoteInput result key: what the user typed. */
@@ -159,14 +160,14 @@ internal open class Shade(private val context: Context) {
                 if (n.largeIcon != null && LargeIcons.get(n.largeIcon) == null) n.copy(largeIcon = null) else n
             },
         )
-        val plan = reconcile(ready, shown(), store.memory(), Focus.current())
+        val plan = reconcile(ready, shown(), store.memory(), Focus.current(), System.currentTimeMillis() + snapshot.clockOffset)
         for (id in plan.cancel) manager.cancel(id, NOTIFICATION_ID)
         val now = System.currentTimeMillis()
         // A decreasing `when` keeps the snapshot's order among what is posted together, first on top.
         plan.post.forEachIndexed { i, post ->
             // A stop() waiting on the lock gets in within one gap.
             if (i > 0 && store.status != Store.RUNNING) return
-            notify(post, config, now - i)
+            notify(post, config, now - i, clockOffset = snapshot.clockOffset)
         }
         store.saveMemory(plan.memory)
         more(snapshot.more, config)
@@ -237,8 +238,8 @@ internal open class Shade(private val context: Context) {
         }
     }
 
-    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null) =
-        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent) }
+    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null, clockOffset: Long = 0) =
+        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent, clockOffset) }
 
     private fun notify(tag: String?, id: Int, make: () -> Notification) {
         try {
@@ -257,7 +258,7 @@ internal open class Shade(private val context: Context) {
         lastPostAt = SystemClock.elapsedRealtime()
     }
 
-    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?): Notification {
+    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?, clockOffset: Long): Notification {
         val n = post.notification
         val declared = n.channel?.takeIf { it in config.channels }
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
@@ -291,6 +292,8 @@ internal open class Shade(private val context: Context) {
         // Before Android 8 the notification, not the channel, carries sound and vibration.
         if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
         post.badge?.let { builder.setNumber(it) }
+        // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
+        n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
         if (n.reply) builder.addAction(replyAction(n))
         if (n.markRead) builder.addAction(readAction(n))
         when (n.lockScreen) {
@@ -369,6 +372,8 @@ internal open class Shade(private val context: Context) {
             // The "Not sent" repost stays as private as the original.
             .putExtra(EXTRA_LOCK_SCREEN, n.lockScreen)
             .putExtra(EXTRA_PUBLIC_TITLE, n.publicTitle)
+            // Or the "Not sent" repost loses "Mark as read", and reconciling, which sees no change, never brings it back.
+            .putExtra(EXTRA_MARK_READ, n.markRead)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         // Last, over every extra above. Mutable, or the system cannot add the typed text: the explicit
         // component stops a redirect, the seal a changed extra.
