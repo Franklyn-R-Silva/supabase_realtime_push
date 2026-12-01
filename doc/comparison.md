@@ -39,9 +39,10 @@ From this package's own [README](../README.md) and [contract](contract.md):
 - **Large fleets near the Realtime limits.** Every device holds one Realtime
   connection while its screen is on. Supabase Cloud counts them against the
   plan's quota; self-hosted Realtime accepts 200 by default and refuses the
-  rest, and a refused phone silently stops getting notifications. A signal to
-  the whole fleet at once can pass the default 100 events per second, and
-  Realtime then drops broadcasts for a while ([self-hosted limit][srp-limit],
+  rest. A refused phone gets its notifications late, about every 5 minutes,
+  and `lastError()` reports the refusal. A signal to the whole fleet at once
+  can pass the default 100 events per second, and Realtime then drops
+  broadcasts for a while ([self-hosted limit][srp-limit],
   [contract §8][srp-c8]).
 - **Projects that turned off public Realtime channels.** Each device listens
   on a public topic ([limits][srp-limits]).
