@@ -97,6 +97,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 - [Reply from the notification](#reply-from-the-notification)
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
+- [Live status](#live-status)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
@@ -511,6 +512,11 @@ transaction spreads nothing: it keeps the transaction, its locks and its
 connection open longer, and every signal still leaves at the one commit.
 Users with more than one phone (up to 10) take more of the limit.
 
+Chunks with a `p_send_at` are signalled when they become due, not as each
+call returns: `realtime_push_signal_due()` signals every user due in the
+last minute at one commit. So give each chunk a later `p_send_at`, at least
+a minute apart.
+
 When the user opens it in the app, clear it everywhere:
 
 ```dart
@@ -532,18 +538,18 @@ With the app open it shows in a second or two. With the screen off it can take
 minutes (see [Battery](#battery-and-the-connected-notification)).
 
 Read rows stay so the app can show a history, and so do expired ones, which
-nobody reads. Trim them on a schedule, for example with `pg_cron`. Deleting a
-row that is read, expired or not due yet changes no snapshot, so this wakes
-no phone:
+nobody reads. Trim them on a schedule, for example with `pg_cron`. It
+deletes no row that a snapshot depends on, so it wakes no phone:
 
 ```sql
 delete from public.realtime_push_notifications n
- where n.read_at < now() - interval '30 days'
-    or (n.expires_at < now() - interval '30 days'
-        -- Not while it hides an older unread row of its key, which would come back.
-        and not exists (select 1 from public.realtime_push_notifications o
-                         where o.user_id = n.user_id and o.key = n.key
-                           and o.id < n.id and o.read_at is null));
+ where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
+   -- Not while it hides an older unread row of its key that has not expired,
+   -- which would come back. An expired one never shows, hidden or not.
+   and not exists (select 1 from public.realtime_push_notifications o
+                    where o.user_id = n.user_id and o.key = n.key
+                      and o.id < n.id and o.read_at is null
+                      and (o.expires_at is null or o.expires_at > now()));
 ```
 
 Devices go stale too: an app that was uninstalled, or a phone that was reset
@@ -783,6 +789,61 @@ await SupabaseRealtimePush.start(
   the app's settings until a reinstall.
 - The ready-made inbox sets none of them.
 
+## Live status
+
+An order on its way, a file being processed: one notification whose state
+changes several times, shown as a progress bar that moves quietly and rings
+only on the steps that matter. Same `id`, same `revision`: a quiet update.
+In your `realtime_push_snapshot_for`:
+
+```sql
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable
+set search_path = public, pg_temp as $$
+  select jsonb_build_object('notifications', coalesce(jsonb_agg(jsonb_build_object(
+      'id', 'order:' || o.id,
+      -- grows only on the steps that ring: placed, shipped, delivered
+      'revision', case o.status when 'shipped' then 2 when 'delivered' then 3 else 1 end,
+      'title', 'Order #' || o.id,
+      'body', initcap(o.status),
+      'progress', jsonb_build_object(
+        'value', array_position(array['placed', 'packed', 'shipped', 'delivered'], o.status),
+        'max', 4),
+      'ongoing', o.status <> 'delivered',
+      'data', jsonb_build_object('route', '/orders/' || o.id)
+    ) order by o.updated_at desc), '[]'::jsonb))
+  from orders o
+  where o.user_id = p_user
+    and (o.status <> 'delivered' or o.updated_at > now() - interval '1 day');
+$$;
+
+create or replace function public.order_signal()
+returns trigger language plpgsql security definer
+set search_path = '' as $$
+begin
+  perform public.realtime_push_signal(array[new.user_id]);
+  return null;
+end $$;
+
+create trigger order_signal after insert or update of status on public.orders
+  for each row execute function public.order_signal();
+```
+
+- `progress` is `{"value": n, "max": m}` in whole numbers, 0 <= n <= m and
+  m > 0, or `{"indeterminate": true}` for a bar with no end known. Anything
+  else is ignored, and `realtime_push_check` says so.
+- A new `progress`, `ongoing`, title or body at the same `revision` updates
+  the notification without a sound. Here packing moves the bar quietly;
+  placing, shipping and delivering ring.
+- `ongoing` keeps it in the shade: before Android 14 the user cannot swipe it
+  away. From 14 they can, and it then stays away until its `revision` grows,
+  like any swiped notification. It still leaves when the snapshot stops
+  listing it, on a tap and on "Mark as read". Here a delivered order stays a
+  day, and can be swiped.
+- A `'redacted'` notification's lock screen version shows no bar.
+- The function returns all of a user's notifications: with chats too, list
+  both.
+
 ## The screen the user is looking at
 
 A notification for the chat that is already open on screen only gets in the
@@ -991,7 +1052,8 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   is lost, since each phone reads the snapshot once it is back, but the
   rejoins can then hit the joins per second limit (`too_many_joins`). So send
   to a whole fleet in chunks, as in
-  [Send a notification](#5-send-a-notification). The page does not say
+  [Send a notification](#5-send-a-notification), and a scheduled one with its
+  chunks' `p_send_at` a minute apart. The page does not say
   whether a broadcast from the database counts. Realtime's source does:
   - Up to [v2.180.4](https://github.com/supabase/realtime/tree/v2.180.4), each
     `realtime.send` counted once when Realtime read it from the database

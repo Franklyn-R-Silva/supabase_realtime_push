@@ -37,7 +37,14 @@ internal data class SnapshotNotification(
     val image: String? = null,
     /** Entries that share it are bundled in the shade, under one summary of their own. */
     val group: String? = null,
+    /** A progress bar, as `setProgress` takes it. */
+    val progress: Progress? = null,
+    /** Posted with `setOngoing`: before Android 14 the user cannot swipe it away. */
+    val ongoing: Boolean = false,
 )
+
+/** [indeterminate]: a bar with no end known; [value] and [max] are then 0. */
+internal data class Progress(val value: Int, val max: Int, val indeterminate: Boolean = false)
 
 /**
  * [more]: how many notifications the snapshot left out, shown as one "+N more". [clockOffset]: the
@@ -114,7 +121,19 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
         image = pictureUrl(json.opt("image")),
         group = json.opt("group") as? String,
+        progress = progress(json.opt("progress")),
+        ongoing = json.opt("ongoing") as? Boolean ?: false,
     )
+}
+
+/** `{"indeterminate": true}`, or whole numbers with 0 <= value <= max and max > 0; anything else is no bar. */
+private fun progress(value: Any?): Progress? {
+    val json = value as? JSONObject ?: return null
+    if (json.opt("indeterminate") == true) return Progress(0, 0, indeterminate = true)
+    // Not an Int: a fraction, a string or past 32 bits, none of which setProgress takes.
+    val n = json.opt("value") as? Int ?: return null
+    val max = json.opt("max") as? Int ?: return null
+    return if (max > 0 && n in 0..max) Progress(n, max) else null
 }
 
 /** [value] if it is an https URL whose host is not a private IP literal: the phone downloads it with the app closed. */

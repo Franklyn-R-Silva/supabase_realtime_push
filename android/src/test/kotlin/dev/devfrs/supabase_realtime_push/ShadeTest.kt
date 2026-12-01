@@ -115,6 +115,31 @@ internal class ShadeTest {
     }
 
     @Test
+    fun postsAProgressBarAndOngoingAndUpdatesThemQuietlyButNeverOnTheLockScreenVersion() {
+        val order = n("order").copy(progress = Progress(3, 5), ongoing = true, lockScreen = "redacted", publicTitle = "Order update")
+        val shade = Shade(context)
+        shade.apply(order, n("upload").copy(progress = Progress(0, 0, indeterminate = true)), n("plain"))
+
+        fun Notification.progress() = extras.run {
+            Triple(getInt(Notification.EXTRA_PROGRESS), getInt(Notification.EXTRA_PROGRESS_MAX), getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
+        }
+        fun Notification.ongoing() = (flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val shown = shown()
+        assertEquals(Triple(3, 5, false), shown.getValue("order").progress())
+        assertTrue(shown.getValue("order").ongoing())
+        assertEquals(Triple(0, 0, false), shown.getValue("order").publicVersion.progress())
+        assertEquals(Triple(0, 0, true), shown.getValue("upload").progress())
+        assertEquals(Triple(0, 0, false), shown.getValue("plain").progress())
+        assertFalse(shown.getValue("plain").ongoing())
+
+        // Same revision: the bar moves without ringing.
+        shade.apply(order.copy(progress = Progress(4, 5)), n("upload").copy(progress = Progress(0, 0, indeterminate = true)), n("plain"))
+        val moved = shown().getValue("order")
+        assertEquals(Triple(4, 5, false), moved.progress())
+        assertTrue((moved.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+    }
+
+    @Test
     fun aHiddenOrRedactedNotificationKeepsItsContentOffTheLockScreen() {
         Shade(context).apply(
             n("hidden").copy(body = "Exam result: positive", lockScreen = "hidden"),
@@ -184,7 +209,7 @@ internal class ShadeTest {
             "chat", 7, "Ana", "Hi", false, """{"room":1}""", reply = true, channel = "chats",
             largeIcon = "https://example.com/ana.png", time = 1_700_000_000_000, markRead = true,
             lockScreen = "redacted", publicTitle = "New message", expiresAt = System.currentTimeMillis() + 3_600_000,
-            image = "https://example.com/map.png", group = "chats",
+            image = "https://example.com/map.png", group = "chats", progress = Progress(3, 5), ongoing = true,
         )
         // apply leaves out an icon or an image that is not downloaded yet.
         LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)

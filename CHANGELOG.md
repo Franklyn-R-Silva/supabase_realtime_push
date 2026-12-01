@@ -2,6 +2,16 @@
 
 ## 0.2.0 - Unreleased
 
+- Live status: a snapshot entry's optional `"progress"`,
+  `{"value": 3, "max": 5}` or `{"indeterminate": true}`, shows a progress
+  bar, and `"ongoing": true` keeps it in the shade (before Android 14 it
+  cannot be swiped away). A change of either at the same `revision` is a
+  quiet update, so the bar can follow an order's status and ring only on the
+  steps that bump the revision (README, "Live status"). A `progress` that is
+  not whole numbers with 0 <= value <= max and max > 0 is ignored, and
+  `realtime_push_check` reports it. A redacted notification's lock screen
+  version shows no bar. The inbox sets neither. Run the script again to get
+  the check.
 - An inbox row with `expires_at` `'infinity'` no longer fails every snapshot
   of its user: it never expires, and its `expiresAt` is null. Deleting a row
   that is expired or not due yet no longer signals the phones, so the trim in
@@ -10,10 +20,12 @@
 - Scheduled notifications: `realtime_push_send` and `realtime_push_send_many`
   take a `p_send_at`. Until then the inbox leaves the row out of the snapshot,
   the badge and the app's own `select` on the table, an older one of the same
-  key stays, and marking read leaves it alone. `realtime_push_signal_due()`,
-  run every minute by a `pg_cron` job (README §5), wakes the phones when it is
-  due; without it they show it at their next periodic check. Calls without it
-  work as before. If you never replaced them,
+  key stays, and marking read leaves it alone. A newer row of the same key
+  replaces it for good, even once read. `realtime_push_signal_due()`, run
+  every minute by a `pg_cron` job (README §5), wakes the phones when it is
+  due; without it they show it at their next periodic check. It wakes every
+  user due in that minute at once, so give a fleet's chunks a `p_send_at` a
+  minute apart. Calls without it work as before. If you never replaced them,
   `drop function public.realtime_push_snapshot_for(uuid);` and
   `drop function public.realtime_push_read_for(uuid, text);` first, since the
   script keeps existing ones. Run the script again to get it.
