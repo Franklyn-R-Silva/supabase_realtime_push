@@ -486,6 +486,7 @@ returns jsonb language sql stable
 set search_path = public, pg_temp as $$
   select jsonb_build_object(
     'badge', (select count(*) from my_unread_chats(p_user)),
+    'more', greatest((select count(*) from my_unread_chats(p_user)) - 20, 0),
     'notifications', coalesce(jsonb_agg(jsonb_build_object(
       'id', 'chat:' || c.id,
       'revision', c.last_message_id,
@@ -523,6 +524,11 @@ create trigger chat_message_signal after insert on public.chat_messages
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
   at most 50 per app and drops the rest without an error. The device keeps the
   first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
+- `more` (optional) is how many you left out. The device shows it as one
+  quiet "+15 more" at the bottom of the shade, without the badge number,
+  which opens the app; 0 or missing removes it. The inbox sets it to the
+  unread keys past its 20. "+15 more" is the Android string
+  `supabase_realtime_push_more`, translated and overridden like Reply's.
 - It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
   the snapshot fails every time for that user. Check it with `explain analyze`
   for your busiest user and index what it filters by.

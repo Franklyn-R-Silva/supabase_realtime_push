@@ -152,6 +152,12 @@
   stays started until its snapshot read ends. It stopped at once, and
   Android 14+ could freeze the read halfway until the next check, minutes
   later.
+- A snapshot's optional `more` is the number of notifications it left out:
+  the device shows one quiet "+15 more" (translated like Reply) that opens the
+  app, and removes it at 0. The default inbox sets it to the unread keys past
+  the 20 it lists. Run the script again to get it, after
+  `drop function public.realtime_push_snapshot_for(uuid);` if you never
+  replaced the default: the script keeps an existing one, as for `"time"`.
 - A channel in `start(channels: ...)` can be quieter than the default:
   `PushChannel('Offers', importance: PushImportance.low)` shows without a
   sound, `PushImportance.medium` rings without popping up. A plain name still
