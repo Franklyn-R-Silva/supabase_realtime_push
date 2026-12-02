@@ -36,3 +36,7 @@ jobs:
 
       - name: Run the SQL tests on Postgres 17
         run: tool/test_sql.sh
+
+      # The function that wakes browsers lives next to the SQL that calls it.
+      - name: Test the Edge Function
+        run: docker run --rm -v "$PWD/supabase/functions:/f:ro" -w /f denoland/deno:2.5.6 test --allow-env realtime-push-web/

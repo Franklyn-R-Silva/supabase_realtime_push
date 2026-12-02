@@ -4,6 +4,8 @@
 /// only this device knows. When your database signals a change, the service
 /// fetches the snapshot of notifications the device should show and makes the
 /// notification shade match it. See `doc/contract.md` for the whole design.
+/// On the web a service worker, woken by Web Push instead of a socket, does
+/// the same (README "Web").
 ///
 /// ```dart
 /// final device = await SupabaseRealtimePush.device();
@@ -20,6 +22,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import 'src/web_stub.dart' if (dart.library.js_interop) 'src/web.dart';
 
 /// The topic and secret that identify this device to your database.
 ///
@@ -41,7 +45,7 @@ class PushDevice {
   Map<String, String> get registerParams => {
     'p_topic': topic,
     'p_secret': secret,
-    'p_platform': 'android',
+    'p_platform': kIsWeb ? 'web' : 'android',
   };
 
   /// The parameters of `realtime_push_unregister`.
@@ -249,7 +253,8 @@ enum PushStatus {
   unregistered,
 }
 
-/// The package's entry point. Android only: see [isSupported].
+/// The package's entry point. Android, and the web through Web Push: see
+/// [isSupported].
 abstract final class SupabaseRealtimePush {
   static const MethodChannel _channel = MethodChannel('supabase_realtime_push');
 
@@ -272,10 +277,12 @@ abstract final class SupabaseRealtimePush {
     '10.0.2.2',
   };
 
-  /// Whether this platform can run the service. Everything else is a no-op
-  /// where this is false, except [device], which throws.
-  static bool get isSupported =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  /// Whether this platform can run the service: Android, or a browser with
+  /// the Push API (README "Web"). Everything else is a no-op where this is
+  /// false, except [device], which throws.
+  static bool get isSupported => kIsWeb
+      ? webPushSupported
+      : defaultTargetPlatform == TargetPlatform.android;
 
   /// This device's topic and secret, created on the first call.
   ///
@@ -286,7 +293,10 @@ abstract final class SupabaseRealtimePush {
   /// never connects must not be registered.
   static Future<PushDevice> device() async {
     if (!isSupported) {
-      throw UnsupportedError('supabase_realtime_push runs on Android only.');
+      throw UnsupportedError(
+        'supabase_realtime_push runs on Android, and on the web with the '
+        'Push API.',
+      );
     }
     final raw = await _channel.invokeMapMethod<String, Object?>('device');
     final topic = raw?['topic'];
@@ -345,6 +355,11 @@ abstract final class SupabaseRealtimePush {
   /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
   ///   Insecure: anyone on the same network reads the device secret, every
   ///   notification and the topic. Put TLS in front of your gateway instead.
+  /// - [webPushPublicKey]: the project's VAPID public key, base64url, as
+  ///   `npx web-push generate-vapid-keys` prints it. Required on the web,
+  ///   where `start` asks for the notification permission, subscribes the
+  ///   browser to push and sends the subscription to your database; a key
+  ///   that is not one throws an [ArgumentError]. Ignored on Android.
   static Future<void> start({
     required Uri supabaseUrl,
     required String publishableKey,
@@ -357,6 +372,7 @@ abstract final class SupabaseRealtimePush {
     Map<String, Object> channels = const {},
     bool foregroundService = true,
     bool allowCleartext = false,
+    String? webPushPublicKey,
   }) async {
     if (!supabaseUrl.isScheme('https') && !supabaseUrl.isScheme('http') ||
         supabaseUrl.host.isEmpty) {
@@ -448,6 +464,14 @@ abstract final class SupabaseRealtimePush {
         vibration[key] = [...pattern];
       }
     }
+    if ((kIsWeb || webPushPublicKey != null) &&
+        !_isVapidKey(webPushPublicKey)) {
+      throw ArgumentError.value(
+        webPushPublicKey,
+        'webPushPublicKey',
+        'must be a VAPID public key, base64url',
+      );
+    }
     if (!isSupported) return;
     await _channel.invokeMethod<void>('start', {
       'supabaseUrl': supabaseUrl.toString(),
@@ -463,7 +487,19 @@ abstract final class SupabaseRealtimePush {
       'channelVibration': vibration,
       'foregroundService': foregroundService,
       'allowCleartext': allowCleartext,
+      if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
     });
+  }
+
+  // An uncompressed P-256 point, what the browser's push subscription takes.
+  static bool _isVapidKey(String? key) {
+    if (key == null) return false;
+    try {
+      final bytes = base64Url.decode(base64Url.normalize(key));
+      return bytes.length == 65 && bytes.first == 4;
+    } on FormatException {
+      return false;
+    }
   }
 
   // A key that does not parse passes: this only catches the common mistake.

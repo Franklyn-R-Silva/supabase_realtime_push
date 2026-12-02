@@ -130,6 +130,14 @@
   `start`, `stop`, `setFocus` and the other calls, and lets the test emit
   snapshots, taps and a `launchTap` (README, "In your tests"). The package now
   depends on `flutter_test`, from the Flutter SDK, for it.
+- Web, through Web Push: in a browser with the Push API, `device()` registers
+  a `web` device and `start(webPushPublicKey: ...)` subscribes it; a service
+  worker the package ships reads the snapshot on each empty push and shows the
+  notifications, and taps reach `taps` and `launchTap()`. The signal reaches
+  browsers through the new `realtime-push-web` Edge Function and `pg_net`; the
+  Android path is unchanged. No Reply or buttons on the web yet. Run the
+  script again, deploy the function and insert its URL into
+  `realtime_push_web_config` to get it (README "Web").
 
 ## 0.1.0 - 2026-12-01
 

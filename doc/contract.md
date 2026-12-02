@@ -332,14 +332,68 @@ no second Realtime connection.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 
+### On the web
+
+The same channel, answered by `SupabaseRealtimePushWeb` (`lib/src/web.dart`).
+There is no socket: a browser's push service wakes a service worker,
+`web/realtime_push_sw.js`, shipped as a web-only package asset and registered
+from `assets/packages/supabase_realtime_push/web/realtime_push_sw.js` (its
+scope is that folder; push needs none wider). The plugin hands `device`,
+`status`, `start`, `stop` and `launchTap` to the worker with `postMessage` and
+a `MessageChannel`, and the worker answers `{value}` or `{error}` (a
+`PlatformException` with code `<method>_failed`). The worker keeps everything
+in IndexedDB (`supabase_realtime_push`, store `kv`): `state` (topic, secret,
+status, `supabaseUrl`, `publishableKey`, `snapshotFunction`, `appUrl`, the
+page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
+`launchTap`.
+
+- `device`: the pair, created as in section 1 with `crypto.getRandomValues`.
+  `registerParams` says `p_platform: "web"`.
+- `start`: also carries `webPushPublicKey`, the VAPID public key (base64url,
+  65 bytes starting with `0x04`; Dart throws `ArgumentError` for anything else,
+  and when it is missing on the web; Android never receives it). The plugin
+  asks for the notification permission first (`start_failed` if refused); the
+  worker stores the configuration with status `running`, subscribes with
+  `userVisibleOnly: true` (a subscription made with another key is dropped and
+  made again), sends `PushSubscription.toJSON()` to `realtime_push_subscribe`
+  (section 7) with the snapshot's headers, and reads the snapshot, as a join
+  does.
+- On `push`, and after `start`: `POST` the snapshot as in section 3. An HTTP
+  error leaves the notifications as they are; `null` closes them all,
+  unsubscribes and sets `rejected`. Otherwise section 4 with these
+  differences: notifications are the worker registration's own
+  (`getNotifications()`), tag = `id`; an entry without a non-empty string
+  `id`, a number `revision` or a string `title`, or with a repeated `id`, is
+  skipped, and the first 50 kept; one past `expiresAt` on the browser's clock
+  is closed and skipped; an unchanged entry (the same JSON) is left alone;
+  `alert` is `revision` above the last alerted and not `silent`, shown with
+  `renotify` and without `silent`, otherwise `silent: true`. Fields used:
+  `title`, `body`, `time` (`timestamp`), `largeIcon` (`icon`) and `image`, both
+  only `https://`, and `data`; the rest of section 3 is ignored. A close by the
+  user (`notificationclose`) or a tap dismisses at the shown revision.
+- On `notificationclick`: `{id, data}`, `data` as a JSON string, is posted to
+  the most recently focused window of the origin, which is focused; the plugin
+  sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
+  with an error. With no window, it is stored as `launchTap` and `appUrl` is
+  opened. No Reply, actions or "Mark as read" on the web.
+- `stop`: closes every notification and unsubscribes; `forgetDevice` deletes
+  `state`, `memory` and `launchTap`, otherwise the status becomes `stopped`.
+- `requestNotificationPermission` is `Notification.requestPermission()`, and
+  `areNotificationsEnabled` is the permission being `granted`. Every other
+  call answers `null`, so Dart returns what it does off Android.
+
 ## 7. Database
 
 `supabase/realtime_push.sql` creates, in `public`:
 
 | Object | Who calls it | What it does |
 |---|---|---|
-| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform`, `created_at`, `seen_at`, `session_id` (references `auth.sessions` on delete cascade; null on rows registered before it), `info` and `reported_at` (the latest `realtime_push_report` and its time; null until the phone reports). Deleting rows (unregister, the session ended, the user deleted, your own cleanup) sends each deleted topic seen in the last 60 days the `changed` signal, once per statement and never failing the delete: the phone reads `null` at once, clears its notifications and stops |
-| `realtime_push_register(p_topic, p_secret, p_platform default 'android')` | the app, signed in | Upserts the device for `auth.uid()`, with `session_id` from `auth.jwt()`, set again on every call. A topic owned by another user is refused, and so is a session that already ended (error `23503`). Also deletes the caller's other devices not seen for 60 days, and keeps at most 10 per user: this one and the 9 others seen most recently |
+| `realtime_push_devices` | nobody directly (RLS on, no policies) | `topic`, `user_id`, `secret_hash`, `platform` (`android` or `web`), `created_at`, `seen_at`, `session_id` (references `auth.sessions` on delete cascade; null on rows registered before it), `info` and `reported_at` (the latest `realtime_push_report` and its time; null until the phone reports), `subscription` (a web device's push subscription; null otherwise, until it subscribes, and once its push service says it is gone). Deleting rows (unregister, the session ended, the user deleted, your own cleanup) sends each deleted Android topic seen in the last 60 days the `changed` signal, and each deleted web device with a subscription an empty push (`realtime_push_wake_web`), once per statement and never failing the delete: the device reads `null` at once, clears its notifications and stops |
+| `realtime_push_register(p_topic, p_secret, p_platform default 'android')` | the app, signed in | Upserts the device for `auth.uid()`, with `session_id` from `auth.jwt()`, set again on every call. `p_platform` is `android` or `web` (error `22023` otherwise). A topic owned by another user is refused, and so is a session that already ended (error `23503`). Also deletes the caller's other devices not seen for 60 days, and keeps at most 10 per user: this one and the 9 others seen most recently |
+| `realtime_push_subscribe(p_topic, p_secret, p_subscription jsonb)` | the web device's `start`, `anon` (also `authenticated`) | Checks the pair and that the device is `web`, stores `p_subscription` as the browser gives it and returns `true`, or `null` otherwise. Anything but an object with a string `endpoint` starting `https://` and string `keys.p256dh` and `keys.auth`, at most 4 KB, is error `22023`, whatever the pair |
+| `realtime_push_web_config` | you, once (RLS on, no policies, revoked from `anon` and `authenticated`) | One row: `url`, the `realtime-push-web` Edge Function's, and `secret`, which it checks |
+| `realtime_push_wake_web(p_endpoints text[])` | the signal and the device trigger only | `net.http_post(url, {"endpoints": [...]}, headers {"Content-Type": "application/json", "X-Realtime-Push-Secret": secret})`, which `pg_net` sends after commit. No endpoints: nothing. No config row, no `pg_net`, or any error: a warning, never an error |
+| `realtime_push_web_gone(p_endpoints text[])` | the Edge Function, `service_role` | Sets `subscription` to null on the web devices with those endpoints. The device stays |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
 | `realtime_push_snapshot_for(p_user)` | the snapshot function only | **Yours to replace** with `create or replace`, which keeps the revokes (a `drop` and `create` gets the default grants, letting `anon` call it with any user id, until this file runs again), and as `security invoker`; running the script again keeps your version. It runs inside `realtime_push_snapshot`, whose `search_path` is empty: give yours its own `set search_path`, or schema-qualify every name. The default reads `realtime_push_notifications` |
@@ -351,8 +405,8 @@ no second Realtime connection.
 | `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service, `anon` (also `authenticated`) | Checks the pair, then that `realtime_push_snapshot_for(user)` has an entry `p_id` whose `actions` lists `p_action` (error `22023` otherwise), hands them to `realtime_push_action_for(user, p_id, p_action)` and returns `true`, or `null` for a wrong pair |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every action (error `0A000`): the inbox offers no buttons, and a snapshot of yours that offers them before you replace this shows "Not sent" |
 | `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
-| `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
-| `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins). Errors become warnings: a push must never fail the write that caused it |
+| `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
+| `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every Android device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all their web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
 | `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row that is due and has not expired, signals the owners, once per statement. So does deleting a due row, read or expired, while an older unread row of its key that has not expired is left, since it may have hidden that row, which comes back. The README's trim keeps those, so trimming read or expired rows wakes nobody, and neither does inserting or deleting rows whose `send_at` is still ahead |
 | `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires, a null `p_send_at` is due now. Same `p_key` = same notification |
@@ -386,6 +440,18 @@ The read could not see that one, so it is listed and counted once committed,
 at its lower `revision`: a phone that showed the newer one does not ring for
 it, and leaves it out of the shade if the user swiped, tapped or marked that
 one read there (section 4).
+
+The `realtime-push-web` Edge Function
+(`supabase/functions/realtime-push-web/index.ts`, deployed with
+`--no-verify-jwt`) takes that `POST`. A `X-Realtime-Push-Secret` other than
+its `REALTIME_PUSH_SECRET` gets 403 and sends nothing; a body without an
+`endpoints` array gets 400. Each `https://` endpoint gets an empty `POST`
+with `TTL: 2419200`, `Topic: changed`, `Urgency: high` and
+`Authorization: vapid t=<JWT>, k=<VAPID_PUBLIC_KEY>` (RFC 8292: ES256, `aud`
+the endpoint's origin, `exp` 12 hours ahead, `sub` `VAPID_SUBJECT`), signed
+with Web Crypto, all at once. The endpoints answered 404 or 410 go, in one
+call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
+`apikey` (and as the bearer when it is a JWT). It answers 204.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.

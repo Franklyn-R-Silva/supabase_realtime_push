@@ -8,7 +8,8 @@ Thanks for helping. Issues and PRs are welcome; a short report beats none.
 |---|---|
 | `lib/` | The Dart API apps call |
 | `android/` | The native service: Realtime client, snapshot fetch, notifications |
-| `supabase/` | The SQL your project runs (tables and functions the service talks to) |
+| `web/realtime_push_sw.js` | The web side's service worker, a web-only package asset |
+| `supabase/` | The SQL your project runs (tables and functions the service talks to), and the Edge Function that wakes browsers |
 | `doc/contract.md` | How the three talk to each other. Change it in the same PR as the code |
 | `example/` | A small app that registers the device and starts the service |
 
@@ -23,6 +24,9 @@ flutter test
 ./gradlew :supabase_realtime_push:testDebugUnitTest
 # SQL tests on a throwaway Postgres (needs Docker)
 tool/test_sql.sh
+# Edge Function tests (needs Deno, or Docker as below)
+tar -C supabase/functions -c realtime-push-web | docker run -i --rm denoland/deno:2.5.6 \
+  sh -c 'mkdir /w && tar -x -C /w && deno test --allow-env /w/realtime-push-web/'
 ```
 
 CI runs the same checks on every PR.
@@ -135,7 +139,8 @@ the example app, against a real project, before tagging:
    date the top `CHANGELOG.md` section (`## x.y.z - YYYY-MM-DD`), sort its
    bullets into the [categories](#changelog), and update the README's `supabase_realtime_push: ^x.y.z` and the tag in
    `https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/vx.y.z/supabase/realtime_push.sql`
-   (README "1. Database" and `example/README.md`).
+   (README "1. Database" and `example/README.md`) and in the Edge Function's
+   URL (README "Web").
    `flutter pub publish --dry-run` must report 0 warnings.
 2. Merge it, then tag the merge commit and push the tag:
 

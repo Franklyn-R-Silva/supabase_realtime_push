@@ -45,6 +45,21 @@ begin
 end
 $$;
 
+-- pg_net: records every post. Renamed away, it stands for a project without it.
+create schema net;
+create table net.posted (
+  id      bigserial primary key,
+  url     text,
+  body    jsonb,
+  headers jsonb
+);
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}',
+                              headers jsonb default '{"Content-Type": "application/json"}',
+                              timeout_milliseconds integer default 5000)
+returns bigint language sql as $$
+  insert into net.posted (url, body, headers) values (url, body, headers) returning id
+$$;
+
 -- What a Supabase project grants on new objects in public, so the script's
 -- revokes are really exercised.
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
@@ -136,8 +151,8 @@ returns setof bigint language sql as $$ select null::bigint $$;
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 21,
-         'twenty-one functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 24,
+         'twenty-four functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -220,6 +235,8 @@ begin
   perform test.expect_error($q$select public.realtime_push_register(test.pad43('alice-x'), null)$q$, '22023');
   perform test.expect_error(
     $q$select public.realtime_push_register(test.pad43('alice-x'), test.pad43('s'), 'ios')$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_register(test.pad43('alice-x'), test.pad43('s'), null)$q$, '22023');
   perform test.act_as('authenticated');
   perform test.expect_error($q$select public.realtime_push_register(test.pad43('nobody'), test.pad43('s'))$q$, '42501');
   perform test.act_as('postgres');
@@ -252,6 +269,9 @@ begin
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_action(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_report(text, text, jsonb)', array['anon', 'authenticated']),
+        ('public.realtime_push_subscribe(text, text, jsonb)', array['anon', 'authenticated']),
+        ('public.realtime_push_wake_web(text[])', array[]::text[]),
+        ('public.realtime_push_web_gone(text[])', array[]::text[]),
         ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz)', array[]::text[]),
         ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz)',
          array[]::text[]),
@@ -283,8 +303,13 @@ begin
          'service_role execute on signal_due';
   assert has_function_privilege('service_role', 'public.realtime_push_check(uuid)', 'execute'),
          'service_role execute on check';
+  assert has_function_privilege('service_role', 'public.realtime_push_web_gone(text[])', 'execute'),
+         'service_role execute on web_gone';
 
   foreach priv in array array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
+    assert not has_table_privilege('anon', 'public.realtime_push_web_config', priv), 'anon ' || priv || ' on web config';
+    assert not has_table_privilege('authenticated', 'public.realtime_push_web_config', priv),
+           'authenticated ' || priv || ' on web config';
     assert not has_table_privilege('anon', 'public.realtime_push_devices', priv), 'anon ' || priv || ' on devices';
     assert not has_table_privilege('authenticated', 'public.realtime_push_devices', priv),
            'authenticated ' || priv || ' on devices';
@@ -1496,6 +1521,144 @@ begin
   assert not exists (select 1 from public.realtime_push_devices where user_id = md5('bob')::uuid), 'devices';
   assert not exists (select 1 from public.realtime_push_notifications where user_id = md5('bob')::uuid),
          'notifications';
+end
+$$;
+
+-- =============================================================================
+-- Web
+-- =============================================================================
+
+\echo '== a web device registers, then stores its push subscription with its pair'
+do $$
+declare
+  v_sub jsonb := '{"endpoint": "https://push.example/erin-1", "expirationTime": null,
+                   "keys": {"p256dh": "BPk", "auth": "au"}}';
+  v_bad jsonb;
+begin
+  insert into auth.users (id) values (md5('erin')::uuid);
+  perform test.act_as('authenticated', md5('erin')::uuid);
+  perform public.realtime_push_register(test.pad43('erin-browser'), test.pad43('erin-secret-1'), 'web');
+  perform public.realtime_push_register(test.pad43('erin-laptop'), test.pad43('erin-secret-2'), 'web');
+  perform public.realtime_push_register(test.pad43('erin-phone'), test.pad43('erin-secret-3'));
+
+  perform test.act_as('anon');
+  assert public.realtime_push_subscribe(test.pad43('erin-browser'), test.pad43('erin-secret-2'), v_sub) is null,
+         'a wrong pair gets null';
+  assert public.realtime_push_subscribe(test.pad43('erin-phone'), test.pad43('erin-secret-3'), v_sub) is null,
+         'so does an Android device';
+  foreach v_bad in array array[
+    null, 'null', '"https://push.example/x"',
+    '{"endpoint": "http://push.example/x", "keys": {"p256dh": "p", "auth": "a"}}',
+    '{"endpoint": 7, "keys": {"p256dh": "p", "auth": "a"}}',
+    '{"endpoint": "https://push.example/x", "keys": {"p256dh": "p"}}',
+    jsonb_build_object('endpoint', 'https://push.example/' || repeat('x', 4096), 'keys', '{"p256dh": "p", "auth": "a"}'::jsonb)
+  ]::jsonb[] loop
+    perform test.expect_error(format('select public.realtime_push_subscribe(%L, %L, %L)',
+                                     test.pad43('erin-browser'), test.pad43('erin-secret-1'), v_bad), '22023');
+  end loop;
+  assert public.realtime_push_subscribe(test.pad43('erin-browser'), test.pad43('erin-secret-1'), v_sub),
+         'the right pair stores it';
+  perform test.act_as('postgres');
+
+  assert (select subscription from public.realtime_push_devices where topic = test.pad43('erin-browser')) = v_sub,
+         'as the browser gave it';
+  assert (select platform from public.realtime_push_devices where topic = test.pad43('erin-browser')) = 'web',
+         'on a web device';
+  assert (select count(*) from public.realtime_push_devices where subscription is not null) = 1, 'and no other';
+end
+$$;
+
+\echo '== a signal posts the web endpoints to the Edge Function, and signals Android over Realtime (a WARNING below is expected)'
+do $$
+begin
+  truncate realtime.sent;
+  truncate net.posted;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal(array[md5('erin')::uuid]);
+  perform test.act_as('postgres');
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('erin-phone')],
+         'without a config the phone is still signalled, and only it';
+  assert not exists (select 1 from net.posted), 'and nothing is posted';
+
+  insert into public.realtime_push_web_config (url, secret)
+  values ('https://ref.supabase.co/functions/v1/realtime-push-web', 'web-secret');
+  -- Seen only when woken: a quiet browser must still be woken.
+  update public.realtime_push_devices set seen_at = now() - interval '61 days' where topic = test.pad43('erin-browser');
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal(array[md5('erin')::uuid]);
+  perform test.act_as('postgres');
+
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('erin-phone')],
+         'Realtime signals the phone only';
+  assert (select array_agg(url) from net.posted) = array['https://ref.supabase.co/functions/v1/realtime-push-web'],
+         'one post, to the configured function';
+  assert (select body from net.posted) = '{"endpoints": ["https://push.example/erin-1"]}',
+         'with the endpoint of the subscribed browser, unseen for 61 days, and not the laptop without one';
+  assert (select headers from net.posted)
+         = '{"Content-Type": "application/json", "X-Realtime-Push-Secret": "web-secret"}',
+         'and the secret';
+end
+$$;
+
+\echo '== without pg_net, or with Realtime down, the other half still goes out (two WARNINGs below are expected)'
+do $$
+begin
+  truncate realtime.sent;
+  truncate net.posted;
+  alter function net.http_post(text, jsonb, jsonb, jsonb, integer) rename to http_post_off;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal(array[md5('erin')::uuid]);
+  perform test.act_as('postgres');
+  alter function net.http_post_off(text, jsonb, jsonb, jsonb, integer) rename to http_post;
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('erin-phone')],
+         'without pg_net the phone is still signalled';
+
+  perform set_config('test.realtime_down', 'on', true);
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal(array[md5('erin')::uuid]);
+  perform test.act_as('postgres');
+  perform set_config('test.realtime_down', 'off', true);
+  assert (select count(*) from net.posted) = 1, 'and a failing realtime.send does not undo the web post';
+end
+$$;
+
+\echo '== a gone endpoint loses its subscription, the device stays, and device health says so'
+do $$
+declare
+  v text[];
+begin
+  perform test.act_as('service_role');
+  perform public.realtime_push_web_gone(array['https://push.example/erin-1', 'https://push.example/nobody']);
+  v := array(select coalesce(problem, '-') from public.realtime_push_device_health
+              where user_id = md5('erin')::uuid order by problem nulls first);
+  perform test.act_as('postgres');
+
+  assert (select subscription from public.realtime_push_devices where topic = test.pad43('erin-browser')) is null,
+         'the subscription is gone, the device stays';
+  assert v = array['-', 'no push subscription', 'no push subscription'],
+         format('the phone is fine, both browsers have no subscription, and 61 days unseen is no problem there, got %s', v);
+end
+$$;
+
+\echo '== deleting a web device pushes it, so it reads null and unsubscribes'
+do $$
+begin
+  perform test.act_as('anon');
+  perform public.realtime_push_subscribe(test.pad43('erin-browser'), test.pad43('erin-secret-1'),
+    '{"endpoint": "https://push.example/erin-2", "keys": {"p256dh": "p", "auth": "a"}}');
+  perform test.act_as('postgres');
+  truncate realtime.sent;
+  truncate net.posted;
+  perform test.act_as('authenticated', md5('erin')::uuid);
+  perform public.realtime_push_unregister(test.pad43('erin-browser'));
+  perform test.act_as('postgres');
+
+  assert (select body from net.posted) = '{"endpoints": ["https://push.example/erin-2"]}', 'its endpoint is posted';
+  assert not exists (select 1 from realtime.sent), 'and Realtime sends nothing';
+
+  delete from auth.users where id = md5('erin')::uuid;
+  delete from public.realtime_push_web_config;
 end
 $$;
 
