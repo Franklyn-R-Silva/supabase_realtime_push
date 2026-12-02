@@ -153,6 +153,22 @@ internal class PhoenixSocketTest {
     }
 
     @Test
+    fun aSocketThatNeverOpensDropsAfter60Seconds() {
+        // TCP connected, then a TLS handshake or an upgrade that never answers: the socket client has no read timeout.
+        val server = connect()
+
+        // Not sooner: two unreachable IPv6 addresses take 30 s of connect timeouts before IPv4 opens.
+        idleFor(59_999)
+        assertTrue(drops.isEmpty())
+        idleFor(60_000)
+
+        assertEquals(listOf("open unanswered" to 0L), drops)
+        assertTrue(server.cancelled)
+        assertFalse(socket.active)
+        assertTrue(refusals.isEmpty())
+    }
+
+    @Test
     fun anHttp429IsARefusalAndAnotherStatusIsNot() {
         for (code in listOf(429, 503)) {
             val server = connect()

@@ -137,6 +137,12 @@ internal class PhoenixSocket(
     private companion object {
         const val CHECK_TIMEOUT_MS = 10_000L
         const val JOIN_TIMEOUT_MS = 15_000L
+
+        /**
+         * The client's 15 s connect timeout covers only TCP, and OkHttp spends it on each address the host
+         * resolves to in turn: a network that drops IPv6 takes 30 s over two IPv6 addresses before IPv4 answers.
+         */
+        const val OPEN_TIMEOUT_MS = 60_000L
     }
 
     private var socket: WebSocket? = null
@@ -200,6 +206,9 @@ internal class PhoenixSocket(
                 }
             },
         )
+        // The client has no read timeout, so a TLS handshake or upgrade that never answers would wait forever,
+        // and check() looks only at a joined socket.
+        handler.postDelayed({ if (current == generation && !joined && joinRef == null) fail("open unanswered") }, OPEN_TIMEOUT_MS)
     }
 
     fun disconnect() {

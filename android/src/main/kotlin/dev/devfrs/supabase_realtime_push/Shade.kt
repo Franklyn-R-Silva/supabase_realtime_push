@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -235,8 +236,9 @@ internal open class Shade(private val context: Context) {
     /**
      * The reply typed under [n], or the action tapped on it ([text] empty), did not reach the server.
      * Posted again, alerting, with "Not sent" in the header, the text under it and its actions to try
-     * again. Posted even if a snapshot removed [n] meanwhile: the next snapshot takes it away, the text
-     * is not lost silently. Not if [n] expired meanwhile: it is removed, as reconciling does.
+     * again. Posted even if a snapshot removed [n] meanwhile, or posted a newer revision: the next snapshot
+     * takes it away or puts that one back, the text is not lost silently. Not if [n] expired meanwhile: it is
+     * removed, as reconciling does.
      */
     fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
@@ -246,9 +248,14 @@ internal open class Shade(private val context: Context) {
             manager.cancel(n.id, NOTIFICATION_ID)
             return
         }
+        val shown = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == n.id }?.notification
         // The badge rides on one notification, and a snapshot may have moved it while the reply was in flight: keep what shows now.
-        val badge = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == n.id }
-            ?.notification?.number?.takeIf { it > 0 }
+        val badge = shown?.number?.takeIf { it > 0 }
+        // Forgetting what was posted makes the next snapshot put the newer revision back over this one.
+        if ((shown?.extras?.getLong(EXTRA_REVISION, Long.MIN_VALUE) ?: Long.MIN_VALUE) > n.revision) {
+            val memory = store.memory()
+            store.saveMemory(memory.copy(posted = memory.posted - n.id))
+        }
         notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text)
     }
 
@@ -271,6 +278,10 @@ internal open class Shade(private val context: Context) {
     private fun shownPicture(id: String, image: String): Bitmap? = manager.activeNotifications
         .firstOrNull { it.id == NOTIFICATION_ID && it.tag == id && it.notification.extras.getString(EXTRA_IMAGE) == image }
         ?.let { BundleCompat.getParcelable(it.notification.extras, Notification.EXTRA_PICTURE, Bitmap::class.java) }
+
+    /** The large icon [id] shows now. Only a repost needs it: [apply] leaves out an icon not cached. */
+    private fun shownIcon(id: String): Icon? = manager.activeNotifications
+        .firstOrNull { it.id == NOTIFICATION_ID && it.tag == id }?.notification?.getLargeIcon()
 
     /**
      * One summary for each group of two or more [sizes] (entries shown, by group): Android 7+ bundles a
@@ -358,9 +369,11 @@ internal open class Shade(private val context: Context) {
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
         val channel = declared?.let(::channelId) ?: MESSAGES_CHANNEL
         val picture = n.image?.let { LargeIcons.image(it) ?: shownPicture(n.id, it) }
+        // Likewise the icon: a reply's receiver often runs in a new process, whose cache is empty.
+        val icon = n.largeIcon?.let { LargeIcons.get(it)?.let(Icon::createWithBitmap) ?: shownIcon(n.id) }
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(smallIcon(config))
-            .setLargeIcon(LargeIcons.get(n.largeIcon))
+            .setLargeIcon(icon)
             .setContentTitle(n.title)
             .setContentText(n.body)
             .setStyle(

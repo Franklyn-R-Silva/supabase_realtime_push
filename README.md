@@ -580,10 +580,13 @@ the app registers it again on its next launch, as
 ### 6. Handle taps
 
 ```dart
-final launch = await SupabaseRealtimePush.launchTap(); // opened the app
-SupabaseRealtimePush.taps.listen((tap) {               // app was running
+void open(PushTap tap) {
   if (tap.data['route'] case final String route) router.go(route);
-});
+}
+
+// Listen first: a tap while nothing listens waits for launchTap.
+SupabaseRealtimePush.taps.listen(open); // app was running
+if (await SupabaseRealtimePush.launchTap() case final tap?) open(tap); // opened the app
 ```
 
 ## Your own data instead of the inbox
@@ -641,8 +644,9 @@ create trigger chat_message_signal after insert on public.chat_messages
   [Security](#security) for when Android applies each. The inbox sets
   neither.
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
-  at most 50 per app and drops the rest without an error. The device keeps the
-  first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
+  at most 50 per app, summaries and the "connected" notification included, and
+  drops the rest without an error. The device shows at most 47, fewer with
+  groups, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
 - `more` (optional) is how many you left out. The device shows it as one
   quiet "+15 more" at the bottom of the shade, without the badge number,
   which opens the app; 0 or missing removes it. The inbox sets it to the
@@ -982,7 +986,9 @@ testWidgets('shows the unread count', (tester) async {
   `lastSnapshot`. `start` and `stop` change `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
-  `taps` becomes the next `launchTap`.
+  `taps` becomes the next `launchTap`. Sent before the app's first call to the
+  package, Flutter holds the latest one until that call has reached Android,
+  as on a phone: a held tap is never that call's `launchTap`.
 - The package calls it on Android only, the platform `flutter test` runs as
   unless a test sets `debugDefaultTargetPlatformOverride`.
 

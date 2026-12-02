@@ -56,7 +56,9 @@ one, and the database needs no queue.
   arrives during a fetch only marks the waiting one, so 500 signals from one
   bulk insert cost two fetches, not 500.
 - A refused join, or a `phx_close` or `phx_error` on the topic while the
-  socket is up, counts as a drop: close the socket and reconnect.
+  socket is up, counts as a drop: close the socket and reconnect. So does a
+  socket still not open 60 s after connecting, such as a TLS handshake or
+  upgrade that never answers.
 - Reconnect backoff: 1, 2, 5, 10, 30 s, then every 30 s, each wait multiplied
   by a random factor between 0.5 and 1.5. A successful join does not reset it,
   so a server that accepts the join and drops the socket soon after still
@@ -184,8 +186,12 @@ fill the app's memory:
 
 - The device reads at most 1 MB of the response; a longer one fails the read
   (`snapshot too large`) and the shade is left as it was.
-- Only the first 50 notifications are kept: Android shows at most 50 per app
-  and drops the rest without an error. Return about 20.
+- Only the first 50 notifications are kept, and fewer are shown: Android
+  refuses an app's notifications past 50, without an error, and the
+  "connected" notification, "+N more", Android's own bundle of ungrouped
+  notifications and each group's summary count too. The device shows the
+  first entries that fit with those: 47 without groups, fewer with them.
+  Return about 20.
 - A notification whose `data`, serialized, is over 4 KB is dropped (FCM has
   the same limit): every intent of the notification carries it, and past the
   binder's limit posting fails. The log says only that an entry was dropped.
@@ -209,6 +215,8 @@ For each fetched snapshot, in order:
    - if the user swiped it away at revision `r` and `revision <= r`, or its
      `expiresAt` has passed on the server's clock: skip it (and cancel it if
      it is still shown);
+   - past the first that fit Android's limit (section 3): skip it (and cancel
+     it if it is still shown);
    - else post it (Android tag = `id`), alerting only if `revision` is greater
      than the last revision alerted for that `id` and `silent` is false;
      otherwise update it silently (`setOnlyAlertOnce`). Every listed `id`
@@ -315,22 +323,29 @@ MethodChannel `supabase_realtime_push`.
 | `isIgnoringBatteryOptimizations` | — | `bool` |
 | `requestIgnoreBatteryOptimizations` | — | `null`. Opens the direct dialog when the **app's** manifest declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the battery-optimization settings list otherwise. The plugin never declares that permission itself: Google Play allows it only for apps that cannot use FCM, and a merged manifest would put it in every app |
 | `openConnectedNotificationSettings` | — | `null`. Opens the system settings of the `supabase_realtime_push_connection` channel (created first, so the page is never empty); before Android 8, which has no channels, the app's details page |
-| `requestNotificationPermission` | — | `bool` (Android 13+ runtime permission; `true` below 13) |
+| `requestNotificationPermission` | — | `bool` (Android 13+ runtime permission; `true` below 13). A call while the dialog shows gets that dialog's answer |
 | `areNotificationsEnabled` | — | `bool`, never prompts. `false` when the app's notifications are off (on Android 13+ also while the permission is not granted) or, on Android 8+, the `supabase_realtime_push_messages` channel is blocked (`IMPORTANCE_NONE`). The status does not change: the service keeps running |
 | `openNotificationSettings` | — | `null`. Opens the app's notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`); before Android 8, the app's details page |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 | `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
 
+Dart sets its handler on the app's first call to the package, or first use of
+`taps` or `snapshots`. Until then Flutter holds the latest message from Android
+on the channel and hands it over when the handler is set; an older one is
+dropped, which Android sees as `notImplemented`.
+
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps
 a notification while the app is running. Dart answers with an error while
-nothing listens to `taps` (and `notImplemented` before it sets its handler);
-Android then keeps the tap, and the next `launchTap` returns it.
+nothing listens to `taps`. For that error or `notImplemented`, Android keeps
+the tap, and the next `launchTap` returns it. `stop` with `forgetDevice`
+forgets that tap, and one Dart refuses after it: the previous user's.
 
 Android → Dart: `snapshot` with the map `lastSnapshot` returns, after each
 snapshot the service applies to the shade, on the main thread, to every
 attached Flutter engine. None while no engine is attached, for a snapshot that
-failed, or once `stop` set the status. The service runs in the app's process:
-no second Realtime connection.
+failed, or once `stop` set the status. One that reaches Dart while nothing
+listens to `snapshots` is dropped. The service runs in the app's process: no
+second Realtime connection.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 
@@ -467,7 +482,7 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   the next snapshot would otherwise put it back. It comes back when its
   revision grows, so a reply handler that bumps the revision without clearing
   the notification makes the user's own reply alert.
-- **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
+- **Not sent**: anything else, an HTTP error, a timeout (5 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
@@ -476,9 +491,10 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
   the phone's clock, and the repost times out when the original would have.
   One that expired while the reply was in flight is removed, not reposted.
-  Its `image` picture, `progress` and `ongoing` stay too.
+  Its `largeIcon` and `image` pictures, `progress` and `ongoing` stay too.
   This stays until the snapshot changes or removes that notification, or it
-  expires. Android
+  expires; a newer revision a snapshot posted while the reply was in flight
+  comes back with the next snapshot. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.

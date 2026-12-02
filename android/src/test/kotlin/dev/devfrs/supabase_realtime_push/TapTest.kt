@@ -5,14 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
+import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.fail
@@ -92,6 +95,82 @@ internal class TapTest {
         plugin.onDetachedFromActivityForConfigChanges()
         plugin.onReattachedToActivityForConfigChanges(binding(tapIntent()))
         plugin.onRestoreInstanceState(saved)
+
+        assertEquals(tap, plugin.launchTap())
+    }
+
+    private fun SupabaseRealtimePushPlugin.stop(forgetDevice: Boolean) = onMethodCall(
+        MethodCall("stop", mapOf("forgetDevice" to forgetDevice)),
+        object : MethodChannel.Result {
+            override fun success(result: Any?) = Unit
+
+            override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                fail(errorCode)
+            }
+
+            override fun notImplemented() {
+                fail("stop not implemented")
+            }
+        },
+    )
+
+    @Test
+    fun signingOutForgetsATapDartHasNotRead() {
+        val plugin = plugin()
+        plugin.onAttachedToActivity(binding(tapIntent()))
+
+        plugin.stop(forgetDevice = true)
+
+        assertNull(plugin.launchTap())
+    }
+
+    /** Keeps each reply Dart owes, as the engine does while Dart has not answered yet. */
+    private class PendingReplies : BinaryMessenger {
+        val replies = mutableListOf<BinaryMessenger.BinaryReply>()
+
+        override fun send(channel: String, message: ByteBuffer?) = Unit
+
+        override fun send(channel: String, message: ByteBuffer?, callback: BinaryMessenger.BinaryReply?) {
+            replies += callback!!
+        }
+
+        override fun setMessageHandler(channel: String, handler: BinaryMessenger.BinaryMessageHandler?) = Unit
+    }
+
+    @Test
+    fun aTapDartRefusesOnlyAfterSignOutIsNotKept() {
+        Store(context).credentialsOrCreate()
+        val dart = PendingReplies()
+        val plugin = plugin().also { it.channel = MethodChannel(dart, "supabase_realtime_push") }
+        plugin.onNewIntent(tapIntent())
+
+        // Flutter held the tap until the app's first call, the sign-out; nothing listens to taps then.
+        plugin.stop(forgetDevice = true)
+        dart.replies.single().reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("no_listener", null, null).apply { rewind() })
+
+        assertNull(plugin.launchTap())
+    }
+
+    @Test
+    fun aTapThatArrivesAfterSignOutIsNotKept() {
+        // stop(forgetDevice: true) ran between the user's tap and onNewIntent: no pair, before or after.
+        val dart = PendingReplies()
+        val plugin = plugin().also { it.channel = MethodChannel(dart, "supabase_realtime_push") }
+        plugin.onNewIntent(tapIntent())
+
+        dart.replies.single().reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("no_listener", null, null).apply { rewind() })
+
+        assertNull(plugin.launchTap())
+    }
+
+    @Test
+    fun aTapDartRefusesIsTheNextLaunchTap() {
+        Store(context).credentialsOrCreate()
+        val dart = PendingReplies()
+        val plugin = plugin().also { it.channel = MethodChannel(dart, "supabase_realtime_push") }
+        plugin.onNewIntent(tapIntent())
+
+        dart.replies.single().reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("no_listener", null, null).apply { rewind() })
 
         assertEquals(tap, plugin.launchTap())
     }
