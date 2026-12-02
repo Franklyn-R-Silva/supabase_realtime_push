@@ -174,7 +174,9 @@ class _PushDemoState extends State<PushDemo> {
         padding: const EdgeInsets.all(16),
         children: [
           if (!SupabaseRealtimePush.isSupported)
-            const Text('This plugin runs on Android only.')
+            const Text(
+              'This plugin runs on Android and in browsers with Web Push.',
+            )
           else if (!_configured)
             const Text(
               'Copy .env.example to .env, fill it in and run '

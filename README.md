@@ -42,7 +42,7 @@
   No FCM project and no <code>google-services.json</code>.
 </p>
 
-> **Status: first release; the API may still change before 1.0.** The design
+> **Status: early releases; the API may still change before 1.0.** The design
 > is in [doc/contract.md](doc/contract.md).
 
 ---
@@ -64,7 +64,8 @@ sleeps, so a notification can take up to about five minutes, or about fifteen
 when the phone has been still for a long time. If the
 connection drops, in an elevator or on weak Wi-Fi, the phone asks again once
 it is back, so nothing is lost. A message read on another phone disappears
-from this one.
+from this one. On the web, browsers get the same notifications through Web
+Push ([Web](#web)).
 
 ## Who it is for
 
@@ -138,7 +139,8 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 |---|---|---|---|
 | ✅ 7.0+ | ❌ iOS does not allow a background socket; use APNs | ✅ from 0.2.0, through Web Push, in browsers with the Push API ([Web](#web)) | ❌ |
 
-On other platforms every call is a no-op, except `device()`, which throws, so
+On other platforms every call is a no-op once `start` has checked its
+arguments, except `device()`, which throws, so
 you can keep one code path and check `SupabaseRealtimePush.isSupported`.
 
 ---
@@ -153,7 +155,7 @@ depend on, as a migration with the
 
 ```sh
 curl -o "supabase/migrations/$(date +%Y%m%d%H%M%S)_realtime_push.sql" \
-  https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.1.0/supabase/realtime_push.sql
+  https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.2.0/supabase/realtime_push.sql
 supabase db push
 ```
 
@@ -186,6 +188,8 @@ It creates, in `public`:
 | `realtime_push_read_for(p_user, p_id)` | the read | **Yours to replace** ([mark as read](#mark-as-read-from-the-notification)) |
 | `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service (`anon`) | Takes a button tapped on the notification |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action | **Yours to replace** ([buttons](#buttons-from-the-notification)) |
+| `realtime_push_report(p_topic, p_secret, p_info)` | the service (`anon`) | Stores the phone's health report ([Device health](#device-health)) |
+| `realtime_push_device_health` | you (`service_role`) | A view of each device and what is wrong with it ([Device health](#device-health)) |
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
 | `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
@@ -255,7 +259,7 @@ config:
 
 ```yaml
 dependencies:
-  supabase_realtime_push: ^0.1.0
+  supabase_realtime_push: ^0.2.0
 ```
 
 The plugin's manifest brings its permissions, service and receivers. One
@@ -392,7 +396,8 @@ in the meantime replaces it for good: it never shows, and the badge does not
 count it. To wake the phones at that time, run
 `realtime_push_signal_due()` every minute with `pg_cron`; without it, or for
 a minute it misses, the reminder shows at the phone's next periodic check
-(about every 5 minutes, longer in Doze):
+(about every 5 minutes, longer in Doze); a browser has none and shows it at
+its next push:
 
 ```sql
 select realtime_push_send('9f3c…'::uuid, 'appointment:7', 'Dentist at 9:00', 'In one hour',
@@ -713,6 +718,8 @@ Limits on the web:
   that origin, like a session token in `localStorage`.
 - A notification already shown when it expires stays until the next push:
   there is no timer to remove it.
+- The browser reads the snapshot only on a push or at `start`: a read that
+  fails is not retried, and the shade stays as it was until the next push.
 - Only the push services of Chrome, Firefox, Safari and Edge are taken
   (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `web.push.apple.com`, `*.notify.windows.com`): the function posts to the
@@ -777,6 +784,9 @@ create trigger chat_message_signal after insert on public.chat_messages
 - `revision` must grow whenever the notification should alert again.
 - `time` (milliseconds since the epoch, optional) is shown next to the title.
   Android sorts the shade by it, so notifications with a time follow it.
+- `expiresAt` (milliseconds since the epoch, optional): the phone removes the
+  notification then, without a snapshot and even offline, and does not show
+  one already past it ([contract](doc/contract.md#3-snapshot)).
 - `lockScreen` (optional) keeps sensitive content off the lock screen:
   `'redacted'` shows only `publicTitle` there, `'hidden'` nothing at all. See
   [Security](#security) for when Android applies each. The inbox sets
@@ -1036,8 +1046,8 @@ await SupabaseRealtimePush.start(
   the importance, sound and vibration it was created with: raising the
   importance later does nothing, lowering it works only until the user changes
   that channel's settings, and a new sound or vibration is ignored. To change
-  them, give the channel a new id. A channel you stop declaring stays in
-  the app's settings until a reinstall.
+  them, give the channel a new id. A channel you stop declaring is deleted
+  at the next `start`; declaring it again brings back the user's settings.
 - The ready-made inbox sets none of them.
 
 ## Live status
@@ -1269,6 +1279,8 @@ select user_id, seen_at, problem, info ->> 'appVersion' as app_version
 - `notifications off`: the user turned off the app's notifications, or did
   not grant the permission on Android 13+.
 - `channel off`: the user turned off one of the package's message channels.
+- `no push subscription`: a browser whose push service dropped its
+  subscription ([Web](#web)), until the app's next `start`.
 
 `info` is the phone's latest report (`exempt`, `notifications`,
 `mutedChannels`, `foregroundService`, `sdk`, `appVersion`, and `locale`, its
@@ -1308,8 +1320,8 @@ from before this feature. `topic` is what `realtime_push_send` takes as
 - Each phone reports to its own device row whether it is exempt from battery
   optimization, whether its notifications are on, the ids of the app's
   notification channels the user turned off, `foregroundService`, the
-  Android SDK level and the app's version name
-  ([Device health](#device-health)). That is all: no notification content,
+  Android SDK level, the app's version name and the phone's language
+  (`locale`, such as `pt-BR`) ([Device health](#device-health)). That is all: no notification content,
   and nothing that identifies the phone or its user beyond the row it
   already has. Only `service_role` can read it. The database refuses a
   report with other keys or over 4 KB, and a report signals nothing.
@@ -1325,8 +1337,8 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   deep Doze, Android's idle mode for a phone left still) and
   fetches the snapshot; turning the screen on reconnects at once. FCM does not
   have this limit, because Google holds that connection for every app.
-- Android only.
-- One Realtime connection per device while its screen is on (see the
+- Android, and the web through Web Push ([Web](#web)); no iOS app or desktop.
+- One Realtime connection per Android device while its screen is on (see the
   self-hosted limit above).
 - Supabase Cloud closes public Realtime connections after 24 hours; the service
   reconnects at once.
