@@ -292,9 +292,11 @@ create index if not exists realtime_push_notifications_unread
   on public.realtime_push_notifications (user_id, key, id desc)
   where read_at is null;
 
--- The snapshot looks up whether a newer row of a key was read.
-create index if not exists realtime_push_notifications_read
-  on public.realtime_push_notifications (user_id, key, id desc)
+-- The snapshot looks up whether a newer row of a key, for every device or for
+-- the one asking, was read: by device, so it never walks another device's rows.
+drop index if exists public.realtime_push_notifications_read;
+create index if not exists realtime_push_notifications_read_device
+  on public.realtime_push_notifications (user_id, key, device, id desc)
   where read_at is not null;
 
 -- Serves realtime_push_send_test, deleting a user, and an app listing its history.
@@ -484,12 +486,17 @@ begin
            -- reminder that waited must not come back once due. A row that was due
            -- then and is still unread was not seen by that read (its transaction
            -- committed after it), so it stays. Only a scheduled row can be hidden:
-           -- testing send_at first spares every other row a scan of its key.
+           -- testing send_at first spares every other row a scan of its key. One
+           -- lookup for the rows for every device, one for this device's: a single
+           -- one would walk the read rows of every other device, per row.
            and (n.send_at is null
                 or not exists (select 1 from public.realtime_push_notifications r
-                                where r.user_id = p_user and r.key = n.key and r.id > n.id
-                                  and r.read_at is not null and r.read_at < n.send_at
-                                  and (r.device is null or r.device = current_setting('realtime_push.device', true))))
+                                where r.user_id = p_user and r.key = n.key and r.device is null and r.id > n.id
+                                  and r.read_at is not null and r.read_at < n.send_at)
+                   and not exists (select 1 from public.realtime_push_notifications r
+                                    where r.user_id = p_user and r.key = n.key
+                                      and r.device = current_setting('realtime_push.device', true) and r.id > n.id
+                                      and r.read_at is not null and r.read_at < n.send_at))
       ),
       newest as (
         select distinct on (u.key) u.*

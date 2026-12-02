@@ -959,6 +959,37 @@ end
 $$;
 commit;
 
+\echo '== so does the phone on a key with 8,000 of its scheduled rows between 8,000 rows the tablet read'
+-- The hide rule walked the tablet's newer read rows for each of the phone's
+-- scheduled rows. Other users' rows make the planner look the user up by
+-- index, as on a real project.
+delete from public.realtime_push_notifications;
+insert into auth.users (id) select md5('other-' || g)::uuid from generate_series(1, 2000) g;
+insert into public.realtime_push_notifications (user_id, key, title, read_at)
+select md5('other-' || (1 + g % 2000))::uuid, 'k' || (g % 7), 'm', case when g % 3 = 0 then now() end
+  from generate_series(1, 16000) g;
+insert into public.realtime_push_notifications (user_id, key, title, device, created_at, send_at, read_at)
+select md5('alice')::uuid, 'chat:1', 'm', test.pad43(case when g % 2 = 1 then 'alice-phone' else 'alice-tablet' end),
+       now() - make_interval(secs => 16000 - g),
+       case when g % 2 = 1 then now() - make_interval(secs => 16000 - g) end,
+       case when g % 2 = 0 then now() end
+  from generate_series(1, 16000) g;
+analyze public.realtime_push_notifications;
+begin;
+set local statement_timeout = '500ms';
+do $$
+declare
+  v jsonb;
+begin
+  perform test.act_as('anon');
+  v := public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'));
+  assert (v ->> 'badge')::int = 8000, format('the tablet''s read rows hide none of the phone''s, got %s', v ->> 'badge');
+  perform test.act_as('postgres');
+end
+$$;
+commit;
+delete from auth.users where id in (select md5('other-' || g)::uuid from generate_series(1, 2000) g);
+
 \echo '== deleting 16,000 unread rows of one key stays fast'
 -- The delete trigger looked for an older unread row once per deleted row, and
 -- each lookup walked the deleted rows still in the index.
