@@ -165,8 +165,9 @@ class SupabaseRealtimePushPlugin :
         fun text(name: String) = call.argument<String>(name)?.takeIf { it.isNotBlank() }
         fun bad(message: String) = result.error("bad_arguments", message, null)
         val config = Config(
-            supabaseUrl = text("supabaseUrl")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                ?: return bad("supabaseUrl must be an http or https URL"),
+            // OkHttp's own parse: a URL it refuses (port 70000, say) would crash the service on every start.
+            supabaseUrl = text("supabaseUrl")?.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.toHttpUrlOrNull() != null }
+                ?: return bad("supabaseUrl must be a valid http or https URL"),
             publishableKey = text("publishableKey") ?: return bad("publishableKey is required"),
             snapshotFunction = text("snapshotFunction")?.takeIf { FUNCTION_NAME.matches(it) }
                 ?: return bad("snapshotFunction must be a plain SQL function name"),

@@ -1,6 +1,7 @@
 package dev.devfrs.supabase_realtime_push
 
 import android.util.Log
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -194,10 +195,12 @@ internal fun failureReason(response: Response): String {
 
 /** Blocking: call it off the main thread. Never put the response body in a log. */
 internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Credentials): SnapshotResult {
+    // Saved by 0.1.0, whose start did not parse it (port 70000, say): rejected, so the app starts again with the right one.
+    if (config.supabaseUrl.toHttpUrlOrNull() == null) return SnapshotResult.Rejected.also { Log.w(TAG, "the saved supabaseUrl cannot be parsed") }
     val body = JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret)
-    val request = rpcRequest(config, config.snapshotFunction, body)
     return try {
-        client.newCall(request).execute().use { response ->
+        // Built in here: a URL or key OkHttp refuses throws IllegalArgumentException, a failure and not a crash.
+        client.newCall(rpcRequest(config, config.snapshotFunction, body)).execute().use { response ->
             if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response), Phoenix.snapshotRetryable(response.code))
             val source = response.body?.source()
             // request() is true only when more than the limit is there; otherwise the whole body is buffered.

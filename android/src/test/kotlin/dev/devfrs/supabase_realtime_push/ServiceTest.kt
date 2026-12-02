@@ -227,6 +227,60 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aKeyOkHttpCannotSendIsTheLastErrorNotACrash() {
+        running(foregroundService = false)
+        // OkHttp refuses a newline in a header; one around the key is trimmed when read, so inside it.
+        store.config = store.config!!.copy(publishableKey = "ke\ny")
+
+        RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[]}"""))
+
+        assertEquals("snapshot failed: IllegalArgumentException", store.lastError()?.reason)
+    }
+
+    @Test
+    fun aSavedUrlOkHttpCannotParseStopsTheServiceRejected() {
+        running(foregroundService = false)
+        // Saved by 0.1.0, whose start did not parse it.
+        store.config = store.config!!.copy(supabaseUrl = "https://abc.supabase.co:70000")
+        val threads = { Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push" }.toSet() }
+        val before = threads()
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val looper = shadowOf(((threads() - before).single() as HandlerThread).looper)
+        try {
+            controller.startCommand(0, 1)
+            looper.idleUntil { shadowOf(controller.get()).isStoppedBySelf }
+
+            assertEquals(Store.REJECTED, store.status)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun startRefusesAUrlOkHttpCannotParse() {
+        var code: String? = null
+        SupabaseRealtimePushPlugin().also { it.context = context }.onMethodCall(
+            MethodCall("start", mapOf("supabaseUrl" to "https://abc.supabase.co:70000", "publishableKey" to "key", "snapshotFunction" to "snap")),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    fail("started")
+                }
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                    code = errorCode
+                }
+
+                override fun notImplemented() {
+                    fail("start not implemented")
+                }
+            },
+        )
+
+        assertEquals("bad_arguments", code)
+        assertNull(store.config)
+    }
+
+    @Test
     fun aFailedSnapshotIsTheLastErrorUntilOneWorks() {
         running(foregroundService = false)
 

@@ -45,6 +45,15 @@ internal class StoreTest {
     }
 
     @Test
+    fun aKeySavedWithANewlineReadsTrimmed() {
+        // What 0.1.0 saved for a key read from a file; the app starts it again only once unregistered or rejected.
+        val config = Config("https://x.supabase.co", "key", "snap", null, null, null, null, emptyMap())
+        store.config = config.copy(publishableKey = " key\n")
+
+        assertEquals(config, Store(context).config)
+    }
+
+    @Test
     fun aRunningStatusWithoutTheDevicePairReadsUnregistered() {
         // What Auto Backup restores on a new phone: the prefs, never the pair.
         store.status = Store.RUNNING

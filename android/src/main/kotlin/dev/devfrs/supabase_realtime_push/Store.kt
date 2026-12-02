@@ -90,7 +90,8 @@ internal class Store(context: Context) {
         get() {
             return Config(
                 supabaseUrl = prefs.getString("supabaseUrl", null) ?: return null,
-                publishableKey = prefs.getString("publishableKey", null) ?: return null,
+                // Trimmed: 0.1.0 saved a trailing newline, and apps call start again only once unregistered or rejected.
+                publishableKey = prefs.getString("publishableKey", null)?.trim() ?: return null,
                 snapshotFunction = prefs.getString("snapshotFunction", null) ?: return null,
                 channelName = prefs.getString("channelName", null),
                 connectedTitle = prefs.getString("connectedTitle", null),
