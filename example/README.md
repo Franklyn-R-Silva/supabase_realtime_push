@@ -13,7 +13,7 @@ out. Every step is explained in the
 ## Run it
 
 1. **Database:** run
-   [`supabase/realtime_push.sql`](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.1.0/supabase/realtime_push.sql)
+   [`supabase/realtime_push.sql`](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.2.0/supabase/realtime_push.sql)
    in the SQL editor. It is safe to run again.
 2. **A user:** in Authentication > Users, add a user with an email and a
    password.

@@ -1,10 +1,56 @@
 # Changelog
 
-## 0.2.0 - Unreleased
+## 0.2.0 - 2026-12-02
 
+### Breaking changes
+
+- If you scheduled 0.1.0's trim (`delete ... where read_at < now() -
+  interval '30 days'`, from its README and script header), replace it with
+  the trim in README §5. The old one deletes a read row that hides an older
+  scheduled row of its key, and that reminder comes back a month late, with a
+  signal, so the phone rings. With `pg_cron`:
+  ```sql
+  select cron.unschedule('your-trim-job');  -- its jobname, or its jobid, from cron.job
+  select cron.schedule('realtime-push-trim', '0 4 * * *', $$
+    delete from public.realtime_push_notifications n
+     where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
+       and not exists (select 1 from public.realtime_push_notifications o
+                        where o.user_id = n.user_id and o.key = n.key
+                          and o.id < n.id and o.read_at is null
+                          and (o.expires_at is null or o.expires_at > now()))
+  $$);
+  ```
+- `isSupported` is now true in browsers with the Push API: an app that checks
+  it to skip the web now calls `device()`, `realtime_push_register` and
+  `start` there, and `start` throws an `ArgumentError` without
+  `webPushPublicKey`; pass it, or check `kIsWeb` too.
+- If you scheduled 0.1.0's `realtime-push-stale-devices` job, schedule it
+  again from README §5, which replaces it: a browser reads only when pushed,
+  and the old job deletes one that got nothing for 90 days.
+
+### Security
+
+- A tap made before the app's first call to the package waited in Flutter for
+  whoever listened to `taps` next, even after `stop(forgetDevice: true)`, and
+  a `launchTap()` after other calls returned null. Every call now takes it, so
+  it waits for the next `launchTap()` like any tap nothing listens to. And
+  `stop(forgetDevice: true)` forgets a tap waiting there: the next user's
+  `launchTap()` no longer returns the previous user's.
+
+### New features
+
+- Web, through Web Push: in a browser with the Push API, `device()` registers
+  a `web` device and `start(webPushPublicKey: ...)` subscribes it; a service
+  worker the package ships reads the snapshot on each empty push and shows the
+  notifications, and taps reach `taps` and `launchTap()`. The signal reaches
+  browsers through the new `realtime-push-web` Edge Function and `pg_net`,
+  only to the push services of Chrome, Firefox, Safari and Edge; the Android
+  path is unchanged. No Reply, buttons, "Mark as read", groups, progress or
+  channels on the web yet. Run the script again, deploy the function and
+  insert its URL into `realtime_push_web_config` to get it (README "Web").
 - One device instead of every device of a user: `realtime_push_send` and
   `realtime_push_send_many` take a `p_device`, the device's topic, which
-  `realtime_push_device_health` now shows as `topic`. Only that device is
+  `realtime_push_device_health` shows as `topic`. Only that device is
   signalled, and the inbox lists and counts the row only in its snapshot;
   "Mark as read" there reads only what that device lists. The row is deleted
   with its device. A `p_device` that is not one of the user's devices is
@@ -30,6 +76,96 @@
   shortcut to the app the phone adds for each conversation. Entries without
   a `sender` look the same as before. Run the script again so that
   `realtime_push_check` knows the two fields.
+- Action buttons: a snapshot entry's optional `"actions"`, a list of
+  `{"id", "title"}`, shows one button for each, such as Approve and Decline.
+  A tap asks to unlock the phone and sends the action to the new
+  `realtime_push_action`, which hands it to your `realtime_push_action_for`
+  only when the user's snapshot still lists that button on that notification.
+  The notification leaves once your function returns, or comes back with
+  "Not sent" and its buttons. Android shows 3 actions: Reply first, then the
+  buttons, then "Mark as read", which is left out first. The inbox offers
+  none. Run the script again to get it.
+- Live status: a snapshot entry's optional `"progress"`,
+  `{"value": 3, "max": 5}` or `{"indeterminate": true}`, shows a progress
+  bar, and `"ongoing": true` keeps it in the shade (before Android 14 it
+  cannot be swiped away). A change of either at the same `revision` is a
+  quiet update, so the bar can follow an order's status and ring only on the
+  steps that bump the revision (README, "Live status"). A `progress` that is
+  not whole numbers with 0 <= value <= max and max > 0 is ignored, and
+  `realtime_push_check` reports it. A redacted notification's lock screen
+  version shows no bar. The inbox sets neither. Run the script again to get
+  the check.
+- Scheduled notifications: `realtime_push_send` and `realtime_push_send_many`
+  take a `p_send_at`. Until then the inbox leaves the row out of the snapshot,
+  the badge and the app's own `select` on the table, an older one of the same
+  key stays, and marking read leaves it alone. A newer row of the same key
+  replaces it for good, even once read. `realtime_push_signal_due()`, run
+  every minute by a `pg_cron` job (README §5), wakes the phones when it is
+  due; without it they show it at their next periodic check. It wakes every
+  user due in that minute at once, so give a fleet's chunks a `p_send_at` a
+  minute apart. Calls without it work as before. If you never replaced them,
+  `drop function public.realtime_push_snapshot_for(uuid);` and
+  `drop function public.realtime_push_read_for(uuid, text);` first, since the
+  script keeps existing ones. Run the script again to get it.
+- Notifications that expire on the phone: a snapshot entry's optional
+  `"expiresAt"` (milliseconds since the epoch) is posted with a timeout, so
+  Android removes it then without waiting for a snapshot, even offline
+  (Android 8+; older ones at the next snapshot), and one already past it is
+  not shown. The time is the server's, from the snapshot response's `Date`
+  header, since phones' clocks are often wrong. `realtime_push_send` takes a
+  `p_expires_at`, and the inbox leaves an expired notification out of the
+  snapshot and the badge, without bringing back an older one of the same
+  key. Calls without it work as before. Run the script again to get it,
+  after `drop function public.realtime_push_snapshot_for(uuid);` if you never
+  replaced the default: the script keeps an existing one, as for `"time"`.
+- Group notifications: a snapshot entry's optional `"group"` bundles the
+  entries that share it in the shade, apart from other groups, such as chats
+  and orders. Each group with two or more entries shown gets one quiet summary,
+  without the badge number, whose tap opens the app. Swiping it swipes the
+  whole group, and each entry counts as swiped. The inbox does not set it.
+- A big picture under the text: a snapshot entry's `"image"` (`https://` only,
+  like `largeIcon`) shows when the notification is expanded, with the body as
+  its caption. It is downloaded in the same 5 seconds, scaled to 1024 px, and
+  until it arrives the notification shows its full text. Once shown, a repost
+  keeps the picture without downloading it again. The inbox does not set it.
+- A channel's own sound and vibration:
+  `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
+  plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,
+  also before Android 8. A sound with no such file gets the default one, and
+  the device logs it; a sound that cannot be a file name in `res/raw`, or a
+  vibration with a negative value or no "on" value above 0, throws an
+  `ArgumentError`. Android keeps both once the channel
+  exists, so changing them needs a new channel id. If your release build
+  shrinks resources, keep the file (README, "Channels and pictures").
+- Device health: the service reports whether the phone is exempt from
+  battery optimization, whether its notifications or a channel are off,
+  `foregroundService`, the Android SDK level and the app's version to the new
+  `realtime_push_report`, after the first snapshot that follows `start` and
+  whenever one of them changes. The `realtime_push_device_health` view, for
+  `service_role` only, lists each device with a `problem` such as
+  `not exempt` or `unseen for 2 days`, so an admin finds the phones that
+  will miss notifications before someone misses a dispatch. Run the script
+  again to get it.
+- `realtime_push_check(user_id)` lists what the phone would skip or ignore in
+  a user's snapshot (a missing title, a duplicate id, a typo such as
+  `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
+  editor. Run the script again to get it.
+- `realtime_push_send_many(p_users, ...)` sends one notification to many
+  users in one statement, so each of their devices gets one signal. README
+  "Limits" covers Realtime's messages per second and how to send a big fleet
+  in chunks. Run the script again to get it.
+- `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
+  shade (its `badge` and notifications) reaches Dart while the app runs, for an
+  unread badge without a Realtime connection of the app's own. Kept in memory
+  only, never on disk; `stop()` and a rejected device clear it.
+- `package:supabase_realtime_push/testing.dart`: `FakeSupabaseRealtimePush`,
+  installed with one call in a test, answers the package in memory, records
+  `start`, `stop`, `setFocus` and the other calls, and lets the test emit
+  snapshots, taps and a `launchTap` (README, "In your tests"). The package now
+  depends on `flutter_test`, from the Flutter SDK, for it.
+
+### Fixes
+
 - A `publishableKey` with spaces or a newline around it, as read from a file
   or remote config, is sent trimmed; it failed every snapshot read, and with
   the service not running it crashed the app at each watch. A key with any
@@ -59,91 +195,12 @@
   over Android's limit of 50 notifications per app, which silently refused
   the last entries, "+N more" and the group summaries. The device shows the
   first entries that fit with those and with the "connected" notification.
-- If you scheduled 0.1.0's trim (`delete ... where read_at < now() -
-  interval '30 days'`, from its README and script header), replace it with
-  the trim in README §5. The old one deletes a read row that hides an older
-  scheduled row of its key, and that reminder comes back a month late, with a
-  signal, so the phone rings. With `pg_cron`:
-  ```sql
-  select cron.unschedule('your-trim-job');  -- its jobname, or its jobid, from cron.job
-  select cron.schedule('realtime-push-trim', '0 4 * * *', $$
-    delete from public.realtime_push_notifications n
-     where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
-       and not exists (select 1 from public.realtime_push_notifications o
-                        where o.user_id = n.user_id and o.key = n.key
-                          and o.id < n.id and o.read_at is null
-                          and (o.expires_at is null or o.expires_at > now()))
-  $$);
-  ```
-- An index on `realtime_push_notifications (user_id, id desc)` serves the
-  queries by user alone: `realtime_push_send_test`, which scanned the whole
-  table on every call, deleting a user, and an app listing its history. Run
-  the script again to get it.
-- A channel's own sound and vibration:
-  `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
-  plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,
-  also before Android 8. A sound with no such file gets the default one, and
-  the device logs it; a sound that cannot be a file name in `res/raw`, or a
-  vibration with a negative value or no "on" value above 0, throws an
-  `ArgumentError`. Android keeps both once the channel
-  exists, so changing them needs a new channel id. If your release build
-  shrinks resources, keep the file (README, "Channels and pictures").
-- Action buttons: a snapshot entry's optional `"actions"`, a list of
-  `{"id", "title"}`, shows one button for each, such as Approve and Decline.
-  A tap asks to unlock the phone and sends the action to the new
-  `realtime_push_action`, which hands it to your `realtime_push_action_for`
-  only when the user's snapshot still lists that button on that notification.
-  The notification leaves once your function returns, or comes back with
-  "Not sent" and its buttons. Android shows 3 actions: Reply first, then the
-  buttons, then "Mark as read", which is left out first. The inbox offers
-  none. Run the script again to get it.
-- Live status: a snapshot entry's optional `"progress"`,
-  `{"value": 3, "max": 5}` or `{"indeterminate": true}`, shows a progress
-  bar, and `"ongoing": true` keeps it in the shade (before Android 14 it
-  cannot be swiped away). A change of either at the same `revision` is a
-  quiet update, so the bar can follow an order's status and ring only on the
-  steps that bump the revision (README, "Live status"). A `progress` that is
-  not whole numbers with 0 <= value <= max and max > 0 is ignored, and
-  `realtime_push_check` reports it. A redacted notification's lock screen
-  version shows no bar. The inbox sets neither. Run the script again to get
-  the check.
 - An inbox row with `expires_at` `'infinity'` no longer fails every snapshot
   of its user: it never expires, and its `expiresAt` is null. Deleting a row
   that is expired or not due yet no longer signals the phones, unless it hid
   an older unread row of its key, which comes back; so does deleting a read
   row that hid one. The trim in README §5, which now deletes expired rows
   too, keeps those and wakes none. Run the script again to get it.
-- Scheduled notifications: `realtime_push_send` and `realtime_push_send_many`
-  take a `p_send_at`. Until then the inbox leaves the row out of the snapshot,
-  the badge and the app's own `select` on the table, an older one of the same
-  key stays, and marking read leaves it alone. A newer row of the same key
-  replaces it for good, even once read. `realtime_push_signal_due()`, run
-  every minute by a `pg_cron` job (README §5), wakes the phones when it is
-  due; without it they show it at their next periodic check. It wakes every
-  user due in that minute at once, so give a fleet's chunks a `p_send_at` a
-  minute apart. Calls without it work as before. If you never replaced them,
-  `drop function public.realtime_push_snapshot_for(uuid);` and
-  `drop function public.realtime_push_read_for(uuid, text);` first, since the
-  script keeps existing ones. Run the script again to get it.
-- Group notifications: a snapshot entry's optional `"group"` bundles the
-  entries that share it in the shade, apart from other groups, such as chats
-  and orders. Each group with two or more entries shown gets one quiet summary,
-  without the badge number, whose tap opens the app. Swiping it swipes the
-  whole group, and each entry counts as swiped. The inbox does not set it.
-- A big picture under the text: a snapshot entry's `"image"` (`https://` only,
-  like `largeIcon`) shows when the notification is expanded, with the body as
-  its caption. It is downloaded in the same 5 seconds, scaled to 1024 px, and
-  until it arrives the notification shows its full text. Once shown, a repost
-  keeps the picture without downloading it again. The inbox does not set it.
-- Device health: the service reports whether the phone is exempt from
-  battery optimization, whether its notifications or a channel are off,
-  `foregroundService`, the Android SDK level and the app's version to the new
-  `realtime_push_report`, after the first snapshot that follows `start` and
-  whenever one of them changes. The `realtime_push_device_health` view, for
-  `service_role` only, lists each device with a `problem` such as
-  `not exempt` or `unseen for 2 days`, so an admin finds the phones that
-  will miss notifications before someone misses a dispatch. Run the script
-  again to get it.
 - A snapshot read that fails with a network error, a timeout, HTTP 5xx (the
   `57014` statement timeout too), 408 or 429 is retried while the screen is
   on: up to 3 times, after about 2, 4 and 8 s, randomly spread like
@@ -153,71 +210,29 @@
   holding `null`) now gives an empty snapshot, like a SQL `null`. It reached
   the phone as `null`, which stopped the service as `rejected` for a device
   that was still registered. Run the script again to get it.
-- `realtime_push_check(user_id)` lists what the phone would skip or ignore in
-  a user's snapshot (a missing title, a duplicate id, a typo such as
-  `largeicon`), to check your own `realtime_push_snapshot_for` in the SQL
-  editor. Run the script again to get it.
-- `realtime_push_send_many(p_users, ...)` sends one notification to many
-  users in one statement, so each of their devices gets one signal. README
-  "Limits" covers Realtime's messages per second and how to send a big fleet
-  in chunks. Run the script again to get it.
-- `snapshots` and `lastSnapshot()`: each snapshot the service applies to the
-  shade (its `badge` and notifications) reaches Dart while the app runs, for an
-  unread badge without a Realtime connection of the app's own. Kept in memory
-  only, never on disk; `stop()` and a rejected device clear it.
 - A reply that fails no longer drops "Mark as read" from the "Not sent"
   repost. The action stayed missing until the notification's revision
   changed.
-- Notifications that expire on the phone: a snapshot entry's optional
-  `"expiresAt"` (milliseconds since the epoch) is posted with a timeout, so
-  Android removes it then without waiting for a snapshot, even offline
-  (Android 8+; older ones at the next snapshot), and one already past it is
-  not shown. The time is the server's, from the snapshot response's `Date`
-  header, since phones' clocks are often wrong. `realtime_push_send` takes a
-  `p_expires_at`, and the inbox leaves an expired notification out of the
-  snapshot and the badge, without bringing back an older one of the same
-  key. Calls without it work as before. Run the script again to get it,
-  after `drop function public.realtime_push_snapshot_for(uuid);` if you never
-  replaced the default: the script keeps an existing one, as for `"time"`.
-- Docs: `doc/comparison.md` compares the package with FCM, UnifiedPush
-  (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
-  when this package is the wrong choice. Linked from README "Who it is for".
-- `package:supabase_realtime_push/testing.dart`: `FakeSupabaseRealtimePush`,
-  installed with one call in a test, answers the package in memory, records
-  `start`, `stop`, `setFocus` and the other calls, and lets the test emit
-  snapshots, taps and a `launchTap` (README, "In your tests"). The package now
-  depends on `flutter_test`, from the Flutter SDK, for it.
-- Web, through Web Push: in a browser with the Push API, `device()` registers
-  a `web` device and `start(webPushPublicKey: ...)` subscribes it; a service
-  worker the package ships reads the snapshot on each empty push and shows the
-  notifications, and taps reach `taps` and `launchTap()`. The signal reaches
-  browsers through the new `realtime-push-web` Edge Function and `pg_net`,
-  only to the push services of Chrome, Firefox, Safari and Edge; the
-  Android path is unchanged. No Reply or buttons on the web yet. Run the
-  script again, deploy the function and insert its URL into
-  `realtime_push_web_config` to get it (README "Web"). `isSupported` is now
-  true in those browsers: an app that checks it to skip the web now calls
-  `device()`, `realtime_push_register` and `start` there, and `start` throws
-  an `ArgumentError` without `webPushPublicKey`; pass it, or check `kIsWeb`
-  too. If you scheduled 0.1.0's `realtime-push-stale-devices` job, schedule
-  it again from README §5, which replaces it: a browser reads only when
-  pushed, and the old job deletes one that got nothing for 90 days.
-- A tap made before the app's first call to the package waited in Flutter for
-  whoever listened to `taps` next, even after `stop(forgetDevice: true)`, and
-  a `launchTap()` after other calls returned null. Every call now takes it, so
-  it waits for the next `launchTap()` like any tap nothing listens to. And
-  `stop(forgetDevice: true)` forgets a tap waiting there: the next user's
-  `launchTap()` no longer returns the previous user's.
 - A second `requestNotificationPermission()` while the dialog shows gets that
   dialog's answer; it threw a `PlatformException` with code `busy`.
-- README "6. Handle taps" opens the tap that launched the app, and listens to
-  `taps` before it reads `launchTap()`.
 - A `smallIcon` that a release build's resource shrinking left out now falls
   back to the app icon, as the README says, also with precise shrinking turned
   off (`android.enableNewResourceShrinker.preciseShrinking=false`, AGP 8).
   The shrinker kept its name with a placeholder file: the status bar showed a
   dot, or could not load the icon and dropped the notification; it crashed the
   app for the "connected" one on Android 11+, and for any before Android 9.
+- An index on `realtime_push_notifications (user_id, id desc)` serves the
+  queries by user alone: `realtime_push_send_test`, which scanned the whole
+  table on every call, deleting a user, and an app listing its history. Run
+  the script again to get it.
+
+### Documentation
+
+- `doc/comparison.md` compares the package with FCM, UnifiedPush
+  (ntfy, NextPush), Pushy and OneSignal, from each one's own docs, and says
+  when this package is the wrong choice. Linked from README "Who it is for".
+- README "6. Handle taps" opens the tap that launched the app, and listens to
+  `taps` before it reads `launchTap()`.
 
 ## 0.1.0 - 2026-12-01
 
