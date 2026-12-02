@@ -7,13 +7,15 @@ import androidx.core.app.NotificationManagerCompat
 import okhttp3.OkHttpClient
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 /** The SQL function that keeps what the phone says about itself (contract §7). */
 internal const val REPORT_FUNCTION = "realtime_push_report"
 
 /**
- * Why this phone may miss notifications, for `realtime_push_device_health`: settings and versions
- * only, never what a notification says or anything that names the phone or its user.
+ * Why this phone may miss notifications, for `realtime_push_device_health`, and its language, for a
+ * `realtime_push_snapshot_for` that writes in it: settings, versions and the language only, never what
+ * a notification says or anything that names the phone or its user.
  */
 internal fun deviceInfo(context: Context, config: Config): JSONObject {
     val notifications = NotificationManagerCompat.from(context)
@@ -26,6 +28,8 @@ internal fun deviceInfo(context: Context, config: Config): JSONObject {
         .put("foregroundService", config.foregroundService)
         .put("sdk", Build.VERSION.SDK_INT)
         .put("appVersion", context.packageManager.getPackageInfo(context.packageName, 0).versionName)
+        // A new language is sent after the next snapshot, like any other change here.
+        .put("locale", Locale.getDefault().toLanguageTag())
 }
 
 /**
