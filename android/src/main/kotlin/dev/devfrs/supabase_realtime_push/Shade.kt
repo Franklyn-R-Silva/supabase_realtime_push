@@ -18,9 +18,14 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.PendingIntentCompat
+import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.os.BundleCompat
+import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
 import java.security.MessageDigest
 import javax.crypto.Mac
@@ -67,6 +72,8 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_ONGOING = "dev.devfrs.supabase_realtime_push.ONGOING"
         const val EXTRA_REPLY = "dev.devfrs.supabase_realtime_push.REPLY"
         const val EXTRA_ACTIONS = "dev.devfrs.supabase_realtime_push.ACTIONS"
+        const val EXTRA_SENDER = "dev.devfrs.supabase_realtime_push.SENDER"
+        const val EXTRA_CONVERSATION_TITLE = "dev.devfrs.supabase_realtime_push.CONVERSATION_TITLE"
 
         /** On an action button's intent, the tapped action's id; null on the Reply intent. */
         const val EXTRA_ACTION = "dev.devfrs.supabase_realtime_push.ACTION"
@@ -101,6 +108,12 @@ internal open class Shade(private val context: Context) {
 
         /** Prefixed: NotificationCompat puts each silent notification without a group in one named "silent". */
         fun groupKey(group: String) = "supabase_realtime_push.group.$group"
+
+        /**
+         * A conversation's shortcut. Prefixed, so it never replaces one of the app's own; hashed, as Android cuts
+         * a shortcut id past 1000 characters and an entry's id has no limit.
+         */
+        fun shortcutId(id: String) = "supabase_realtime_push.conversation.${id.encodeUtf8().sha256().hex()}"
 
         /**
          * The Reply intent is mutable, so whoever holds it (any app with notification access) can add or
@@ -148,7 +161,11 @@ internal open class Shade(private val context: Context) {
         }
         if (config != null) {
             manager.notificationChannels
-                .filter { it.id.startsWith("$MESSAGES_CHANNEL.") && it.id.removePrefix("$MESSAGES_CHANNEL.") !in config.channels }
+                .filter {
+                    // A conversation's own channel, which Android 11+ makes once the user changes its settings, follows its parent.
+                    val id = (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) it.parentChannelId else null) ?: it.id
+                    id.startsWith("$MESSAGES_CHANNEL.") && id.removePrefix("$MESSAGES_CHANNEL.") !in config.channels
+                }
                 .forEach { manager.deleteNotificationChannel(it.id) }
         }
         val connection = NotificationChannel(CONNECTION_CHANNEL, config?.connectedTitle ?: context.getString(R.string.supabase_realtime_push_connected_title), NotificationManager.IMPORTANCE_LOW)
@@ -424,7 +441,10 @@ internal open class Shade(private val context: Context) {
             }
             builder.setDefaults(defaults)
         }
+        // In place of the style above, with the same title, actions and the rest.
+        n.sender?.let { conversation(n, it, icon, n.time ?: `when`, builder) }
         post.badge?.let { builder.setNumber(it) }
+        // Set on a conversation too, though Android draws no bar in its template.
         n.progress?.let { builder.setProgress(it.max, it.value, it.indeterminate) }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
@@ -451,6 +471,40 @@ internal open class Shade(private val context: Context) {
                 .setRemoteInputHistory(arrayOf(unsent).takeIf { unsent.isNotEmpty() })
         }
         return builder.build()
+    }
+
+    /**
+     * [n] as a conversation (contract §3): [sender]'s latest message, and a long-lived shortcut, which Android 11+
+     * needs to show it in the Conversations section. Pushed before the post, when Android looks the shortcut up;
+     * past the app's limit `pushDynamicShortcut` drops the lowest-ranked one.
+     */
+    private fun conversation(n: SnapshotNotification, sender: String, icon: Icon?, time: Long, builder: NotificationCompat.Builder) {
+        val person = Person.Builder().setName(sender).setIcon(icon?.let { IconCompat.createFromIcon(context, it) }).build()
+        builder.setStyle(
+            // The user needs a name too: Android shows it on their own messages, such as a reply "Not sent".
+            NotificationCompat.MessagingStyle(Person.Builder().setName(context.getString(R.string.supabase_realtime_push_you)).build())
+                .setConversationTitle(n.conversationTitle)
+                .setGroupConversation(n.conversationTitle != null)
+                .addMessage(n.body.orEmpty(), time, person),
+        )
+        // No Conversations section before Android 11: a shortcut would only list the person in the launcher's menu.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        // A shortcut needs an intent. Without a launch activity, a conversation outside that section.
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        val shortcut = ShortcutInfoCompat.Builder(context, shortcutId(n.id))
+            .setShortLabel(n.conversationTitle ?: sender)
+            .setPerson(person)
+            .setIntent(launch)
+            // Long-lived, and a LocusId of its id, which setShortcutInfo gives the notification too.
+            .setIsConversation()
+            .build()
+        try {
+            ShortcutManagerCompat.pushDynamicShortcut(context, shortcut)
+        } catch (e: RuntimeException) {
+            // Posted all the same, outside that section, rather than not at all.
+            Log.w(TAG, "conversation shortcut not pushed: ${e.javaClass.simpleName}")
+        }
+        builder.setShortcutInfo(shortcut)
     }
 
     /**
@@ -523,6 +577,8 @@ internal open class Shade(private val context: Context) {
             // And its Reply and buttons: a failed action reposts them too.
             .putExtra(EXTRA_REPLY, n.reply)
             .putExtra(EXTRA_ACTIONS, actionsJson(n.actions))
+            .putExtra(EXTRA_SENDER, n.sender)
+            .putExtra(EXTRA_CONVERSATION_TITLE, n.conversationTitle)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         n.progress?.let {
             intent.putExtra(EXTRA_PROGRESS_VALUE, it.value).putExtra(EXTRA_PROGRESS_MAX, it.max).putExtra(EXTRA_PROGRESS_INDETERMINATE, it.indeterminate)

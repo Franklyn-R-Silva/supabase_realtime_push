@@ -15,4 +15,6 @@
     <!-- The summary of what a snapshot left out, and the name of its channel. -->
     <string name="supabase_realtime_push_more">+%d more</string>
     <string name="supabase_realtime_push_more_channel">More notifications</string>
+    <!-- The user, in a conversation: shown on their own messages, such as a reply not sent. -->
+    <string name="supabase_realtime_push_you">You</string>
 </resources>

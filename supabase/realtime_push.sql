@@ -1046,7 +1046,7 @@ as $$
            ('expiresAt', 'number', false),
            ('lockScreen', null, false), ('publicTitle', 'string', false), ('group', 'string', false),
            ('progress', 'object', false), ('ongoing', 'boolean', false), ('data', 'object', false),
-           ('actions', 'array', false)
+           ('actions', 'array', false), ('sender', 'string', false), ('conversationTitle', 'string', false)
   ),
   -- skipped: the phone leaves the whole entry out, not only the field.
   entry_problems (pos, problem, skipped) as (
