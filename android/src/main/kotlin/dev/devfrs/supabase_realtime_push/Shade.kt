@@ -8,6 +8,7 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.PendingIntentCompat
 import androidx.core.app.RemoteInput
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.os.BundleCompat
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -541,8 +543,20 @@ internal open class Shade(private val context: Context) {
         val res = context.resources
         val id = res.getIdentifier(name, "drawable", context.packageName)
             .takeIf { it != 0 } ?: res.getIdentifier(name, "mipmap", context.packageName)
-        if (id == 0) Log.w(TAG, "small icon '$name' not found, using the app icon")
-        return if (id != 0) id else context.applicationInfo.icon
+        // Nor a placeholder: shrinking resources without precise shrinking keeps the name of an icon nobody kept, with a
+        // 1x1 PNG, an <x/> or an empty file: a dot in the status bar, or an icon it cannot load, which drops the
+        // notification or crashes the app.
+        val found = id != 0 && try {
+            val size = BitmapFactory.Options().apply { inJustDecodeBounds = true; inScaled = false }
+            BitmapFactory.decodeResource(res, id, size)
+            // The status bar loads it the same way. A vector is no bitmap: its width here is -1.
+            ResourcesCompat.getDrawable(res, id, null) != null && size.outWidth != 1
+        } catch (e: Exception) {
+            // Resources.NotFoundException: the <x/>, or a file only in a folder whose qualifiers this phone does not match.
+            false
+        }
+        if (!found) Log.w(TAG, "small icon '$name' not found, using the app icon")
+        return if (found) id else context.applicationInfo.icon
     }
 
     /** The [channels][Config.channels] id's own sound, or null for the default, also when `res/raw` has no such file. */
