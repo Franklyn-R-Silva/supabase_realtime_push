@@ -396,13 +396,16 @@ internal open class Shade(private val context: Context) {
         if (post.alert && importance != NotificationManager.IMPORTANCE_LOW) {
             var defaults = NotificationCompat.DEFAULT_ALL
             // A default flag would play the phone's sound or vibration in place of the channel's own.
-            declared?.let { sound(it, config) }?.let {
-                builder.setSound(it)
-                defaults = defaults and NotificationCompat.DEFAULT_SOUND.inv()
-            }
-            declared?.let { vibration(it, config) }?.let {
-                builder.setVibrate(it)
-                defaults = defaults and NotificationCompat.DEFAULT_VIBRATE.inv()
+            // Android 8+ takes them from the channel: no need to open the file for each notification.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                declared?.let { sound(it, config) }?.let {
+                    builder.setSound(it)
+                    defaults = defaults and NotificationCompat.DEFAULT_SOUND.inv()
+                }
+                declared?.let { vibration(it, config) }?.let {
+                    builder.setVibrate(it)
+                    defaults = defaults and NotificationCompat.DEFAULT_VIBRATE.inv()
+                }
             }
             builder.setDefaults(defaults)
         }
