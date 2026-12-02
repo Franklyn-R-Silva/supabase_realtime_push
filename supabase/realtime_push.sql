@@ -649,7 +649,8 @@ $$;
 
 -- What "Mark as read" does is yours, like a reply. The default reads the
 -- user's inbox rows of that key that the device asking lists (not those for
--- another device), which signals every device that lists them.
+-- another device, unless a row for every device read here replaced them),
+-- which signals every device that lists them.
 -- Created only when missing, so a version you wrote survives running this
 -- file again.
 do $do$
@@ -667,7 +668,12 @@ begin
          and key = p_id
          and read_at is null
          and (send_at is null or send_at <= now())
-         and (device is null or device = current_setting('realtime_push.device', true));
+         and (device is null or device = current_setting('realtime_push.device', true)
+              -- Another device's row that a row for every device replaced there: once
+              -- that row is read, it must not come back on that device.
+              or id < (select max(o.id) from public.realtime_push_notifications o
+                        where o.user_id = p_user and o.key = p_id and o.device is null and o.read_at is null
+                          and (o.send_at is null or o.send_at <= now())));
     $fn$;
   end if;
 end

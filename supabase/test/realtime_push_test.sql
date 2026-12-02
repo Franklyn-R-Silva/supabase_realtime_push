@@ -1455,6 +1455,34 @@ begin
 end
 $$;
 
+\echo '== "Mark as read" on the phone of a row for every device does not bring back the tablet''s row it replaced'
+do $$
+declare
+  v jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'update', 'Update to 1.4', p_device => test.pad43('alice-tablet'));
+  perform public.realtime_push_send(md5('alice')::uuid, 'update', 'Update to 1.5');
+  perform test.act_as('anon');
+  perform public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'update');
+  v := public.realtime_push_snapshot(test.pad43('alice-tablet'), test.pad43('alice-secret-3'));
+  assert v -> 'notifications' = '[]' and (v ->> 'badge')::int = 0,
+         format('the tablet''s 1.4 was replaced by 1.5, so it is read with it, got %s', v);
+
+  -- A newer row for the tablet is not the phone's to read.
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'update', 'Update to 1.6');
+  perform public.realtime_push_send(md5('alice')::uuid, 'update', 'Update to 1.7', p_device => test.pad43('alice-tablet'));
+  perform test.act_as('anon');
+  perform public.realtime_push_read(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'update');
+  v := public.realtime_push_snapshot(test.pad43('alice-tablet'), test.pad43('alice-secret-3'));
+  perform test.act_as('postgres');
+  assert v #>> '{notifications,0,title}' = 'Update to 1.7' and (v ->> 'badge')::int = 1,
+         format('the tablet''s 1.7 stays, got %s', v);
+end
+$$;
+
 -- =============================================================================
 -- Device health
 -- =============================================================================
