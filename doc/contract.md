@@ -56,7 +56,9 @@ one, and the database needs no queue.
   arrives during a fetch only marks the waiting one, so 500 signals from one
   bulk insert cost two fetches, not 500.
 - A refused join, or a `phx_close` or `phx_error` on the topic while the
-  socket is up, counts as a drop: close the socket and reconnect.
+  socket is up, counts as a drop: close the socket and reconnect. So does a
+  socket still not open 60 s after connecting, such as a TLS handshake or
+  upgrade that never answers.
 - Reconnect backoff: 1, 2, 5, 10, 30 s, then every 30 s, each wait multiplied
   by a random factor between 0.5 and 1.5. A successful join does not reset it,
   so a server that accepts the join and drops the socket soon after still
@@ -184,8 +186,12 @@ fill the app's memory:
 
 - The device reads at most 1 MB of the response; a longer one fails the read
   (`snapshot too large`) and the shade is left as it was.
-- Only the first 50 notifications are kept: Android shows at most 50 per app
-  and drops the rest without an error. Return about 20.
+- Only the first 50 notifications are kept, and fewer are shown: Android
+  refuses an app's notifications past 50, without an error, and the
+  "connected" notification, "+N more", Android's own bundle of ungrouped
+  notifications and each group's summary count too. The device shows the
+  first entries that fit with those: 47 without groups, fewer with them.
+  Return about 20.
 - A notification whose `data`, serialized, is over 4 KB is dropped (FCM has
   the same limit): every intent of the notification carries it, and past the
   binder's limit posting fails. The log says only that an entry was dropped.
@@ -209,6 +215,8 @@ For each fetched snapshot, in order:
    - if the user swiped it away at revision `r` and `revision <= r`, or its
      `expiresAt` has passed on the server's clock: skip it (and cancel it if
      it is still shown);
+   - past the first that fit Android's limit (section 3): skip it (and cancel
+     it if it is still shown);
    - else post it (Android tag = `id`), alerting only if `revision` is greater
      than the last revision alerted for that `id` and `silent` is false;
      otherwise update it silently (`setOnlyAlertOnce`). Every listed `id`
@@ -305,7 +313,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, channels, channelImportance, channelSound, channelVibration, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound; `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, channels, channelImportance, channelSound, channelVibration, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `lastError` | — | `{reason, at}` or `null`. The latest failure as the service logs it, `at` in milliseconds since the epoch: a snapshot that failed (`snapshot failed: HTTP 404 (PGRST202)`), a socket dropped before it joined (`socket failed HTTP 429: …`, `join refused (error)`, `join unanswered`), or the foreground refused (`foreground not allowed from the background: …`). A drop after a join is not one. `null` again after the next snapshot that works, the watch's included. Only these short reasons: never a key, the secret or notification content |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |

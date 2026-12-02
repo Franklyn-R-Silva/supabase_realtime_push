@@ -33,6 +33,7 @@ import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -579,6 +580,22 @@ internal class ShadeTest {
             assertEquals(Settings.System.DEFAULT_NOTIFICATION_URI, channel.sound, id)
             assertNull(channel.vibrationPattern, id)
             assertTrue(channel.shouldVibrate(), id)
+        }
+    }
+
+    @Test
+    fun aSmallIconThatShrinkingLeftOutFallsBackToTheAppIcon() {
+        val shade = Shade(context)
+        fun id(name: String) = context.resources.getIdentifier(name, "drawable", context.packageName)
+        fun icon(name: String) = shade.connectedNotification(config.copy(smallIcon = name)).smallIcon?.resId ?: 0
+
+        assertEquals(id("ic_push"), icon("ic_push"))
+        // A release build that shrinks resources without precise shrinking keeps the name of an icon nobody kept, and
+        // puts its 1x1 PNG (shrunk_picture.png) or its <x/> (shrunk_vector.xml) in the file.
+        assertNotEquals(0, id("shrunk_picture"))
+        assertNotEquals(0, id("shrunk_vector"))
+        for (name in listOf("no_such_icon", "shrunk_picture", "shrunk_vector")) {
+            assertEquals(context.applicationInfo.icon, icon(name), name)
         }
     }
 
