@@ -231,6 +231,10 @@ create index if not exists realtime_push_notifications_read
   on public.realtime_push_notifications (user_id, key, id desc)
   where read_at is not null;
 
+-- Serves realtime_push_send_test, deleting a user, and an app listing its history.
+create index if not exists realtime_push_notifications_user_id
+  on public.realtime_push_notifications (user_id, id desc);
+
 -- Users read their own rows, once due (an app listing its inbox must not show
 -- a reminder early); every write goes through the functions below.
 alter table public.realtime_push_notifications enable row level security;
@@ -386,10 +390,12 @@ begin
            -- Replaced for good by a newer row of its key read before it was due: a
            -- reminder that waited must not come back once due. A row that was due
            -- then and is still unread was not seen by that read (its transaction
-           -- committed after it), so it stays.
-           and not exists (select 1 from public.realtime_push_notifications r
-                            where r.user_id = p_user and r.key = n.key and r.id > n.id
-                              and r.read_at is not null and r.read_at < n.send_at)
+           -- committed after it), so it stays. Only a scheduled row can be hidden:
+           -- testing send_at first spares every other row a scan of its key.
+           and (n.send_at is null
+                or not exists (select 1 from public.realtime_push_notifications r
+                                where r.user_id = p_user and r.key = n.key and r.id > n.id
+                                  and r.read_at is not null and r.read_at < n.send_at))
       ),
       newest as (
         select distinct on (u.key) u.*
@@ -409,10 +415,12 @@ begin
                      and (u.expires_at is null or u.expires_at > now())
                      -- Nor a scheduled row whose key had a newer row due by its send_at: it was
                      -- never shown. A newer read row hid it already, so unread ones (indexed) suffice.
-                     and not exists (select 1 from public.realtime_push_notifications r
-                                      where r.user_id = p_user and r.key = u.key and r.id > u.id
-                                        and r.read_at is null
-                                        and greatest(r.created_at, r.send_at) <= u.send_at)),
+                     -- Testing send_at first spares every other row a scan of its key.
+                     and (u.send_at is null
+                          or not exists (select 1 from public.realtime_push_notifications r
+                                          where r.user_id = p_user and r.key = u.key and r.id > u.id
+                                            and r.read_at is null
+                                            and greatest(r.created_at, r.send_at) <= u.send_at))),
         'more', greatest((select count(*) from live) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
