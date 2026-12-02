@@ -641,8 +641,9 @@ create trigger chat_message_signal after insert on public.chat_messages
   [Security](#security) for when Android applies each. The inbox sets
   neither.
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
-  at most 50 per app and drops the rest without an error. The device keeps the
-  first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
+  at most 50 per app, summaries and the "connected" notification included, and
+  drops the rest without an error. The device shows at most 47, fewer with
+  groups, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
 - `more` (optional) is how many you left out. The device shows it as one
   quiet "+15 more" at the bottom of the shade, without the badge number,
   which opens the app; 0 or missing removes it. The inbox sets it to the

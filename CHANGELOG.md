@@ -2,6 +2,14 @@
 
 ## 0.2.0 - Unreleased
 
+- A Realtime socket that connects but never opens, such as behind a captive
+  portal that takes the connection and never answers, is dropped after 60 s
+  and reconnected. Before, nothing reconnected it until TCP gave up, and
+  signals were missed meanwhile.
+- A snapshot with more than 47 entries, or fewer with groups, no longer goes
+  over Android's limit of 50 notifications per app, which silently refused
+  the last entries, "+N more" and the group summaries. The device shows the
+  first entries that fit with those and with the "connected" notification.
 - If you scheduled 0.1.0's trim (`delete ... where read_at < now() -
   interval '30 days'`, from its README and script header), replace it with
   the trim in README §5. The old one deletes a read row that hides an older

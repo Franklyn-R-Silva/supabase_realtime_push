@@ -56,7 +56,9 @@ one, and the database needs no queue.
   arrives during a fetch only marks the waiting one, so 500 signals from one
   bulk insert cost two fetches, not 500.
 - A refused join, or a `phx_close` or `phx_error` on the topic while the
-  socket is up, counts as a drop: close the socket and reconnect.
+  socket is up, counts as a drop: close the socket and reconnect. So does a
+  socket still not open 60 s after connecting, such as a TLS handshake or
+  upgrade that never answers.
 - Reconnect backoff: 1, 2, 5, 10, 30 s, then every 30 s, each wait multiplied
   by a random factor between 0.5 and 1.5. A successful join does not reset it,
   so a server that accepts the join and drops the socket soon after still
@@ -184,8 +186,12 @@ fill the app's memory:
 
 - The device reads at most 1 MB of the response; a longer one fails the read
   (`snapshot too large`) and the shade is left as it was.
-- Only the first 50 notifications are kept: Android shows at most 50 per app
-  and drops the rest without an error. Return about 20.
+- Only the first 50 notifications are kept, and fewer are shown: Android
+  refuses an app's notifications past 50, without an error, and the
+  "connected" notification, "+N more", Android's own bundle of ungrouped
+  notifications and each group's summary count too. The device shows the
+  first entries that fit with those: 47 without groups, fewer with them.
+  Return about 20.
 - A notification whose `data`, serialized, is over 4 KB is dropped (FCM has
   the same limit): every intent of the notification carries it, and past the
   binder's limit posting fails. The log says only that an entry was dropped.
@@ -209,6 +215,8 @@ For each fetched snapshot, in order:
    - if the user swiped it away at revision `r` and `revision <= r`, or its
      `expiresAt` has passed on the server's clock: skip it (and cancel it if
      it is still shown);
+   - past the first that fit Android's limit (section 3): skip it (and cancel
+     it if it is still shown);
    - else post it (Android tag = `id`), alerting only if `revision` is greater
      than the last revision alerted for that `id` and `silent` is false;
      otherwise update it silently (`setOnlyAlertOnce`). Every listed `id`
