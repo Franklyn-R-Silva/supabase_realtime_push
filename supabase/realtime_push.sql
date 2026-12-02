@@ -188,8 +188,10 @@ $$;
 
 -- Called by a web device without a session, like the snapshot, once its start
 -- has subscribed to push: true once stored, null for a wrong pair or a device
--- that is not 'web'. Anything but an object with an https endpoint and its
--- two keys, at most 4 KB, is error 22023: the Edge Function posts to that URL.
+-- that is not 'web'. Anything but an object with an endpoint on a browser's
+-- push service and its two keys, at most 4 KB, is error 22023: the Edge
+-- Function posts to that URL, so any other host would let any signed-in user
+-- aim the project's requests at it.
 create or replace function public.realtime_push_subscribe(p_topic text, p_secret text, p_subscription jsonb)
 returns boolean
 language plpgsql
@@ -201,10 +203,11 @@ begin
   if jsonb_typeof(p_subscription) is distinct from 'object'
      or octet_length(p_subscription::text) > 4096
      or jsonb_typeof(p_subscription -> 'endpoint') is distinct from 'string'
-     or p_subscription ->> 'endpoint' not like 'https://%'
+     -- Chrome's, Firefox's, Safari's and Edge's.
+     or p_subscription ->> 'endpoint' !~ '^https://(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)/'
      or jsonb_typeof(p_subscription #> '{keys,p256dh}') is distinct from 'string'
      or jsonb_typeof(p_subscription #> '{keys,auth}') is distinct from 'string' then
-    raise exception 'realtime_push_subscribe: not a push subscription with an https endpoint, at most 4 KB'
+    raise exception 'realtime_push_subscribe: not a push subscription of a browser''s push service, at most 4 KB'
       using errcode = '22023';
   end if;
 

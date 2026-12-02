@@ -1531,9 +1531,10 @@ $$;
 \echo '== a web device registers, then stores its push subscription with its pair'
 do $$
 declare
-  v_sub jsonb := '{"endpoint": "https://push.example/erin-1", "expirationTime": null,
+  v_sub jsonb := '{"endpoint": "https://fcm.googleapis.com/fcm/send/erin-1", "expirationTime": null,
                    "keys": {"p256dh": "BPk", "auth": "au"}}';
   v_bad jsonb;
+  v_endpoint text;
 begin
   insert into auth.users (id) values (md5('erin')::uuid);
   perform test.act_as('authenticated', md5('erin')::uuid);
@@ -1547,14 +1548,25 @@ begin
   assert public.realtime_push_subscribe(test.pad43('erin-phone'), test.pad43('erin-secret-3'), v_sub) is null,
          'so does an Android device';
   foreach v_bad in array array[
-    null, 'null', '"https://push.example/x"',
-    '{"endpoint": "http://push.example/x", "keys": {"p256dh": "p", "auth": "a"}}',
+    null, 'null', '"https://fcm.googleapis.com/fcm/send/x"',
+    '{"endpoint": "http://fcm.googleapis.com/fcm/send/x", "keys": {"p256dh": "p", "auth": "a"}}',
     '{"endpoint": 7, "keys": {"p256dh": "p", "auth": "a"}}',
-    '{"endpoint": "https://push.example/x", "keys": {"p256dh": "p"}}',
-    jsonb_build_object('endpoint', 'https://push.example/' || repeat('x', 4096), 'keys', '{"p256dh": "p", "auth": "a"}'::jsonb)
+    '{"endpoint": "https://fcm.googleapis.com/fcm/send/x", "keys": {"p256dh": "p"}}',
+    jsonb_build_object('endpoint', 'https://fcm.googleapis.com/' || repeat('x', 4096), 'keys', '{"p256dh": "p", "auth": "a"}'::jsonb),
+    -- Not a push service: the Edge Function would post wherever it says.
+    '{"endpoint": "https://10.0.0.5/x", "keys": {"p256dh": "p", "auth": "a"}}',
+    '{"endpoint": "https://fcm.googleapis.com.evil.example/x", "keys": {"p256dh": "p", "auth": "a"}}',
+    '{"endpoint": "https://fcm.googleapis.com@evil.example/x", "keys": {"p256dh": "p", "auth": "a"}}'
   ]::jsonb[] loop
     perform test.expect_error(format('select public.realtime_push_subscribe(%L, %L, %L)',
                                      test.pad43('erin-browser'), test.pad43('erin-secret-1'), v_bad), '22023');
+  end loop;
+  foreach v_endpoint in array array[
+    'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://web.push.apple.com/x',
+    'https://wns2-par02p.notify.windows.com/w/?token=x'] loop
+    assert public.realtime_push_subscribe(test.pad43('erin-laptop'), test.pad43('erin-secret-2'),
+             jsonb_build_object('endpoint', v_endpoint, 'keys', '{"p256dh": "p", "auth": "a"}'::jsonb)),
+           format('Firefox, Safari and Edge are taken too: %s', v_endpoint);
   end loop;
   assert public.realtime_push_subscribe(test.pad43('erin-browser'), test.pad43('erin-secret-1'), v_sub),
          'the right pair stores it';
@@ -1564,6 +1576,7 @@ begin
          'as the browser gave it';
   assert (select platform from public.realtime_push_devices where topic = test.pad43('erin-browser')) = 'web',
          'on a web device';
+  update public.realtime_push_devices set subscription = null where topic = test.pad43('erin-laptop');
   assert (select count(*) from public.realtime_push_devices where subscription is not null) = 1, 'and no other';
 end
 $$;
@@ -1593,7 +1606,7 @@ begin
          'Realtime signals the phone only';
   assert (select array_agg(url) from net.posted) = array['https://ref.supabase.co/functions/v1/realtime-push-web'],
          'one post, to the configured function';
-  assert (select body from net.posted) = '{"endpoints": ["https://push.example/erin-1"]}',
+  assert (select body from net.posted) = '{"endpoints": ["https://fcm.googleapis.com/fcm/send/erin-1"]}',
          'with the endpoint of the subscribed browser, unseen for 61 days, and not the laptop without one';
   assert (select headers from net.posted)
          = '{"Content-Type": "application/json", "X-Realtime-Push-Secret": "web-secret"}',
@@ -1629,7 +1642,7 @@ declare
   v text[];
 begin
   perform test.act_as('service_role');
-  perform public.realtime_push_web_gone(array['https://push.example/erin-1', 'https://push.example/nobody']);
+  perform public.realtime_push_web_gone(array['https://fcm.googleapis.com/fcm/send/erin-1', 'https://fcm.googleapis.com/fcm/send/nobody']);
   v := array(select coalesce(problem, '-') from public.realtime_push_device_health
               where user_id = md5('erin')::uuid order by problem nulls first);
   perform test.act_as('postgres');
@@ -1646,7 +1659,7 @@ do $$
 begin
   perform test.act_as('anon');
   perform public.realtime_push_subscribe(test.pad43('erin-browser'), test.pad43('erin-secret-1'),
-    '{"endpoint": "https://push.example/erin-2", "keys": {"p256dh": "p", "auth": "a"}}');
+    '{"endpoint": "https://fcm.googleapis.com/fcm/send/erin-2", "keys": {"p256dh": "p", "auth": "a"}}');
   perform test.act_as('postgres');
   truncate realtime.sent;
   truncate net.posted;
@@ -1654,7 +1667,7 @@ begin
   perform public.realtime_push_unregister(test.pad43('erin-browser'));
   perform test.act_as('postgres');
 
-  assert (select body from net.posted) = '{"endpoints": ["https://push.example/erin-2"]}', 'its endpoint is posted';
+  assert (select body from net.posted) = '{"endpoints": ["https://fcm.googleapis.com/fcm/send/erin-2"]}', 'its endpoint is posted';
   assert not exists (select 1 from realtime.sent), 'and Realtime sends nothing';
 
   delete from auth.users where id = md5('erin')::uuid;

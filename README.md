@@ -684,6 +684,12 @@ Limits on the web:
   that origin, like a session token in `localStorage`.
 - A notification already shown when it expires stays until the next push:
   there is no timer to remove it.
+- Only the push services of Chrome, Firefox, Safari and Edge are taken
+  (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `web.push.apple.com`, `*.notify.windows.com`): the function posts to the
+  endpoint the browser sends, so any other host would let a signed-in user
+  aim your project's requests at it. A browser on another push service gets
+  `start_failed` (`subscribe failed: HTTP 400`).
 - When the push service answers 404 or 410 (the user blocked notifications,
   cleared the site's data or the subscription expired), the function clears
   that subscription. The device stays without one, and `realtime_push_device_health`
