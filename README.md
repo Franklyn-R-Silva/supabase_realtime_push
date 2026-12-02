@@ -597,8 +597,7 @@ if (await SupabaseRealtimePush.launchTap() case final tap?) open(tap); // opened
 
 ## Web
 
-> Web support ships in 0.2.0, which is not on pub.dev yet: 0.1.0 runs on
-> Android only.
+> Web support needs 0.2.0 or later; 0.1.0 runs on Android only.
 
 A browser tab cannot hold the socket, and a closed one runs nothing, so on the
 web there is no Realtime connection at all. Every change arrives through Web
