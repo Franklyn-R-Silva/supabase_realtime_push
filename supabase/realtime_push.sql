@@ -169,11 +169,14 @@ begin
   end if;
 
   -- Reinstalling the app makes a new pair and orphans the old one. Devices of
-  -- this user that have not fetched a snapshot for 60 days go away here.
+  -- this user that have not fetched a snapshot for 60 days go away here. A
+  -- browser reads only when woken, so a subscribed one stays until its push
+  -- service says it is gone (realtime_push_web_gone).
   delete from public.realtime_push_devices d
    where d.user_id = v_user
      and d.topic <> p_topic
-     and d.seen_at < now() - interval '60 days';
+     and d.seen_at < now() - interval '60 days'
+     and (d.platform <> 'web' or d.subscription is null);
 
   -- Every signal fans out to each device, so a script registering thousands
   -- of pairs on one account would make every notification cost thousands of

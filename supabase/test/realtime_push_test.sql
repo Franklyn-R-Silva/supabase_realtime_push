@@ -1654,6 +1654,26 @@ begin
 end
 $$;
 
+\echo '== registering keeps a subscribed browser unseen for 60 days, and drops one without a subscription'
+do $$
+begin
+  perform test.act_as('anon');
+  perform public.realtime_push_subscribe(test.pad43('erin-browser'), test.pad43('erin-secret-1'),
+    '{"endpoint": "https://fcm.googleapis.com/fcm/send/erin-2", "keys": {"p256dh": "p", "auth": "a"}}');
+  perform test.act_as('postgres');
+  update public.realtime_push_devices set seen_at = now() - interval '61 days'
+   where topic in (test.pad43('erin-browser'), test.pad43('erin-laptop'));
+  perform test.act_as('authenticated', md5('erin')::uuid);
+  perform public.realtime_push_register(test.pad43('erin-phone'), test.pad43('erin-secret-3'));
+  perform test.act_as('postgres');
+
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('erin-browser')),
+         'a browser reads only when woken: its push service says when it is gone';
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('erin-laptop')),
+         'one without a subscription goes, as a phone would';
+end
+$$;
+
 \echo '== deleting a web device pushes it, so it reads null and unsubscribes'
 do $$
 begin

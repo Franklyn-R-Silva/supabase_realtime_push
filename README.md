@@ -572,6 +572,8 @@ Delete them on a schedule:
 select cron.schedule('realtime-push-stale-devices', '0 3 * * *', $$
   delete from public.realtime_push_devices
    where seen_at < now() - interval '90 days'
+     -- A browser reads only when woken: it is gone once its subscription is.
+     and (platform <> 'web' or subscription is null)
 $$);
 ```
 
