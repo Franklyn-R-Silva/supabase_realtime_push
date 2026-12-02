@@ -27,6 +27,7 @@ internal fun signature(post: Post): String = post.notification.run {
 internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, focus: String? = null, now: Long = System.currentTimeMillis()): Plan {
     val wanted = snapshot.notifications
         .filter { n -> n.id != focus && (n.expiresAt ?: Long.MAX_VALUE) > now && memory.dismissed[n.id]?.let { n.revision > it } ?: true }
+        .fitting()
         .mapIndexed { i, n ->
             Post(
                 notification = n,
@@ -50,6 +51,24 @@ internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, f
             posted = signatures,
         ),
     )
+}
+
+/** Android refuses a package's posts past this many, without an error (`MAX_PACKAGE_NOTIFICATIONS`). */
+private const val MAX_PACKAGE_NOTIFICATIONS = 50
+
+/**
+ * The first entries that fit in [MAX_PACKAGE_NOTIFICATIONS] with a summary for each group, the "connected"
+ * notification, "+N more" and the bundle Android makes of ungrouped ones.
+ * shortcut: the app's own notifications count too and get no room; count the shade's others if apps mix both.
+ */
+private fun List<SnapshotNotification>.fitting(): List<SnapshotNotification> {
+    var room = MAX_PACKAGE_NOTIFICATIONS - 3
+    val groups = mutableSetOf<String>()
+    return takeWhile { n ->
+        // The first of a group keeps room for its summary, which stays while one entry of the group is left.
+        room -= if (n.group != null && groups.add(n.group)) 2 else 1
+        room >= 0
+    }
 }
 
 /** How many ids that left the snapshot the memory keeps, besides the listed ones. */

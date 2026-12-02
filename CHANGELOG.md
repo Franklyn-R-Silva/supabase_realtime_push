@@ -2,6 +2,22 @@
 
 ## 0.2.0 - Unreleased
 
+- A reply from the shade no longer runs into Android's 10 s limit, past
+  which the app is "not responding" and, without the foreground service,
+  killed with the "Not sent" repost and the typed text. A reply's call times
+  out after 5 s instead of 10 s.
+- A reply that fails while a snapshot posts a newer revision of its
+  notification no longer leaves the older one in the shade for good: the next
+  snapshot puts the newer one back. The "Not sent" repost also keeps its large
+  icon when the reply runs in a new process.
+- A Realtime socket that connects but never opens, such as behind a captive
+  portal that takes the connection and never answers, is dropped after 60 s
+  and reconnected. Before, nothing reconnected it until TCP gave up, and
+  signals were missed meanwhile.
+- A snapshot with more than 47 entries, or fewer with groups, no longer goes
+  over Android's limit of 50 notifications per app, which silently refused
+  the last entries, "+N more" and the group summaries. The device shows the
+  first entries that fit with those and with the "connected" notification.
 - If you scheduled 0.1.0's trim (`delete ... where read_at < now() -
   interval '30 days'`, from its README and script header), replace it with
   the trim in README §5. The old one deletes a read row that hides an older
@@ -138,6 +154,22 @@
   Android path is unchanged. No Reply or buttons on the web yet. Run the
   script again, deploy the function and insert its URL into
   `realtime_push_web_config` to get it (README "Web").
+- A tap made before the app's first call to the package waited in Flutter for
+  whoever listened to `taps` next, even after `stop(forgetDevice: true)`, and
+  a `launchTap()` after other calls returned null. Every call now takes it, so
+  it waits for the next `launchTap()` like any tap nothing listens to. And
+  `stop(forgetDevice: true)` forgets a tap waiting there: the next user's
+  `launchTap()` no longer returns the previous user's.
+- A second `requestNotificationPermission()` while the dialog shows gets that
+  dialog's answer; it threw a `PlatformException` with code `busy`.
+- README "6. Handle taps" opens the tap that launched the app, and listens to
+  `taps` before it reads `launchTap()`.
+- A `smallIcon` that a release build's resource shrinking left out now falls
+  back to the app icon, as the README says, also with precise shrinking turned
+  off (`android.enableNewResourceShrinker.preciseShrinking=false`, AGP 8).
+  The shrinker kept its name with a placeholder file: the status bar showed a
+  dot, or could not load the icon and dropped the notification; it crashed the
+  app for the "connected" one on Android 11+, and for any before Android 9.
 
 ## 0.1.0 - 2026-12-01
 
