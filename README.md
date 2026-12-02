@@ -777,7 +777,7 @@ create trigger chat_message_signal after insert on public.chat_messages
   the app for each conversation, which the launcher also shows on a long
   press and which stays after sign-out. A conversation shows no `image` or
   progress bar. The inbox sets neither: add them in your function, such as
-  `'sender', m.sender_name, 'conversationTitle', c.group_name`.
+  `'sender', c.last_sender_name, 'conversationTitle', c.group_name`.
 - It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
   the snapshot fails every time for that user. Check it with `explain analyze`
   for your busiest user and index what it filters by.
