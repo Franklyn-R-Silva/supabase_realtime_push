@@ -644,8 +644,9 @@ create trigger chat_message_signal after insert on public.chat_messages
   [Security](#security) for when Android applies each. The inbox sets
   neither.
 - Return at most about 20 notifications (the `limit 20` above): Android keeps
-  at most 50 per app and drops the rest without an error. The device keeps the
-  first 50, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
+  at most 50 per app, summaries and the "connected" notification included, and
+  drops the rest without an error. The device shows at most 47, fewer with
+  groups, reads at most 1 MB and drops an entry whose `data` is over 4 KB.
 - `more` (optional) is how many you left out. The device shows it as one
   quiet "+15 more" at the bottom of the shade, without the badge number,
   which opens the app; 0 or missing removes it. The inbox sets it to the
@@ -827,7 +828,9 @@ await SupabaseRealtimePush.start(
   out from chat in a loud warehouse. `sound` names a file in your app's
   `android/app/src/main/res/raw`, without its extension: `'new_task'` for
   `new_task.ogg`. A name with no such file gets the phone's default sound,
-  and the device logs it. `vibration` is in milliseconds: off, on, off, on and
+  and the device logs it; one that cannot be a file name there (with an
+  extension, a folder or capitals) makes `start` throw an `ArgumentError`.
+  `vibration` is in milliseconds: off, on, off, on and
   so on; one with a negative value, or no "on" value (2nd, 4th…) above 0,
   makes `start` throw an `ArgumentError`. If your release build shrinks
   resources, keep that file (`tools:keep="@raw/new_task"` in

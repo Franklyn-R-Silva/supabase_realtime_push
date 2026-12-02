@@ -9,6 +9,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
@@ -27,9 +28,12 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.ByteArrayOutputStream
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -580,6 +584,22 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aSmallIconThatShrinkingLeftOutFallsBackToTheAppIcon() {
+        val shade = Shade(context)
+        fun id(name: String) = context.resources.getIdentifier(name, "drawable", context.packageName)
+        fun icon(name: String) = shade.connectedNotification(config.copy(smallIcon = name)).smallIcon?.resId ?: 0
+
+        assertEquals(id("ic_push"), icon("ic_push"))
+        // A release build that shrinks resources without precise shrinking keeps the name of an icon nobody kept, and
+        // puts its 1x1 PNG (shrunk_picture.png) or its <x/> (shrunk_vector.xml) in the file.
+        assertNotEquals(0, id("shrunk_picture"))
+        assertNotEquals(0, id("shrunk_vector"))
+        for (name in listOf("no_such_icon", "shrunk_picture", "shrunk_vector")) {
+            assertEquals(context.applicationInfo.icon, icon(name), name)
+        }
+    }
+
+    @Test
     @org.robolectric.annotation.Config(qualifiers = "pt")
     fun withoutNamesTheChannelsAndTheConnectedNotificationUseTheStringsInThePhonesLanguage() {
         val unnamed = config.copy(channelName = null, connectedTitle = null, connectedText = null)
@@ -627,6 +647,113 @@ internal class ShadeTest {
 
         assertEquals(0, shown().getValue("chat").number)
         assertEquals(4, shown().getValue("offer").number)
+    }
+
+    private fun replyIntent(id: String) = shadowOf(shown().getValue(id).actions.single { it.remoteInputs != null }.actionIntent).savedIntent
+
+    @Test
+    fun aFailedReplyOverANewerRevisionLetsTheNextSnapshotPutItBack() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        val replied = repliedTo(replyIntent("chat"))!!
+        // While the reply was in flight, a snapshot posted revision 2: the server took the reply, say, and its answer was lost.
+        val newer = chat.copy(revision = 2, body = "See you")
+        shade.apply(Snapshot(null, listOf(newer)), config)
+
+        shade.replyFailed(replied, "on my way", config)
+        assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+
+        shade.apply(Snapshot(null, listOf(newer)), config)
+        val back = shown().getValue("chat")
+        assertEquals(2, back.extras.getLong(Shade.EXTRA_REVISION))
+        assertEquals("See you", back.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        // Quietly: revision 2 rang already.
+        assertTrue((back.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+    }
+
+    @Test
+    fun aFailedReplyKeepsTheLargeIconTheCacheNoLongerHas() {
+        val url = "https://x/ana.png"
+        val chat = n("chat", largeIcon = url).copy(reply = true)
+        LargeIcons.prefetch(client(200, png(256, 256)), listOf(chat), 256)
+        val shade = Shade(context)
+        shade.apply(chat)
+        // As in the new process a reply often runs in: 24 other icons fill the 6 MB cache.
+        LargeIcons.prefetch(client(200, png(256, 256)), (1..24).map { n("$it", largeIcon = "https://x/other-$it.png") }, 256)
+        assertNull(LargeIcons.get(url))
+
+        shade.replyFailed(repliedTo(replyIntent("chat"))!!, "on my way", config)
+
+        assertNotNull(shown().getValue("chat").getLargeIcon())
+    }
+
+    /**
+     * Sends [intent] to [ReplyReceiver] while a snapshot that lists [listed] holds the shade, as 50 new entries
+     * 250 ms apart do for over 12 s, then lets the snapshot and the receiver finish: whether its broadcast ended within 8 s.
+     */
+    private fun endedWithin8SecondsWhileTheShadeWasHeld(intent: Intent, listed: SnapshotNotification): Boolean {
+        val posting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val slow = object : Shade(context) {
+            override fun openApp(n: SnapshotNotification?): PendingIntent? {
+                if (n?.id == "new") {
+                    posting.countDown()
+                    release.await()
+                }
+                return super.openApp(n)
+            }
+        }
+        val snapshot = thread { slow.apply(Snapshot(null, listOf(n("new"), listed)), config) }
+        posting.await()
+
+        val ended = try {
+            context.sendBroadcast(intent)
+            val looper = shadowOf(Looper.getMainLooper())
+            looper.idle()
+            val receiver = shadowOf(RuntimeEnvironment.getApplication()).registeredReceivers.single { it.broadcastReceiver is ReplyReceiver }.broadcastReceiver
+            val broadcast = shadowOf(shadowOf(receiver).originalPendingResult).future
+            assertFalse(broadcast.isDone)
+            looper.idleFor(Duration.ofSeconds(8))
+            broadcast.isDone
+        } finally {
+            // Held, the shade would block every test after this one.
+            release.countDown()
+        }
+        snapshot.join()
+        Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" }.forEach { it.join(5_000) }
+        return ended
+    }
+
+    @Test
+    fun aReplyHeldUpByASnapshotEndsItsBroadcastWithin8SecondsAndStillPostsNotSent() {
+        // A closed port: the reply fails at once, nothing leaves the machine.
+        store.config = config.copy(supabaseUrl = "http://127.0.0.1:9")
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        Shade(context).apply(Snapshot(null, listOf(chat)), config)
+        val typed = Intent(replyIntent("chat")).also {
+            RemoteInput.addResultsToIntent(
+                arrayOf(RemoteInput.Builder(Shade.KEY_REPLY_TEXT).build()),
+                it,
+                Bundle().apply { putCharSequence(Shade.KEY_REPLY_TEXT, "on my way") },
+            )
+        }
+
+        // Android's limit for the shade's Reply, a foreground broadcast, is 10 s.
+        assertTrue(endedWithin8SecondsWhileTheShadeWasHeld(typed, chat))
+        assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    }
+
+    @Test
+    fun aButtonHeldUpByASnapshotKeepsItsBroadcastUntilItsWorkIsDone() {
+        store.config = config.copy(supabaseUrl = "http://127.0.0.1:9")
+        val leave = SnapshotNotification("leave", 1, "Leave", null, false, null, actions = listOf(SnapshotAction("approve", "Approve")))
+        Shade(context).apply(Snapshot(null, listOf(leave)), config)
+        val approve = shadowOf(shown().getValue("leave").actions.single().actionIntent).savedIntent
+
+        // A button's intent is immutable, so its broadcast is a background one, with 60 s: ended early, a cached process could be frozen before the repost.
+        assertFalse(endedWithin8SecondsWhileTheShadeWasHeld(approve, leave))
+        assertEquals("Not sent", shown().getValue("leave").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
     }
 
     @Test
