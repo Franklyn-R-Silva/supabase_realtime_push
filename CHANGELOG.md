@@ -10,10 +10,9 @@
   so those devices work again without a new `start`.
 - A `supabaseUrl` Android cannot parse, such as `https://x.supabase.co:70000`,
   makes `start` throw a `PlatformException` with code `bad_arguments`; it was
-  saved and crashed the app on every launch and boot. One saved by an older
-  version no longer crashes: the connection fails with
-  `socket failed: IllegalArgumentException` until `start` runs again with a
-  valid URL.
+  saved and crashed the app on every launch and boot. A device where an older
+  version saved one no longer crashes: it stops and reports `rejected`, so
+  the app registers it and calls `start` again.
 - A channel's own sound and vibration:
   `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
   plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,

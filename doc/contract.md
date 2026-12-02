@@ -280,7 +280,9 @@ notification shown.
   The service reads the snapshot on every watch too, also while the socket is
   up (it then checks the socket with a heartbeat as well): Realtime can drop a
   broadcast without closing the socket, and nothing else would bring it back.
-  A `rejected` answer ends the watchdog.
+  A `rejected` answer ends the watchdog. So does a saved `supabaseUrl` OkHttp
+  cannot parse (saved by 0.1.0, before `start` checked it): the service stops
+  with status `rejected`, so the app starts it again with the right URL.
 - Not exempt, on Android 12+: when the system kills the process, neither the
   `START_STICKY` restart nor the watchdog may start a foreground service from
   the background, so the service stays down until the app is opened, and the
@@ -309,7 +311,7 @@ MethodChannel `supabase_realtime_push`.
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `lastError` | — | `{reason, at}` or `null`. The latest failure as the service logs it, `at` in milliseconds since the epoch: a snapshot that failed (`snapshot failed: HTTP 404 (PGRST202)`), a socket dropped before it joined (`socket failed HTTP 429: …`, `join refused (error)`, `join unanswered`), or the foreground refused (`foreground not allowed from the background: …`). A drop after a join is not one. `null` again after the next snapshot that works, the watch's included. Only these short reasons: never a key, the secret or notification content |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
-| `status` | — | `"stopped"` (turned off by `stop`, pair kept), `"running"`, `"rejected"` or `"unregistered"`. `"unregistered"` when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
+| `status` | — | `"stopped"` (turned off by `stop`, pair kept), `"running"`, `"rejected"` (also for a saved `supabaseUrl` OkHttp cannot parse, section 5) or `"unregistered"`. `"unregistered"` when this install has no device pair: Auto Backup restores the settings on a reinstall or a new phone, never the pair |
 | `isIgnoringBatteryOptimizations` | — | `bool` |
 | `requestIgnoreBatteryOptimizations` | — | `null`. Opens the direct dialog when the **app's** manifest declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the battery-optimization settings list otherwise. The plugin never declares that permission itself: Google Play allows it only for apps that cannot use FCM, and a merged manifest would put it in every app |
 | `openConnectedNotificationSettings` | — | `null`. Opens the system settings of the `supabase_realtime_push_connection` channel (created first, so the page is never empty); before Android 8, which has no channels, the app's details page |

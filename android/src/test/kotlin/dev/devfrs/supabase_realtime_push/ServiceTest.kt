@@ -238,6 +238,25 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aSavedUrlOkHttpCannotParseStopsTheServiceRejected() {
+        running(foregroundService = false)
+        // Saved by 0.1.0, whose start did not parse it.
+        store.config = store.config!!.copy(supabaseUrl = "https://abc.supabase.co:70000")
+        val threads = { Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push" }.toSet() }
+        val before = threads()
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val looper = shadowOf(((threads() - before).single() as HandlerThread).looper)
+        try {
+            controller.startCommand(0, 1)
+            looper.idleUntil { shadowOf(controller.get()).isStoppedBySelf }
+
+            assertEquals(Store.REJECTED, store.status)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun startRefusesAUrlOkHttpCannotParse() {
         var code: String? = null
         SupabaseRealtimePushPlugin().also { it.context = context }.onMethodCall(
