@@ -661,8 +661,8 @@ whatever pages it controls.
    the notification permission, subscribes the browser and sends the
    subscription to the database with `realtime_push_subscribe`, using the
    device's pair. Call it from a tap: Safari asks for the permission only
-   from a user gesture. Running it on every app start is cheap and keeps the
-   subscription fresh.
+   from a user gesture. Run it on every app start too, unless `status()` is
+   `stopped`: it is cheap, and it sends a subscription the browser replaced.
 
 The service worker shows `title`, `body`, `time`, `largeIcon`, `image`,
 `silent` and `data`, skips an entry past `expiresAt`, and keeps the Android
@@ -680,6 +680,8 @@ Limits on the web:
 - Chrome wants a visible notification for every push. A push that only
   removes one, read on another device, can leave the shade empty, and Chrome
   may then show its own "This site has been updated in the background".
+  Safari goes further: after a few pushes that show nothing it revokes the
+  subscription, and that browser gets nothing until the app's next `start`.
 - Safari on iPhone and iPad supports Web Push only for a web app added to the
   home screen, on iOS 16.4 or later; `isSupported` is false in the browser tab.
 - The device's topic and secret live in IndexedDB, readable by any script on
