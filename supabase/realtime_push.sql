@@ -410,17 +410,20 @@ begin
         select * from live order by id desc limit 20
       )
       select jsonb_build_object(
-        'badge', (select count(*) from unread u
+        'badge', (select count(*)
+                    from (select u.key, u.expires_at, u.send_at,
+                                 -- When the first newer row of its key was due. One pass over the key: a lookup
+                                 -- per row was quadratic on a busy key of rows sent with p_send_at.
+                                 min(greatest(u.created_at, u.send_at))
+                                   over (partition by u.key order by u.id desc
+                                         rows between unbounded preceding and 1 preceding) as replaced_at
+                            from unread u) u
                    where u.key in (select l.key from live l)
                      and (u.expires_at is null or u.expires_at > now())
-                     -- Nor a scheduled row whose key had a newer row due by its send_at: it was
-                     -- never shown. A newer read row hid it already, so unread ones (indexed) suffice.
-                     -- Testing send_at first spares every other row a scan of its key.
-                     and (u.send_at is null
-                          or not exists (select 1 from public.realtime_push_notifications r
-                                          where r.user_id = p_user and r.key = u.key and r.id > u.id
-                                            and r.read_at is null
-                                            and greatest(r.created_at, r.send_at) <= u.send_at))),
+                     -- Nor a scheduled row whose key had a newer row due by its send_at: it was never
+                     -- shown. Unread rows suffice: a newer row not due yet was due after it, and one the
+                     -- hide rule left out hid this row too.
+                     and not coalesce(u.replaced_at <= u.send_at, false)),
         'more', greatest((select count(*) from live) - 20, 0),
         'notifications', coalesce(
           (select jsonb_agg(jsonb_build_object(
@@ -779,9 +782,13 @@ begin
   if tg_op = 'DELETE' then
     execute $q$
       select array(
-        select distinct c.user_id from changed c
-         where (c.send_at is null or c.send_at <= now())
-           and exists (select 1 from public.realtime_push_notifications o
+        select distinct c.user_id
+          -- One lookup per key, from its newest deleted row: the deleted rows stay in the
+          -- index until vacuum, so one per row walked them all again, quadratic on a busy key.
+          from (select d.user_id, d.key, max(d.id) as id from changed d
+                 where d.send_at is null or d.send_at <= now()
+                 group by d.user_id, d.key) c
+         where exists (select 1 from public.realtime_push_notifications o
                         where o.user_id = c.user_id and o.key = c.key and o.id < c.id
                           and o.read_at is null
                           and (o.send_at is null or o.send_at <= now())
