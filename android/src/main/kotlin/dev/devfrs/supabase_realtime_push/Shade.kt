@@ -385,8 +385,7 @@ internal open class Shade(private val context: Context) {
         val declared = n.channel?.takeIf { it in config.channels }
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
         val channel = declared?.let(::channelId) ?: MESSAGES_CHANNEL
-        // One style per notification: a conversation shows no picture.
-        val picture = n.image?.takeIf { n.sender == null }?.let { LargeIcons.image(it) ?: shownPicture(n.id, it) }
+        val picture = n.image?.let { LargeIcons.image(it) ?: shownPicture(n.id, it) }
         // Likewise the icon: a reply's receiver often runs in a new process, whose cache is empty.
         val icon = n.largeIcon?.let { LargeIcons.get(it)?.let(Icon::createWithBitmap) ?: shownIcon(n.id) }
         val builder = NotificationCompat.Builder(context, channel)

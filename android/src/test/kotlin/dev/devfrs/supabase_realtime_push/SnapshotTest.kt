@@ -317,6 +317,20 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun aConversationHasNoImageToDownload() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "chat", "revision": 1, "title": "T", "sender": "Ana", "image": "https://x/photo.png"},
+              {"id": "order", "revision": 1, "title": "T", "sender": "", "image": "https://x/photo.png"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(listOf(null, "https://x/photo.png"), snapshot.notifications.map { it.image })
+    }
+
+    @Test
     fun optionalFieldsHaveDefaults() {
         val snapshot = parseSnapshot("""{"notifications":[{"id":"a","revision":1,"title":"T","body":null,"data":null}]}""")!!
 
