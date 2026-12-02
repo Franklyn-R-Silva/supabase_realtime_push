@@ -20,8 +20,8 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -293,8 +293,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         val c = config ?: return
         val creds = credentials ?: return
         if (stopped) return
-        // No socket can open on it: the read answers rejected and stops the service, instead of a backoff.
-        if (c.supabaseUrl.toHttpUrlOrNull() == null) return requestSnapshot()
+        // No request can carry the URL or key 0.1.0 saved unchecked (port 70000, a BOM before the key): the read
+        // answers rejected and stops the service, where the socket would only fail and back off.
+        if (runCatching { rpcRequest(c, c.snapshotFunction, JSONObject()) }.isFailure) return requestSnapshot()
         socket.connect(Phoenix.websocketUrl(c.supabaseUrl, c.publishableKey), Phoenix.channelTopic(creds.topic), c.publishableKey)
     }
 
