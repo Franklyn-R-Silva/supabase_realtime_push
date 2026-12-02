@@ -165,7 +165,13 @@
   only to the push services of Chrome, Firefox, Safari and Edge; the
   Android path is unchanged. No Reply or buttons on the web yet. Run the
   script again, deploy the function and insert its URL into
-  `realtime_push_web_config` to get it (README "Web").
+  `realtime_push_web_config` to get it (README "Web"). `isSupported` is now
+  true in those browsers: an app that checks it to skip the web now calls
+  `device()`, `realtime_push_register` and `start` there, and `start` throws
+  an `ArgumentError` without `webPushPublicKey`; pass it, or check `kIsWeb`
+  too. If you scheduled 0.1.0's `realtime-push-stale-devices` job, schedule
+  it again from README §5, which replaces it: a browser reads only when
+  pushed, and the old job deletes one that got nothing for 90 days.
 - A tap made before the app's first call to the package waited in Flutter for
   whoever listened to `taps` next, even after `stop(forgetDevice: true)`, and
   a `launchTap()` after other calls returned null. Every call now takes it, so
