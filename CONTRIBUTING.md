@@ -166,6 +166,14 @@ the example app, against a real project, before tagging:
 `fix: …`, `docs: …`. The PR title becomes the squash commit, so it is the one
 that matters.
 
+## How I use AI
+
+- I use Claude Code to draft code, tests and docs.
+- I read and review every diff myself and run the tests before merging. Each PR
+  says where I checked it by hand, or that I didn't.
+- Commits made with AI help keep their `Co-Authored-By: Claude` trailer, so it
+  stays visible in the history.
+
 ## Behaviour that must not regress
 
 - The device never shows a notification the snapshot does not list, and a

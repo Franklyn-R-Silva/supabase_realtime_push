@@ -15,3 +15,10 @@ Closes #
 
 <!-- A test you added, the example app on a device (which Android version, and
      was the app closed?), or "only CI". -->
+
+Manually verified on: <!-- device or browser, OS and Flutter version; or "not run by hand" -->
+
+## Where I found this
+
+<!-- For a bug: the app or screen where you hit it, and a link if it is public.
+     Leave it out otherwise. -->
