@@ -487,6 +487,8 @@ internal open class Shade(private val context: Context) {
                 .setGroupConversation(n.conversationTitle != null)
                 .addMessage(n.body.orEmpty(), time, person),
         )
+        // No Conversations section before Android 11: a shortcut would only list the person in the launcher's menu.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         // A shortcut needs an intent. Without a launch activity, a conversation outside that section.
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
         val shortcut = ShortcutInfoCompat.Builder(context, shortcutId(n.id))

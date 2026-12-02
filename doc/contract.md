@@ -190,7 +190,8 @@ not yet checked on a device:
 
 - Android 11+ wants `MessagingStyle` and a long-lived dynamic or cached
   shortcut that has the person, named by the notification (`setShortcutId`).
-  The device pushes one per `id` before posting it
+  On Android 11+ (before, there is no such section) the device pushes one
+  per `id` before posting it
   (`ShortcutManagerCompat.pushDynamicShortcut`, `setIsConversation`): its id
   is `supabase_realtime_push.conversation.` and the SHA-256 of `id` (Android
   cuts a shortcut id past 1000 characters), its label `conversationTitle` or

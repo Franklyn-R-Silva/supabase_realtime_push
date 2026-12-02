@@ -13,6 +13,7 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.provider.Settings
@@ -505,6 +506,23 @@ internal class ShadeTest {
         // The rest as on any entry.
         assertEquals(listOf("Reply", "Mark as read"), posted.actions.map { it.title.toString() })
         assertEquals(Shade.groupKey("chats"), posted.group)
+    }
+
+    @Test
+    fun beforeAndroid11AConversationPushesNoShortcut() {
+        launcher()
+        val sdk = Build.VERSION.SDK_INT
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.Q)
+        try {
+            Shade(context).apply(n("chat").copy(body = "Hi", sender = "Ana"))
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        }
+
+        val chat = shown().getValue("chat")
+        assertEquals("Ana", chat.conversation()!!.messages.single().person?.name.toString())
+        assertNull(chat.shortcutId)
+        assertTrue(shortcuts().isEmpty())
     }
 
     @Test
