@@ -10,12 +10,33 @@
   over Android's limit of 50 notifications per app, which silently refused
   the last entries, "+N more" and the group summaries. The device shows the
   first entries that fit with those and with the "connected" notification.
+- If you scheduled 0.1.0's trim (`delete ... where read_at < now() -
+  interval '30 days'`, from its README and script header), replace it with
+  the trim in README §5. The old one deletes a read row that hides an older
+  scheduled row of its key, and that reminder comes back a month late, with a
+  signal, so the phone rings. With `pg_cron`:
+  ```sql
+  select cron.unschedule('your-trim-job');  -- its jobname, or its jobid, from cron.job
+  select cron.schedule('realtime-push-trim', '0 4 * * *', $$
+    delete from public.realtime_push_notifications n
+     where (n.read_at < now() - interval '30 days' or n.expires_at < now() - interval '30 days')
+       and not exists (select 1 from public.realtime_push_notifications o
+                        where o.user_id = n.user_id and o.key = n.key
+                          and o.id < n.id and o.read_at is null
+                          and (o.expires_at is null or o.expires_at > now()))
+  $$);
+  ```
+- An index on `realtime_push_notifications (user_id, id desc)` serves the
+  queries by user alone: `realtime_push_send_test`, which scanned the whole
+  table on every call, deleting a user, and an app listing its history. Run
+  the script again to get it.
 - A channel's own sound and vibration:
   `PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400])`
   plays `res/raw/new_task` and vibrates in that pattern, in milliseconds,
   also before Android 8. A sound with no such file gets the default one, and
-  the device logs it; a vibration with a negative value, or no "on" value
-  above 0, throws an `ArgumentError`. Android keeps both once the channel
+  the device logs it; a sound that cannot be a file name in `res/raw`, or a
+  vibration with a negative value or no "on" value above 0, throws an
+  `ArgumentError`. Android keeps both once the channel
   exists, so changing them needs a new channel id. If your release build
   shrinks resources, keep the file (README, "Channels and pictures").
 - Action buttons: a snapshot entry's optional `"actions"`, a list of
@@ -117,6 +138,12 @@
   `start`, `stop`, `setFocus` and the other calls, and lets the test emit
   snapshots, taps and a `launchTap` (README, "In your tests"). The package now
   depends on `flutter_test`, from the Flutter SDK, for it.
+- A `smallIcon` that a release build's resource shrinking left out now falls
+  back to the app icon, as the README says, also with precise shrinking turned
+  off (`android.enableNewResourceShrinker.preciseShrinking=false`, AGP 8).
+  The shrinker kept its name with a placeholder file: the status bar showed a
+  dot, or could not load the icon and dropped the notification; it crashed the
+  app for the "connected" one on Android 11+, and for any before Android 9.
 
 ## 0.1.0 - 2026-12-01
 

@@ -157,8 +157,8 @@ begin
   assert (select count(*) from pg_constraint
            where conrelid = 'public.realtime_push_devices'::regclass and contype = 'f') = 2,
          'two foreign keys on devices, to the user and to the session';
-  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 4,
-         'four indexes on notifications';
+  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 5,
+         'five indexes on notifications';
   assert not exists (select 1 from pg_proc
                       where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%'
                         and prosecdef and not ('search_path=""' = any (coalesce(proconfig, '{}')))),
@@ -841,6 +841,25 @@ begin
   assert (v ->> 'badge')::int = 3, format('a scheduled row that was shown still counts, got %s', v);
 end
 $$;
+
+\echo '== a key with 8,000 unread rows and as many read ones between them stays fast'
+-- Both rules above used to scan the key for every row, scheduled or not,
+-- which passed anon's 3 s statement_timeout. Interleaved, so no plan skips that.
+delete from public.realtime_push_notifications;
+insert into public.realtime_push_notifications (user_id, key, title, read_at)
+select md5('alice')::uuid, 'chat:1', 'm', case when g % 2 = 1 then now() end
+  from generate_series(1, 16000) g;
+analyze public.realtime_push_notifications;
+begin;
+set local statement_timeout = '500ms';
+do $$
+declare
+  v jsonb := public.realtime_push_snapshot_for(md5('alice')::uuid);
+begin
+  assert (v ->> 'badge')::int = 8000, format('every unread row counts, got %s', v ->> 'badge');
+end
+$$;
+commit;
 
 \echo '== mark_read clears a key, for its owner only, with one signal'
 do $$

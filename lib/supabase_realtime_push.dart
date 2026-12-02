@@ -195,8 +195,10 @@ class PushChannel {
 
   /// A sound file in the app's `res/raw`, by name without its extension:
   /// `'new_task'` for `res/raw/new_task.ogg`. The phone's default sound when
-  /// null, or when the app has no such file. Android keeps it once the
-  /// channel exists, like [importance].
+  /// null, or when the app has no such file. A name that cannot be one (with
+  /// an extension, a folder or capitals) makes [SupabaseRealtimePush.start]
+  /// throw an [ArgumentError]. Android keeps it once the channel exists, like
+  /// [importance].
   final String? sound;
 
   /// How it vibrates, in milliseconds: off, on, off, on and so on, such as
@@ -418,7 +420,18 @@ abstract final class SupabaseRealtimePush {
       names[key] = name;
       if (value is! PushChannel) continue;
       importance[key] = value.importance.name;
-      if (value.sound case final file?) sound[key] = file;
+      if (value.sound case final file?) {
+        // Android keeps a channel's sound: one it cannot find would stay the
+        // default even after the name is fixed.
+        if (!RegExp(r'^[a-z0-9_]+$').hasMatch(file)) {
+          throw ArgumentError.value(
+            channels,
+            'channels',
+            'a sound is a file name in res/raw without its extension',
+          );
+        }
+        sound[key] = file;
+      }
       if (value.vibration case final pattern?) {
         // Android waits for the 1st, 3rd… value and vibrates for the 2nd,
         // 4th…: [500] would never vibrate.

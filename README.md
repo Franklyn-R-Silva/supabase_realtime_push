@@ -825,7 +825,9 @@ await SupabaseRealtimePush.start(
   out from chat in a loud warehouse. `sound` names a file in your app's
   `android/app/src/main/res/raw`, without its extension: `'new_task'` for
   `new_task.ogg`. A name with no such file gets the phone's default sound,
-  and the device logs it. `vibration` is in milliseconds: off, on, off, on and
+  and the device logs it; one that cannot be a file name there (with an
+  extension, a folder or capitals) makes `start` throw an `ArgumentError`.
+  `vibration` is in milliseconds: off, on, off, on and
   so on; one with a negative value, or no "on" value (2nd, 4th…) above 0,
   makes `start` throw an `ArgumentError`. If your release build shrinks
   resources, keep that file (`tools:keep="@raw/new_task"` in
