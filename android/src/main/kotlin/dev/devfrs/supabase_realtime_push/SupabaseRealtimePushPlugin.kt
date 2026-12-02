@@ -50,13 +50,14 @@ class SupabaseRealtimePushPlugin :
         )
     }
 
-    // internal: TapTest attaches to an activity without a Flutter engine.
+    // internal: TapTest attaches to an activity without a Flutter engine, and sets a channel without one.
     internal lateinit var context: Context
-    private var channel: MethodChannel? = null
+    internal var channel: MethodChannel? = null
     private var binding: ActivityPluginBinding? = null
     private var launchTap: Map<String, String?>? = null
     private var tapFromIntent: Map<String, String?>? = null
-    private var pendingPermission: Result? = null
+    /** Every call waiting for the permission dialog: one dialog answers them all. */
+    private val pendingPermission = mutableListOf<Result>()
 
     // On the main thread; null once the engine is gone.
     private val toDart: (Map<String, Any?>) -> Unit = { channel?.invokeMethod("snapshot", it) }
@@ -102,8 +103,7 @@ class SupabaseRealtimePushPlugin :
         binding?.removeRequestPermissionsResultListener(this)
         binding?.removeOnSaveStateListener(this)
         binding = null
-        pendingPermission?.success(false)
-        pendingPermission = null
+        answerPermission(false)
     }
 
     override fun onSaveInstanceState(bundle: Bundle) = bundle.putBoolean(SAVED, true)
@@ -230,7 +230,11 @@ class SupabaseRealtimePushPlugin :
         Shade(context).clear()
         LastSnapshot.clear()
         store.clearMemory()
-        if (forgetDevice) store.forgetDevice()
+        if (forgetDevice) {
+            store.forgetDevice()
+            // The previous user's: the next user's launchTap must not return it.
+            launchTap = null
+        }
     }
 
     /**
@@ -288,16 +292,21 @@ class SupabaseRealtimePushPlugin :
         val permission = Manifest.permission.POST_NOTIFICATIONS
         if (ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED) return result.success(true)
         val activity = binding?.activity ?: return result.success(false)
-        if (pendingPermission != null) return result.error("busy", "a permission request is already showing", null)
-        pendingPermission = result
-        ActivityCompat.requestPermissions(activity, arrayOf(permission), PERMISSION_REQUEST)
+        pendingPermission += result
+        // A second call while the dialog shows (a double tap) waits for the same answer.
+        if (pendingPermission.size == 1) ActivityCompat.requestPermissions(activity, arrayOf(permission), PERMISSION_REQUEST)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray): Boolean {
         if (requestCode != PERMISSION_REQUEST) return false
-        pendingPermission?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-        pendingPermission = null
+        answerPermission(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         return true
+    }
+
+    private fun answerPermission(granted: Boolean) {
+        val waiting = pendingPermission.toList()
+        pendingPermission.clear()
+        waiting.forEach { it.success(granted) }
     }
 
     override fun onNewIntent(intent: Intent): Boolean {
@@ -307,20 +316,22 @@ class SupabaseRealtimePushPlugin :
             launchTap = tap
             return true
         }
-        // Dart sets its handler only once the app uses the API; until then the tap waits for launchTap.
+        // Dart refuses it while nothing listens to taps (an error). Until Dart sets its handler, on the app's first call
+        // to the package, Flutter holds the latest message and drops an older one (notImplemented). Either way it waits for launchTap.
+        val pair = Store(context).credentials()
+        val keep = {
+            // Held until the app's first call was stop(forgetDevice: true), or made as it ran (no pair), it is the previous user's tap.
+            if (pair != null && Store(context).credentials() == pair) launchTap = tap
+        }
         channel.invokeMethod(
             "tap",
             tap,
             object : Result {
                 override fun success(result: Any?) = Unit
 
-                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                    launchTap = tap
-                }
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) = keep()
 
-                override fun notImplemented() {
-                    launchTap = tap
-                }
+                override fun notImplemented() = keep()
             },
         )
         return true

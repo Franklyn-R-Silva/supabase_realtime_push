@@ -321,22 +321,29 @@ MethodChannel `supabase_realtime_push`.
 | `isIgnoringBatteryOptimizations` | — | `bool` |
 | `requestIgnoreBatteryOptimizations` | — | `null`. Opens the direct dialog when the **app's** manifest declares `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, the battery-optimization settings list otherwise. The plugin never declares that permission itself: Google Play allows it only for apps that cannot use FCM, and a merged manifest would put it in every app |
 | `openConnectedNotificationSettings` | — | `null`. Opens the system settings of the `supabase_realtime_push_connection` channel (created first, so the page is never empty); before Android 8, which has no channels, the app's details page |
-| `requestNotificationPermission` | — | `bool` (Android 13+ runtime permission; `true` below 13) |
+| `requestNotificationPermission` | — | `bool` (Android 13+ runtime permission; `true` below 13). A call while the dialog shows gets that dialog's answer |
 | `areNotificationsEnabled` | — | `bool`, never prompts. `false` when the app's notifications are off (on Android 13+ also while the permission is not granted) or, on Android 8+, the `supabase_realtime_push_messages` channel is blocked (`IMPORTANCE_NONE`). The status does not change: the service keeps running |
 | `openNotificationSettings` | — | `null`. Opens the app's notification settings (`ACTION_APP_NOTIFICATION_SETTINGS`); before Android 8, the app's details page |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 | `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
 
+Dart sets its handler on the app's first call to the package, or first use of
+`taps` or `snapshots`. Until then Flutter holds the latest message from Android
+on the channel and hands it over when the handler is set; an older one is
+dropped, which Android sees as `notImplemented`.
+
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps
 a notification while the app is running. Dart answers with an error while
-nothing listens to `taps` (and `notImplemented` before it sets its handler);
-Android then keeps the tap, and the next `launchTap` returns it.
+nothing listens to `taps`. For that error or `notImplemented`, Android keeps
+the tap, and the next `launchTap` returns it. `stop` with `forgetDevice`
+forgets that tap, and one Dart refuses after it: the previous user's.
 
 Android → Dart: `snapshot` with the map `lastSnapshot` returns, after each
 snapshot the service applies to the shade, on the main thread, to every
 attached Flutter engine. None while no engine is attached, for a snapshot that
-failed, or once `stop` set the status. The service runs in the app's process:
-no second Realtime connection.
+failed, or once `stop` set the status. One that reaches Dart while nothing
+listens to `snapshots` is dropped. The service runs in the app's process: no
+second Realtime connection.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 

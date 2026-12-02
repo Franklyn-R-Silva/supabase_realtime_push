@@ -39,6 +39,29 @@ void main() {
     );
   }
 
+  // First in the file: the package sets its handler once, on the app's first
+  // call to it, and Flutter holds a message from Android until then.
+  test(
+    'a snapshot held before stop(forgetDevice: true) reaches no later listener',
+    () async {
+      ServicesBinding.instance.channelBuffers.push(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          const MethodCall('snapshot', {'badge': 4, 'notifications': []}),
+        ),
+        (_) {},
+      );
+
+      await SupabaseRealtimePush.stop(forgetDevice: true); // sign-out
+      final seen = <PushSnapshot>[];
+      final subscription = SupabaseRealtimePush.snapshots.listen(seen.add);
+      await pumpEventQueue();
+      await subscription.cancel();
+
+      expect(seen, isEmpty);
+    },
+  );
+
   group('device', () {
     test('returns the credentials the platform created', () async {
       reply = (_) => {'topic': 't' * 43, 'secret': 's' * 43};
