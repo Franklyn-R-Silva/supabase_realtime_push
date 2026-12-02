@@ -152,6 +152,8 @@ Response:
 | `notifications[].group` | string, optional | Entries with the same `group` are bundled in the shade (`setGroup`), apart from other groups and from entries without one. Each group with two or more entries shown gets one summary, which Android 7+ needs to show a bundle. Like "+N more", it is apart from section 4: its own notification id with the group as its tag, never an entry. It has no text and no `badge`, never alerts (`GROUP_ALERT_CHILDREN`), and is on the "+N more" channel, which shows no launcher badge. Its tap opens the app without a `{id, data}` for Dart. Swiping it swipes the whole group, and Android sends each entry's delete intent, so each counts as swiped (from Android's source, not yet checked on a device). Cancelling a summary cancels its entries too, so it stays while one entry is left, which Android then shows on its own |
 | `notifications[].progress` | object, optional | A progress bar (`setProgress`): `{"value": 3, "max": 5}`, whole numbers with 0 <= `value` <= `max` and 0 < `max` <= 2147483647, or `{"indeterminate": true}` for one with no end known, whatever else it holds. Anything else (`3.0`, a string, `value` past `max`) is ignored: no bar. A changed one is a quiet update unless `revision` grows, so the bar can follow a status without ringing at each step. Never in a `"redacted"` notification's public version: how far along something is says something about it |
 | `notifications[].ongoing` | bool, optional (false) | Posted with `setOngoing(true)`, for something still happening (an order on its way). Before Android 14 the user cannot swipe it away; from Android 14 they can swipe most, and that counts as a swipe (section 4). Otherwise it is an entry like any other: it leaves when the snapshot stops listing it, on a tap, "Mark as read", `setFocus` or `expiresAt`, and groups treat it the same |
+| `notifications[].sender` | string, optional | A person's name, such as "Ana": the entry is a conversation, posted as chat apps post theirs (`MessagingStyle`), with `body` as that person's latest message and `largeIcon` as their picture. Only the latest message shows: a snapshot is a state, not a log. On Android 11+ it goes in the shade's Conversations section (see below). Android draws one style per notification, so a conversation shows no `image` and no `progress` bar; everything else (Reply, "Mark as read", `actions`, `group`, `lockScreen`, `expiresAt`, `channel`, `badge`) works as on any entry. An empty one is ignored. Without it, nothing changes |
+| `notifications[].conversationTitle` | string, optional | With `sender`, the name of a group conversation, such as "Team" (`setConversationTitle` and `setGroupConversation(true)`). Ignored without `sender`, and when empty |
 | `notifications[].data` | object, optional | Handed back to Dart when the user taps |
 
 Unknown fields are ignored, so the server can add fields without breaking old
@@ -180,6 +182,35 @@ device:
   content, and keeps Android's default. A group's summary shows no text at
   all, so it has nothing to redact: each entry under it follows its own
   `lockScreen`.
+
+How a conversation (`sender`) reaches the Conversations section, from
+Android's documentation ("People and conversations") and its source
+(`NotificationRecord.isConversation`, `ShortcutHelper.isConversationShortcut`),
+not yet checked on a device:
+
+- Android 11+ wants `MessagingStyle` and a long-lived dynamic or cached
+  shortcut that has the person, named by the notification (`setShortcutId`).
+  The device pushes one per `id` before posting it
+  (`ShortcutManagerCompat.pushDynamicShortcut`, `setIsConversation`): its id
+  is `supabase_realtime_push.conversation.` and the SHA-256 of `id` (Android
+  cuts a shortcut id past 1000 characters), its label `conversationTitle` or
+  `sender`, and it opens the app's launch activity. The notification takes it
+  with `setShortcutInfo`, which gives both a `LocusId` of the shortcut's id,
+  as Android recommends for ranking conversations. No sharing categories:
+  Android does not check them.
+- Past the app's limit of dynamic shortcuts (15 by default), pushing one
+  drops the lowest-ranked, the app's own included: they share the launcher's
+  long-press menu. The device never removes one: Android caches a shortcut a
+  conversation used, and removing it would undo what the user set for that
+  conversation. They stay after `stop`, sign-out included.
+- In a conversation Android shows `sender` (or `conversationTitle`) where
+  other notifications show `title`, which stays required.
+- A failed reply's "Not sent" repost shows the text as the user's own
+  message, under the string resource `supabase_realtime_push_you` ("You"),
+  translated and overridden like Reply's (section 9).
+- When the user changes one conversation's settings, Android makes it a
+  channel of its own under the entry's channel. It is deleted with that
+  channel, when `start` no longer lists it.
 
 Limits, so that one oversized snapshot cannot hold the shade for minutes or
 fill the app's memory:
@@ -235,7 +266,7 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
-Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, image, time, lockScreen, publicTitle, expiresAt, group, progress, ongoing, actions, data or badge) or
+Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, image, time, lockScreen, publicTitle, expiresAt, group, progress, ongoing, actions, sender, conversationTitle, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
 every snapshot loses changes; for the same reason posts go out at least 250 ms

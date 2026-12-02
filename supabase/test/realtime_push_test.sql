@@ -1640,7 +1640,7 @@ begin
             "time": 1, "expiresAt": 2, "lockScreen": "redacted",
             "publicTitle": "New message", "group": "g", "progress": {"value": 3, "max": 5},
             "ongoing": true, "data": {"route": "/"},
-            "actions": [{"id": "approve", "title": "Approve"}]}',
+            "actions": [{"id": "approve", "title": "Approve"}], "sender": "Ana", "conversationTitle": "Team"}',
     '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden",
       "progress": {"indeterminate": true}, "data": null}'), '{}');
 

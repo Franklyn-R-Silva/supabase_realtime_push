@@ -298,6 +298,25 @@ internal class SnapshotTest {
     }
 
     @Test
+    fun readsOnlyANonEmptyStringSenderAndConversationTitle() {
+        val snapshot = parseSnapshot(
+            """
+            {"notifications": [
+              {"id": "group", "revision": 1, "title": "Team", "sender": "Ana", "conversationTitle": "Team"},
+              {"id": "empty", "revision": 1, "title": "T", "sender": "", "conversationTitle": ""},
+              {"id": "other", "revision": 1, "title": "T", "sender": 7, "conversationTitle": true},
+              {"id": "missing", "revision": 1, "title": "T"}
+            ]}
+            """,
+        )!!
+
+        assertEquals(
+            listOf("Ana" to "Team", null to null, null to null, null to null),
+            snapshot.notifications.map { it.sender to it.conversationTitle },
+        )
+    }
+
+    @Test
     fun optionalFieldsHaveDefaults() {
         val snapshot = parseSnapshot("""{"notifications":[{"id":"a","revision":1,"title":"T","body":null,"data":null}]}""")!!
 

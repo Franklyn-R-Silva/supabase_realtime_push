@@ -4,8 +4,13 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.LocusId
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
@@ -26,6 +31,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayOutputStream
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -282,7 +288,7 @@ internal class ShadeTest {
             largeIcon = "https://example.com/ana.png", time = 1_700_000_000_000, markRead = true,
             lockScreen = "redacted", publicTitle = "New message", expiresAt = System.currentTimeMillis() + 3_600_000,
             image = "https://example.com/map.png", group = "chats", progress = Progress(3, 5), ongoing = true,
-            actions = listOf(SnapshotAction("approve", "Approve")),
+            actions = listOf(SnapshotAction("approve", "Approve")), sender = "Ana", conversationTitle = "Team",
         )
         // apply leaves out an icon or an image that is not downloaded yet.
         LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)
@@ -299,6 +305,7 @@ internal class ShadeTest {
 
         shade.replyFailed(replied, "on my way", config)
         assertTrue(shown().getValue("chat").timeoutAfter > 0)
+        assertEquals("Team", shown().getValue("chat").conversation()?.conversationTitle.toString())
     }
 
     @Test
@@ -460,6 +467,91 @@ internal class ShadeTest {
         assertTrue(summaries().isEmpty())
     }
 
+    /** A launch activity, which a conversation's shortcut opens: the test app has none. */
+    private fun launcher() {
+        val activity = ComponentName(context, "dev.devfrs.Launcher")
+        shadowOf(context.packageManager).addActivityIfNotPresent(activity)
+        shadowOf(context.packageManager).addIntentFilterForActivity(activity, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+    }
+
+    private fun Notification.conversation() = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(this)
+
+    private fun shortcuts(): List<ShortcutInfo> = context.getSystemService(ShortcutManager::class.java).dynamicShortcuts
+
+    @Test
+    fun aSenderPostsAConversationWithItsPictureAndALongLivedShortcut() {
+        launcher()
+        val url = "https://x/ana.png"
+        val chat = n("chat:42", largeIcon = url).copy(body = "See you at 3", sender = "Ana", reply = true, markRead = true, group = "chats")
+        LargeIcons.prefetch(client(200, png(64, 64)), listOf(chat), 256)
+        Shade(context).apply(chat)
+
+        val posted = shown().getValue("chat:42")
+        val message = posted.conversation()!!.messages.single()
+        assertEquals("See you at 3", message.text.toString())
+        assertEquals("Ana", message.person?.name.toString())
+        assertNotNull(message.person?.icon)
+        assertFalse(posted.conversation()!!.isGroupConversation)
+        // What Android 11+ needs for its Conversations section: a long-lived shortcut with the person, named by the notification.
+        val shortcut = shortcuts().single()
+        assertEquals(Shade.shortcutId("chat:42"), shortcut.id)
+        assertEquals(shortcut.id, posted.shortcutId)
+        assertEquals(LocusId(shortcut.id), shortcut.locusId)
+        assertEquals(shortcut.locusId, posted.locusId)
+        assertTrue(ReflectionHelpers.callInstanceMethod<Boolean>(shortcut, "isLongLived"))
+        assertEquals(listOf("Ana"), ReflectionHelpers.callInstanceMethod<Array<android.app.Person>>(shortcut, "getPersons").map { it.name.toString() })
+        assertEquals("Ana", shortcut.shortLabel.toString())
+        assertEquals(context.packageManager.getLaunchIntentForPackage(context.packageName)!!.component, shortcut.intent?.component)
+        // The rest as on any entry.
+        assertEquals(listOf("Reply", "Mark as read"), posted.actions.map { it.title.toString() })
+        assertEquals(Shade.groupKey("chats"), posted.group)
+    }
+
+    @Test
+    fun aConversationTitleMakesAGroupConversation() {
+        launcher()
+        Shade(context).apply(n("team").copy(body = "Standup at 10", sender = "Ana", conversationTitle = "Team"))
+
+        val style = shown().getValue("team").conversation()!!
+        assertTrue(style.isGroupConversation)
+        assertEquals("Team", style.conversationTitle.toString())
+        assertEquals("Ana", style.messages.single().person?.name.toString())
+        assertEquals("Team", shortcuts().single().shortLabel.toString())
+    }
+
+    @Test
+    fun withoutASenderAnEntryKeepsItsStyleAndPushesNoShortcut() {
+        launcher()
+        Shade(context).apply(n("a").copy(body = "Your order shipped"))
+
+        val a = shown().getValue("a")
+        assertEquals(Notification.BigTextStyle::class.java.name, a.template())
+        assertNull(a.shortcutId)
+        assertTrue(shortcuts().isEmpty())
+    }
+
+    @Test
+    fun aNewMessageAtTheSameRevisionIsAQuietUpdate() {
+        val chat = n("chat").copy(body = "Hi", sender = "Ana")
+        val shade = Shade(context)
+        shade.apply(chat)
+        shade.apply(chat.copy(body = "Are you there?"))
+
+        val updated = shown().getValue("chat")
+        assertEquals("Are you there?", updated.conversation()!!.messages.single().text.toString())
+        assertTrue((updated.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+    }
+
+    @Test
+    fun anIdPastAndroidsShortcutIdLimitStillMatchesItsShortcut() {
+        launcher()
+        // Android cuts a shortcut id past 1000 characters: the notification would then name none.
+        val id = "chat:" + "x".repeat(2000)
+        Shade(context).apply(n(id).copy(sender = "Ana"))
+
+        assertEquals(shortcuts().single().id, shown().getValue(id).shortcutId)
+    }
+
     @Test
     fun showsALargeIconOnceItIsDownloaded() {
         val url = "https://x/shade.png"
@@ -509,14 +601,24 @@ internal class ShadeTest {
     }
 
     @Test
-    fun aChannelDroppedFromStartIsDeleted() {
+    fun aChannelDroppedFromStartIsDeletedAndAConversationsChannelWithIt() {
         val shade = Shade(context)
         shade.createChannels(config)
         assertNotNull(manager.getNotificationChannel(Shade.channelId("offers")))
+        // What Android 11+ makes once the user changes one conversation's settings.
+        val conversation = "${Shade.channelId("offers")} : ${Shade.shortcutId("chat:42")}"
+        manager.createNotificationChannel(
+            NotificationChannel(conversation, "Ana", NotificationManager.IMPORTANCE_HIGH).apply { setConversationId(Shade.channelId("offers"), Shade.shortcutId("chat:42")) },
+        )
+
+        // Still listed: the user's settings for that conversation stay.
+        shade.createChannels(config)
+        assertNotNull(manager.getNotificationChannel(conversation))
 
         shade.createChannels(config.copy(channels = emptyMap()))
 
         assertNull(manager.getNotificationChannel(Shade.channelId("offers")))
+        assertNull(manager.getNotificationChannel(conversation))
         assertNotNull(manager.getNotificationChannel(Shade.MESSAGES_CHANNEL))
     }
 

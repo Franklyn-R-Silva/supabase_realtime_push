@@ -2,6 +2,13 @@
 
 ## 0.2.0 - Unreleased
 
+- A snapshot entry with a `sender` is a conversation, as chat apps post
+  theirs: that person's name, `body` as their latest message and `largeIcon`
+  as their picture, with an optional `conversationTitle` for a group chat. On
+  Android 11+ it goes in the shade's Conversations section, through a
+  shortcut to the app the phone adds for each conversation. Entries without
+  a `sender` look the same as before. Run the script again so that
+  `realtime_push_check` knows the two fields.
 - A `publishableKey` with spaces or a newline around it, as read from a file
   or remote config, is sent trimmed; it failed every snapshot read, and with
   the service not running it crashed the app at each watch. A key with any

@@ -656,6 +656,15 @@ create trigger chat_message_signal after insert on public.chat_messages
   apart from the others: chats in one bundle, orders in another. Two or more
   of a group get one quiet summary without the badge number, which opens the
   app; swiping it swipes the whole group. The inbox sets none.
+- `sender` (optional) makes it a conversation, as chat apps post theirs: the
+  person's name, with `body` as their latest message and `largeIcon` as their
+  picture; `conversationTitle` (optional) names a group chat. On Android 11+
+  it goes in the shade's Conversations section, where the user can make it a
+  priority or give it its own sound. For that the phone adds a shortcut to
+  the app for each conversation, which the launcher also shows on a long
+  press and which stays after sign-out. A conversation shows no `image` or
+  progress bar. The inbox sets neither: add them in your function, such as
+  `'sender', m.sender_name, 'conversationTitle', c.group_name`.
 - It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
   the snapshot fails every time for that user. Check it with `explain analyze`
   for your busiest user and index what it filters by.
@@ -709,8 +718,9 @@ end $$;
   Spanish, French, German and Italian; they follow the phone's language. So
   are the names `start` uses when it gets none:
   `supabase_realtime_push_channel`, `supabase_realtime_push_connected_title`
-  and `supabase_realtime_push_connected_text`. To change them or add another
-  language, define the same names in your app, for example
+  and `supabase_realtime_push_connected_text`, and "You" on the user's own
+  message in a conversation, `supabase_realtime_push_you`. To change them or
+  add another language, define the same names in your app, for example
   `android/app/src/main/res/values-nl/strings.xml`:
 
   ```xml

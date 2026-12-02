@@ -45,6 +45,10 @@ internal data class SnapshotNotification(
     val ongoing: Boolean = false,
     /** Buttons whose id goes to `realtime_push_action`; at most 3, as Android shows no more. */
     val actions: List<SnapshotAction> = emptyList(),
+    /** A person's name: posted as a conversation (`MessagingStyle`), [body] being their latest message and [largeIcon] their picture. */
+    val sender: String? = null,
+    /** With [sender], the name of a group conversation. */
+    val conversationTitle: String? = null,
 )
 
 /** [indeterminate]: a bar with no end known; [value] and [max] are then 0. */
@@ -131,6 +135,9 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         progress = progress(json.opt("progress")),
         ongoing = json.opt("ongoing") as? Boolean ?: false,
         actions = parseActions(json.optJSONArray("actions")),
+        // Not empty: Android refuses a shortcut without a label and a conversation's person without a name.
+        sender = (json.opt("sender") as? String)?.takeIf { it.isNotEmpty() },
+        conversationTitle = (json.opt("conversationTitle") as? String)?.takeIf { it.isNotEmpty() },
     )
 }
 

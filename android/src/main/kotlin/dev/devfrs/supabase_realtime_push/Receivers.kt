@@ -150,6 +150,8 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
         ).takeIf { intent.hasExtra(Shade.EXTRA_PROGRESS_MAX) },
         ongoing = intent.getBooleanExtra(Shade.EXTRA_ONGOING, false),
         actions = parseActions(intent.getStringExtra(Shade.EXTRA_ACTIONS)?.let { JSONArray(it) }),
+        sender = intent.getStringExtra(Shade.EXTRA_SENDER),
+        conversationTitle = intent.getStringExtra(Shade.EXTRA_CONVERSATION_TITLE),
     )
 }
 
