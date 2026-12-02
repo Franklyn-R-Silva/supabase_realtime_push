@@ -24,7 +24,7 @@ only the pricing model.
 
 From this package's own [README](../README.md) and [contract](contract.md):
 
-- **iOS, web or desktop.** iOS does not allow a background socket; use APNs.
+- **iOS or desktop apps.** iOS does not allow a background socket; use APNs.
   On those platforms every call is a no-op
   ([platform support][srp-platforms]).
 - **Every user has Google Play services**, an app on the Play Store for

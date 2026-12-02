@@ -378,6 +378,38 @@ void main() {
       },
     );
 
+    test(
+      'checks a webPushPublicKey, and does not send it to Android',
+      () async {
+        final point = Uint8List(65)..[0] = 4;
+        for (final key in [
+          '',
+          'not base64!',
+          base64Url.encode(point.sublist(1)),
+          base64Url.encode(Uint8List(65)),
+        ]) {
+          await expectLater(
+            SupabaseRealtimePush.start(
+              supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+              publishableKey: 'anon',
+              webPushPublicKey: key,
+            ),
+            throwsArgumentError,
+            reason: key,
+          );
+        }
+        expect(calls, isEmpty);
+
+        await SupabaseRealtimePush.start(
+          supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+          publishableKey: 'anon',
+          // As `npx web-push generate-vapid-keys` prints it: no padding.
+          webPushPublicKey: base64Url.encode(point).replaceAll('=', ''),
+        );
+        expect(calls.single.arguments, isNot(contains('webPushPublicKey')));
+      },
+    );
+
     test('still validates off Android, then does nothing', () async {
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
 

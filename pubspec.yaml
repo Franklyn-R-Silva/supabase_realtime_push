@@ -31,6 +31,9 @@ dependencies:
   # that already has it as a dev dependency, and nothing to its release build.
   flutter_test:
     sdk: flutter
+  # The web side's plugin registration. Part of the SDK, like flutter_test.
+  flutter_web_plugins:
+    sdk: flutter
 
 dev_dependencies:
   flutter_lints: ">=5.0.0 <7.0.0"
@@ -41,3 +44,11 @@ flutter:
       android:
         package: dev.devfrs.supabase_realtime_push
         pluginClass: SupabaseRealtimePushPlugin
+      web:
+        pluginClass: SupabaseRealtimePushWeb
+        fileName: src/web.dart
+  # Served at assets/packages/supabase_realtime_push/web/realtime_push_sw.js,
+  # where the web side registers it: the app copies nothing.
+  assets:
+    - path: web/realtime_push_sw.js
+      platforms: [web]

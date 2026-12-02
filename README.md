@@ -93,6 +93,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
   [register and start](#3-register-and-start-after-sign-in) ·
   [sign out](#4-sign-out) · [send](#5-send-a-notification) ·
   [taps](#6-handle-taps)
+- [Web](#web)
 - [Your own data instead of the inbox](#your-own-data-instead-of-the-inbox)
 - [Reply from the notification](#reply-from-the-notification)
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
@@ -135,7 +136,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 
 | Android | iOS | Web | Desktop |
 |---|---|---|---|
-| ✅ 7.0+ | ❌ iOS does not allow a background socket; use APNs | ❌ | ❌ |
+| ✅ 7.0+ | ❌ iOS does not allow a background socket; use APNs | ✅ through Web Push, in browsers with the Push API ([Web](#web)) | ❌ |
 
 On other platforms every call is a no-op, except `device()`, which throws, so
 you can keep one code path and check `SupabaseRealtimePush.isSupported`.
@@ -186,6 +187,9 @@ It creates, in `public`:
 | `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service (`anon`) | Takes a button tapped on the notification |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action | **Yours to replace** ([buttons](#buttons-from-the-notification)) |
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
+| `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
+| `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
+| `realtime_push_web_gone(p_endpoints)` | the Edge Function (`service_role`) | Clears subscriptions the push service says are gone |
 
 The phone calls its functions through the Data API with
 `Content-Profile: public`, so `public` must be among the exposed schemas
@@ -568,6 +572,8 @@ Delete them on a schedule:
 select cron.schedule('realtime-push-stale-devices', '0 3 * * *', $$
   delete from public.realtime_push_devices
    where seen_at < now() - interval '90 days'
+     -- A browser reads only when woken: it is gone once its subscription is.
+     and (platform <> 'web' or subscription is null)
 $$);
 ```
 
@@ -588,6 +594,113 @@ void open(PushTap tap) {
 SupabaseRealtimePush.taps.listen(open); // app was running
 if (await SupabaseRealtimePush.launchTap() case final tap?) open(tap); // opened the app
 ```
+
+## Web
+
+A browser tab cannot hold the socket, and a closed one runs nothing, so on the
+web there is no Realtime connection at all. Every change arrives through Web
+Push: `realtime_push_signal` hands the endpoints of the user's browsers to an
+Edge Function, which sends each one an **empty** push signed with your
+project's VAPID key. The push wakes a service worker the package ships, which
+reads the snapshot with the device's pair, as the Android service does, and
+makes the browser's notifications match it. No content passes through the
+browser's push service (Google's, Mozilla's or Apple's), and none of them
+needs an account.
+
+The plugin registers that service worker from the package's assets
+(`assets/packages/supabase_realtime_push/web/realtime_push_sw.js`): there is
+nothing to copy into `web/`. Its scope is that folder, and push needs no
+more: the push service wakes the worker of the registration that subscribed,
+whatever pages it controls.
+
+1. Make a VAPID key pair once:
+
+   ```sh
+   npx web-push generate-vapid-keys
+   ```
+
+2. Deploy the function, from your Supabase project's folder:
+
+   ```sh
+   mkdir -p supabase/functions/realtime-push-web
+   curl -o supabase/functions/realtime-push-web/index.ts \
+     https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.2.0/supabase/functions/realtime-push-web/index.ts
+   secret=$(openssl rand -hex 32); echo "$secret"
+   supabase secrets set REALTIME_PUSH_SECRET="$secret" VAPID_SUBJECT=mailto:you@example.com \
+     VAPID_PUBLIC_KEY=<public key> VAPID_PRIVATE_KEY=<private key>
+   supabase functions deploy realtime-push-web --no-verify-jwt
+   ```
+
+   `--no-verify-jwt` because the database calls it with that secret, not a
+   JWT. The push services use `VAPID_SUBJECT` to reach you about your pushes.
+
+3. Turn on `pg_net` (Database → Extensions) and tell the database where the
+   function is:
+
+   ```sql
+   insert into public.realtime_push_web_config (url, secret)
+   values ('https://<ref>.supabase.co/functions/v1/realtime-push-web', '<the secret from step 2>')
+   on conflict (id) do update set url = excluded.url, secret = excluded.secret;
+   ```
+
+   Without that row, or without `pg_net`, web devices are skipped with a
+   warning; Android devices are signalled either way.
+
+4. In the app, the code of [step 3](#3-register-and-start-after-sign-in) with
+   the public key:
+
+   ```dart
+   await SupabaseRealtimePush.start(
+     supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
+     publishableKey: '<publishable or anon key>',
+     webPushPublicKey: '<public key>',
+   );
+   ```
+
+   On the web `device()` registers the device as `web`, and `start` asks for
+   the notification permission, subscribes the browser and sends the
+   subscription to the database with `realtime_push_subscribe`, using the
+   device's pair. Call it from a tap: Safari asks for the permission only
+   from a user gesture. Run it on every app start too, unless `status()` is
+   `stopped`: it is cheap, and it sends a subscription the browser replaced.
+
+The service worker shows `title`, `body`, `time`, `largeIcon`, `image`,
+`silent` and `data`, skips an entry past `expiresAt`, and keeps the Android
+rules: a notification alerts once per `revision`, and one the user closed or
+tapped stays away until its revision grows. A tap focuses an open window of the
+app, or opens one, and reaches `taps` or `launchTap()` with the same `id` and
+`data` as on Android. This version has no Reply, buttons or "Mark as read" on
+the web, nor `group`, `lockScreen`, `progress`, `ongoing`, channels, the
+"+N more" summary or a badge. `lastSnapshot`, `snapshots`, `lastError`,
+`setFocus` and the battery and settings calls answer as off Android (`null`,
+nothing, `false`).
+
+Limits on the web:
+
+- Chrome wants a visible notification for every push. A push that only
+  removes one, read on another device, can leave the shade empty, and Chrome
+  may then show its own "This site has been updated in the background".
+  Safari goes further: after a few pushes that show nothing it revokes the
+  subscription, and that browser gets nothing until the app's next `start`.
+- Safari on iPhone and iPad supports Web Push only for a web app added to the
+  home screen, on iOS 16.4 or later; `isSupported` is false in the browser tab.
+- The device's topic and secret live in IndexedDB, readable by any script on
+  that origin, like a session token in `localStorage`.
+- A notification already shown when it expires stays until the next push:
+  there is no timer to remove it.
+- Only the push services of Chrome, Firefox, Safari and Edge are taken
+  (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+  `web.push.apple.com`, `*.notify.windows.com`): the function posts to the
+  endpoint the browser sends, so any other host would let a signed-in user
+  aim your project's requests at it. A browser on another push service gets
+  `start_failed` (`subscribe failed: HTTP 400`).
+- When the push service answers 404 or 410 (the user blocked notifications,
+  cleared the site's data or the subscription expired), the function clears
+  that subscription. The device stays without one, and `realtime_push_device_health`
+  says `no push subscription`, until the app's next `start`.
+- One signal posts all its users' browser endpoints in one request: an
+  announcement to thousands of browsers at once is one call to the function,
+  which sends them all in parallel.
 
 ## Your own data instead of the inbox
 
