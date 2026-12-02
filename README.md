@@ -1217,7 +1217,6 @@ there is one; never the error's message.
 | `join refused (error)` | Public Realtime channels are turned off in the project |
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
-| `IllegalArgumentException` | The key an older version saved on the device has a character OkHttp refuses in a header: call `start` again with the right one |
 | `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
 | `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
 | Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |

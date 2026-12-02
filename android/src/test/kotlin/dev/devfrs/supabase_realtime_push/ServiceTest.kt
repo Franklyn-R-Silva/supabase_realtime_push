@@ -227,14 +227,14 @@ internal class ServiceTest {
     }
 
     @Test
-    fun aKeyOkHttpCannotSendIsTheLastErrorNotACrash() {
+    fun aSavedKeyOkHttpCannotSendIsRejectedNotACrash() {
         running(foregroundService = false)
-        // OkHttp refuses a newline in a header; one around the key is trimmed when read, so inside it.
-        store.config = store.config!!.copy(publishableKey = "ke\ny")
+        // Saved by 0.1.0: Kotlin's trim keeps a BOM, which OkHttp refuses in a header. Rejected, the app starts again.
+        store.config = store.config!!.copy(publishableKey = "﻿sb_publishable_x")
 
         RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[]}"""))
 
-        assertEquals("snapshot failed: IllegalArgumentException", store.lastError()?.reason)
+        assertEquals(Store.REJECTED, store.status)
     }
 
     @Test
