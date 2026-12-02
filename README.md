@@ -775,7 +775,10 @@ create trigger chat_message_signal after insert on public.chat_messages
   it goes in the shade's Conversations section, where the user can make it a
   priority or give it its own sound. For that the phone adds a shortcut to
   the app for each conversation, which the launcher also shows on a long
-  press and which stays after sign-out. A conversation shows no `image` or
+  press and which stays after sign-out: on a phone people share, the next
+  user sees those names there and in Settings › Conversations, though no
+  message text. Where names are sensitive, leave `sender` out or give a
+  neutral `conversationTitle`. A conversation shows no `image` or
   progress bar. The inbox sets neither: add them in your function, such as
   `'sender', c.last_sender_name, 'conversationTitle', c.group_name`.
 - It runs as `anon`, whose `statement_timeout` is 3 s on Supabase: past that
