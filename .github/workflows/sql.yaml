@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - supabase/**
+      - web/**
       - tool/test_sql.sh
       - .github/workflows/sql.yaml
   pull_request:
     branches: [main]
     paths:
       - supabase/**
+      - web/**
       - tool/test_sql.sh
       - .github/workflows/sql.yaml
   # release.yaml runs it on every version tag, path filter or not.
@@ -37,6 +39,7 @@ jobs:
       - name: Run the SQL tests on Postgres 17
         run: tool/test_sql.sh
 
-      # The function that wakes browsers lives next to the SQL that calls it.
-      - name: Test the Edge Function
-        run: docker run --rm -v "$PWD/supabase/functions:/f:ro" -w /f denoland/deno:2.5.6 test --allow-env realtime-push-web/
+      # The function that wakes browsers lives next to the SQL that calls it,
+      # and the service worker it wakes runs on what both answer.
+      - name: Test the Edge Function and the service worker
+        run: docker run --rm -v "$PWD:/w:ro" -w /w denoland/deno:2.5.6 test --allow-env supabase/functions/ web/

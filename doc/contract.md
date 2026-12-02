@@ -375,6 +375,9 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   made again), sends `PushSubscription.toJSON()` to `realtime_push_subscribe`
   (section 7) with the snapshot's headers, and reads the snapshot, as a join
   does.
+- The worker handles pushes and the page's calls one at a time, in order, so
+  no snapshot lands after a `stop` sent later, nor after a newer one; each
+  request to the database gives up after 10 s.
 - On `push`, and after `start`: `POST` the snapshot as in section 3. An HTTP
   error leaves the notifications as they are; `null` closes them all,
   unsubscribes and sets `rejected`. Otherwise section 4 with these

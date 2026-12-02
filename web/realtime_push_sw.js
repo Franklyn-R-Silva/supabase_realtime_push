@@ -9,6 +9,16 @@
 const STORE = 'kv';
 let opened;
 
+// Pushes and the page's calls run one at a time: a snapshot read before
+// stop(forgetDevice: true) must not show or store anything after it, and an
+// older snapshot must not land after a newer one.
+let queue = Promise.resolve();
+function serial(task) {
+  const run = queue.then(task);
+  queue = run.catch(() => {});
+  return run;
+}
+
 // One get(key), put(value, key) or delete(key) on the store.
 async function idb(method, ...args) {
   opened ??= new Promise((resolve, reject) => {
@@ -42,6 +52,8 @@ function rpc(state, name, params) {
       Accept: 'application/json',
     },
     body: JSON.stringify({ p_topic: state.topic, p_secret: state.secret, ...params }),
+    // Android's 10 s: a read that hangs must not hold up the calls queued behind it.
+    signal: AbortSignal.timeout(10000),
   });
 }
 
@@ -191,14 +203,14 @@ self.addEventListener('message', (event) => {
   const [port] = event.ports;
   if (!port) return;
   event.waitUntil(
-    command(event.data).then(
+    serial(() => command(event.data)).then(
       (value) => port.postMessage({ value }),
       (error) => port.postMessage({ error: String(error?.message ?? error) }),
     ),
   );
 });
 
-self.addEventListener('push', (event) => event.waitUntil(sync()));
+self.addEventListener('push', (event) => event.waitUntil(serial(sync)));
 
 self.addEventListener('notificationclose', (event) => {
   if (event.notification.data) event.waitUntil(dismiss(event.notification.data));

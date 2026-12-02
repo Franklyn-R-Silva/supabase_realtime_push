@@ -24,9 +24,9 @@ flutter test
 ./gradlew :supabase_realtime_push:testDebugUnitTest
 # SQL tests on a throwaway Postgres (needs Docker)
 tool/test_sql.sh
-# Edge Function tests (needs Deno, or Docker as below)
-tar -C supabase/functions -c realtime-push-web | docker run -i --rm denoland/deno:2.5.6 \
-  sh -c 'mkdir /w && tar -x -C /w && deno test --allow-env /w/realtime-push-web/'
+# Edge Function and service worker tests (needs Deno, or Docker as below)
+tar -c supabase/functions web | docker run -i --rm denoland/deno:2.5.6 \
+  sh -c 'mkdir /w && tar -x -C /w && cd /w && deno test --allow-env supabase/functions/ web/'
 ```
 
 CI runs the same checks on every PR.
