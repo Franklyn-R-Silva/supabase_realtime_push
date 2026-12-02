@@ -473,7 +473,7 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   the next snapshot would otherwise put it back. It comes back when its
   revision grows, so a reply handler that bumps the revision without clearing
   the notification makes the user's own reply alert.
-- **Not sent**: anything else, an HTTP error, a timeout (10 s), or `null`
+- **Not sent**: anything else, an HTTP error, a timeout (5 s), or `null`
   (the pair is not registered). The notification is posted again, alerting,
   with "Not sent" in its header, its launcher badge number, the typed text under it
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
@@ -482,9 +482,10 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   is reposted the same way. So is its `expiresAt`: the Reply intent keeps it on
   the phone's clock, and the repost times out when the original would have.
   One that expired while the reply was in flight is removed, not reposted.
-  Its `image` picture, `progress` and `ongoing` stay too.
+  Its `largeIcon` and `image` pictures, `progress` and `ongoing` stay too.
   This stays until the snapshot changes or removes that notification, or it
-  expires. Android
+  expires; a newer revision a snapshot posted while the reply was in flight
+  comes back with the next snapshot. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.
