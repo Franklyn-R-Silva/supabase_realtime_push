@@ -420,7 +420,11 @@ select realtime_push_send(user_id, 'update', 'Update the app', 'Version 1.4 fixe
 "Mark as read" on that device reads it; on another device it does not, since
 that device never lists it. `realtime_push_mark_read` from the app reads its
 key on every device, as for any notification. `realtime_push_send_many`
-takes `p_device` too, with only its user in `p_users`.
+takes `p_device` too, with only its user in `p_users`. The app's own `select`
+on `realtime_push_notifications` sees it on every device of the user: an
+inbox screen that should list it on its device only filters on
+`device is null or device = <topic>`, the topic of
+`SupabaseRealtimePush.device()`.
 
 From any backend, over HTTP, with a secret key (`sb_secret_…`):
 
