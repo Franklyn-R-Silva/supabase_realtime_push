@@ -2,6 +2,27 @@
 
 ## 0.2.0 - Unreleased
 
+- One device instead of every device of a user: `realtime_push_send` and
+  `realtime_push_send_many` take a `p_device`, the device's topic, which
+  `realtime_push_device_health` now shows as `topic`. Only that device is
+  signalled, and the inbox lists and counts the row only in its snapshot;
+  "Mark as read" there reads only what that device lists. The row is deleted
+  with its device. A `p_device` that is not one of the user's devices is
+  error `22023`. `realtime_push_signal` takes an optional `p_devices`, the
+  topics of single devices to wake. Calls without them work as before. If
+  you never replaced them, `drop function public.realtime_push_snapshot_for(uuid);`
+  and `drop function public.realtime_push_read_for(uuid, text);` first, since
+  the script keeps existing ones: the old default lists a row sent with
+  `p_device` on every device. Run the script again to get it.
+- The phone's language: the device health report carries `locale`
+  (`Locale.getDefault().toLanguageTag()`, such as `pt-BR`), sent again after
+  the first snapshot that follows a change. Every function a device calls
+  with its pair sets `realtime_push.device` to its topic for the transaction,
+  so your `realtime_push_snapshot_for` can read that device's language from
+  `realtime_push_devices` and write the title in it (README, "Your own data
+  instead of the inbox"); one that does not read it works as before. The
+  inbox translates nothing, and the web sends no report. Run the script again
+  to get it.
 - A snapshot entry with a `sender` is a conversation, as chat apps post
   theirs: that person's name, `body` as their latest message and `largeIcon`
   as their picture, with an optional `conversationTitle` for a group chat. On

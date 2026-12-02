@@ -450,22 +450,22 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
 | `realtime_push_wake_web(p_endpoints text[])` | the signal and the device trigger only | `net.http_post(url, {"endpoints": [...]}, headers {"Content-Type": "application/json", "X-Realtime-Push-Secret": secret})`, which `pg_net` sends after commit. No endpoints: nothing. No config row, no `pg_net`, or any error: a warning, never an error |
 | `realtime_push_web_gone(p_endpoints text[])` | the Edge Function, `service_role` | Sets `subscription` to null on the web devices with those endpoints. The device stays |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
-| `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
-| `realtime_push_snapshot_for(p_user)` | the snapshot function only | **Yours to replace** with `create or replace`, which keeps the revokes (a `drop` and `create` gets the default grants, letting `anon` call it with any user id, until this file runs again), and as `security invoker`; running the script again keeps your version. It runs inside `realtime_push_snapshot`, whose `search_path` is empty: give yours its own `set search_path`, or schema-qualify every name. The default reads `realtime_push_notifications` |
+| `realtime_push_snapshot(p_topic, p_secret)` | the service, `anon` (also `authenticated`) | Checks the pair, stamps `seen_at` (at most once a minute), sets `realtime_push.device` to `p_topic` (below), returns `realtime_push_snapshot_for(user)` (an empty snapshot when that is `null`), or `null` for an unknown pair |
+| `realtime_push_snapshot_for(p_user)` | the snapshot function only | **Yours to replace** with `create or replace`, which keeps the revokes (a `drop` and `create` gets the default grants, letting `anon` call it with any user id, until this file runs again), and as `security invoker`; running the script again keeps your version. It runs inside `realtime_push_snapshot`, whose `search_path` is empty: give yours its own `set search_path`, or schema-qualify every name. The default reads `realtime_push_notifications`; a row with a `device` only when `realtime_push.device` is that device |
 | `realtime_push_check(p_user)` | you, in the SQL editor (`service_role`) | Returns `(id, problem)`, one row for each thing in `realtime_push_snapshot_for(p_user)` that the device would skip or ignore under section 3: the result null or not an object; per entry, a required field missing or of the wrong type, an optional one of the wrong type, an empty or duplicate id, an unknown key, a `largeIcon` or `image` not `https://`, a `lockScreen` other than `"hidden"` or `"redacted"`, a `publicTitle` without `"redacted"`, a `progress` the device draws no bar for, `data` over about 4 KB, an `actions` item without a non-empty string `id` and `title`, more than 3 buttons counting `reply` and `markRead`; more than 20 entries; `badge` or `more` negative or not a number. `id` is the entry's id, `notifications[n]` without one, null for the snapshot as a whole. No rows: the device shows all of it. It mirrors `parseSnapshot` in `Snapshot.kt`, except a `largeIcon` or `image` host that is a private IP address |
-| `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the reply to `realtime_push_reply_for(user, p_id, p_text)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty `p_id` or a blank or null `p_text` is error `22023` |
+| `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, hands the reply to `realtime_push_reply_for(user, p_id, p_text)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty `p_id` or a blank or null `p_text` is error `22023` |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every reply (error `0A000`): the inbox is one-way and never offers the Reply action, and a snapshot of yours that offers it before you replace this shows "Not sent" instead of losing the text |
-| `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
-| `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due, which signals every device |
-| `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service, `anon` (also `authenticated`) | Checks the pair, then that `realtime_push_snapshot_for(user)` has an entry `p_id` whose `actions` lists `p_action` (error `22023` otherwise), hands them to `realtime_push_action_for(user, p_id, p_action)` and returns `true`, or `null` for a wrong pair |
+| `realtime_push_read(p_topic, p_secret, p_id)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, hands the id to `realtime_push_read_for(user, p_id)` and returns `true`, or `null` for a wrong pair. With the right pair, an empty or null `p_id` is error `22023` |
+| `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due and that the device lists (`device` null or `realtime_push.device`), and another device's rows older than the newest of those with a null `device`, which replaced them there, which signals the devices that list them |
+| `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, then checks that `realtime_push_snapshot_for(user)` has an entry `p_id` whose `actions` lists `p_action` (error `22023` otherwise), hands them to `realtime_push_action_for(user, p_id, p_action)` and returns `true`, or `null` for a wrong pair |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every action (error `0A000`): the inbox offers no buttons, and a snapshot of yours that offers them before you replace this shows "Not sent" |
 | `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
-| `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at` and `problem`, `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
-| `realtime_push_signal(p_users uuid[])` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every Android device of those users seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all their web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
-| `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
-| `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. Any insert or update, and any delete of an unread row that is due and has not expired, signals the owners, once per statement. So does deleting a due row, read or expired, while an older unread row of its key that has not expired is left, since it may have hidden that row, which comes back. The README's trim keeps those, so trimming read or expired rows wakes nobody, and neither does inserting or deleting rows whose `send_at` is still ahead |
-| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires, a null `p_send_at` is due now. Same `p_key` = same notification |
-| `realtime_push_send_many(p_users uuid[], p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null)` | your backend, `service_role` | `realtime_push_send` to every listed user in one `insert ... select`, so the trigger runs once and signals each device once; returns the row ids. A user listed twice gets one row; a null user, and a null or empty `p_users`, add nothing. Every signal leaves at commit: keeping under Realtime's messages per second (README "Limits") is the caller's job, by sending in chunks, each its own transaction and, with `p_send_at`, due a minute or more after the last: `realtime_push_signal_due()` signals a whole minute at one commit |
+| `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at`, `problem` and `topic` (what `p_device` takes; never the secret). `problem` is `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
+| `realtime_push_signal(p_users uuid[], p_devices text[] default null)` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every Android device of those users, and to those of the `p_devices` topics, seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all those web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
+| `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute, or for a row with a `device`, to that device only. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
+| `realtime_push_notifications` | the user reads own rows once due (RLS: `send_at` null or past); writes go through the functions below | A ready-made inbox. `device` (references `realtime_push_devices.topic` on delete cascade) is the one device a row is for, null for every device of the user. Any insert or update, and any delete of an unread row that is due and has not expired, signals the owners, once per statement; a row with a `device`, that device only. So does deleting a due row, read or expired, while an older unread row of its key that has not expired, and that the row's device lists, is left, since it may have hidden that row, which comes back. The README's trim keeps those, so trimming read or expired rows wakes nobody, and neither does inserting or deleting rows whose `send_at` is still ahead |
+| `realtime_push_send(p_user, p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null, p_device default null)` | your backend, `service_role` | Inserts an inbox row and returns its id; a null body, data or silent takes its default, a null `p_expires_at` never expires, a null `p_send_at` is due now, a null `p_device` is every device of the user. A `p_device` that is not the topic of one of `p_user`'s devices is error `22023`. Same `p_key` = same notification |
+| `realtime_push_send_many(p_users uuid[], p_key, p_title, p_body default '', p_data default '{}', p_silent default false, p_expires_at default null, p_send_at default null, p_device default null)` | your backend, `service_role` | `realtime_push_send` to every listed user in one `insert ... select`, so the trigger runs once and signals each device once; returns the row ids. A user listed twice gets one row; a null user, and a null or empty `p_users`, add nothing. A `p_device` must be a device of every listed user (error `22023`), so it takes one user. Every signal leaves at commit: keeping under Realtime's messages per second (README "Limits") is the caller's job, by sending in chunks, each its own transaction and, with `p_send_at`, due a minute or more after the last: `realtime_push_signal_due()` signals a whole minute at one commit |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Sets `read_at` on the caller's unread rows of that key that are due |
 | `realtime_push_mark_all_read()` | the app, signed in | Sets `read_at` on all the caller's unread rows that are due, in one statement, so one signal |
 | `realtime_push_send_test(p_title default 'Test notification', p_body default '')` | the app, signed in | Deletes the caller's rows of key `realtime_push:test`, then `realtime_push_send(auth.uid(), 'realtime_push:test', p_title, p_body)` and returns its id: one test notification at most, and only to the caller. Within 10 s of the caller's last test it does nothing and returns `null`, which caps how fast a signed-in user can make signals |
@@ -485,7 +485,29 @@ are due, have not expired and are not left out as below, of the keys left,
 except a scheduled row that a newer row of its key replaced while it waited:
 it was never shown. It sets
 `markRead` and never sets `reply`, `actions`, `channel`, `largeIcon`, `image`
-or `lockScreen`.
+or `lockScreen`, and translates nothing.
+
+A row with a `device` is in that device's snapshot only, and in no other
+device's: for every other device it is as if it did not exist. So on its
+device it replaces an older row of its key, as any newer row does, and only
+that device's badge counts it. "Mark as read" from a device
+(`realtime_push_read_for`) reads only the rows that device lists, and the
+rows of other devices that a row for every device read with them replaced,
+so they do not come back there; the app's
+`realtime_push_mark_read` and `realtime_push_mark_all_read` read the key on
+every device.
+
+Every function a device calls with its pair (`realtime_push_snapshot`,
+`realtime_push_reply`, `realtime_push_read`, `realtime_push_action`) first
+runs `set_config('realtime_push.device', p_topic, true)`: until the
+transaction ends, `current_setting('realtime_push.device', true)` is the
+topic of the device asking, and its row in `realtime_push_devices` has what
+it reported, such as `info ->> 'locale'`. A `realtime_push_snapshot_for` of
+yours may read it; one that does not works as before. `anon` and
+`authenticated` cannot call the `*_for` functions, so no client can set it
+for them. `realtime_push_check` does not set it: run
+`select set_config('realtime_push.device', '<topic>', true)` in the same
+transaction first to check one device's snapshot.
 
 Precisely: an unread row is left out for good once a newer row of its key
 was read before the row was due. The read functions read every due row of
@@ -511,8 +533,9 @@ call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
 
-The device's report, `p_info`, holds settings and versions only, never
-notification content or anything that names the phone or its user:
+The device's report, `p_info`, holds settings, versions and the language
+only, never notification content or anything that names the phone or its
+user:
 
 ```json
 {
@@ -521,7 +544,8 @@ notification content or anything that names the phone or its user:
   "mutedChannels": ["supabase_realtime_push_connection"],
   "foregroundService": true,
   "sdk": 35,
-  "appVersion": "1.4.0"
+  "appVersion": "1.4.0",
+  "locale": "pt-BR"
 }
 ```
 
@@ -529,14 +553,17 @@ notification content or anything that names the phone or its user:
 `areNotificationsEnabled()` of `NotificationManagerCompat`, `mutedChannels`
 the ids of the app's channels set to `IMPORTANCE_NONE` (all of them, the
 app's own included; empty before Android 8), `foregroundService` the `start`
-option, `sdk` `Build.VERSION.SDK_INT` and `appVersion` the package's
-`versionName` (left out when it has none). `POST
+option, `sdk` `Build.VERSION.SDK_INT`, `appVersion` the package's
+`versionName` (left out when it has none) and `locale`
+`Locale.getDefault().toLanguageTag()`. The web sends no report. `POST
 <supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
 `{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
 10 s timeout. The service checks it after every snapshot it applies, the
 watchdog's included, and sends it only when it differs from the last one sent,
 kept in the app's `SharedPreferences`; `start` clears that, so the first
-snapshot after it always sends. A network error, HTTP 5xx, 408 or 429 tries
+snapshot after it always sends. So a new language reaches the database
+after the first snapshot that follows the change: the next signal, or the
+watchdog. A network error, HTTP 5xx, 408 or 429 tries
 again after the next snapshot. Any other HTTP answer counts as sent: a failure
 is logged once and tried again only when something changes or `start` runs. It
 never changes the shade or `lastError`.
