@@ -392,7 +392,9 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
 - `stop`: closes every notification and unsubscribes; `forgetDevice` deletes
-  `state`, `memory` and `launchTap`, otherwise the status becomes `stopped`.
+  `state`, `memory` and `launchTap`, and the plugin forgets the tap it keeps
+  and one Dart refuses after it, as on Android; otherwise the status becomes
+  `stopped`.
 - `requestNotificationPermission` is `Notification.requestPermission()`, and
   `areNotificationsEnabled` is the permission being `granted`. Every other
   call answers `null`, so Dart returns what it does off Android.

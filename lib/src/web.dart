@@ -73,6 +73,9 @@ abstract final class SupabaseRealtimePushWeb {
   // A tap that came while Dart had no listener, for the next launchTap.
   static Object? _tap;
 
+  // Counts stop(forgetDevice: true): a tap refused after one was the previous user's.
+  static int _forgets = 0;
+
   /// Answers the package's platform channel on the web.
   static void registerWith(Registrar registrar) {
     final channel = MethodChannel(
@@ -91,12 +94,13 @@ abstract final class SupabaseRealtimePushWeb {
         final tap = data['supabaseRealtimePushTap'];
         if (tap is! Map) return;
         // Dart refuses it while nothing listens to taps: keep it, as Android does.
+        final forgets = _forgets;
         channel
             .invokeMethod<void>('tap', tap)
             .then(
               (_) {},
               onError: (Object _) {
-                _tap = tap;
+                if (forgets == _forgets) _tap = tap;
               },
             );
       }.toJS,
@@ -114,7 +118,14 @@ abstract final class SupabaseRealtimePushWeb {
           );
         }
         return _ask(call);
-      case 'device' || 'status' || 'stop':
+      case 'stop':
+        final arguments = call.arguments;
+        if (arguments is Map && arguments['forgetDevice'] == true) {
+          _forgets++;
+          _tap = null;
+        }
+        return _ask(call);
+      case 'device' || 'status':
         return _ask(call);
       case 'launchTap':
         final tap = _tap;
