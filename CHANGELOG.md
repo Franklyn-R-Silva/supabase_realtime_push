@@ -2,6 +2,17 @@
 
 ## 0.2.0 - Unreleased
 
+- A `publishableKey` with spaces or a newline around it, as read from a file
+  or remote config, is sent trimmed; it failed every snapshot read, and with
+  the service not running it crashed the app at each watch. A key with any
+  other character outside printable ASCII throws an `ArgumentError`. A key
+  an older version saved with spaces or a newline around it is read trimmed,
+  so those devices work again without a new `start`.
+- A `supabaseUrl` Android cannot parse, such as `https://x.supabase.co:70000`,
+  makes `start` throw a `PlatformException` with code `bad_arguments`; it was
+  saved and crashed the app on every launch and boot. A device where an older
+  version saved one no longer crashes: it stops and reports `rejected`, so
+  the app registers it and calls `start` again.
 - A reply from the shade no longer runs into Android's 10 s limit, past
   which the app is "not responding" and, without the foreground service,
   killed with the "Not sent" repost and the typed text. A reply's call times

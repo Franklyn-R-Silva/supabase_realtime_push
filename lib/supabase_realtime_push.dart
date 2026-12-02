@@ -269,6 +269,9 @@ abstract final class SupabaseRealtimePush {
   // A Postgres function name; it ends up in the request path.
   static final RegExp _functionName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,62}$');
 
+  // What an HTTP header value takes: Android sends the key as `apikey`.
+  static final RegExp _headerValue = RegExp(r'^[\x20-\x7E]+$');
+
   // Where `http` is local development: this device, or the emulator's host.
   static const Set<String> _localHosts = {
     'localhost',
@@ -328,10 +331,13 @@ abstract final class SupabaseRealtimePush {
   /// [PlatformException] with code `bad_arguments` and starts nothing.
   ///
   /// - [supabaseUrl]: the project URL, `https://<ref>.supabase.co` or your
-  ///   self-hosted gateway.
+  ///   self-hosted gateway. One Android cannot parse, such as a port above
+  ///   65535, throws a [PlatformException] with code `bad_arguments`.
   /// - [publishableKey]: the project's publishable key (`sb_publishable_…`),
-  ///   or the legacy anon key. A secret key (`sb_secret_…`) or a
-  ///   `service_role` JWT throws an [ArgumentError]: it bypasses RLS.
+  ///   or the legacy anon key; spaces and newlines around it are dropped. A
+  ///   secret key (`sb_secret_…`) or a `service_role` JWT throws an
+  ///   [ArgumentError]: it bypasses RLS. So does a key with any other
+  ///   character outside printable ASCII.
   /// - [snapshotFunction]: the SQL function that returns the snapshot.
   /// - [channelName]: the notification channel name users see in settings;
   ///   the plugin's "Notifications", in the phone's language, when null.
@@ -392,14 +398,20 @@ abstract final class SupabaseRealtimePush {
         'must be https outside local development, or set allowCleartext',
       );
     }
-    if (publishableKey.trim().isEmpty) {
+    // Trimmed: a key read from a file or remote config often ends in a newline.
+    final apiKey = publishableKey.trim();
+    if (apiKey.isEmpty) {
       throw ArgumentError.value(
         publishableKey,
         'publishableKey',
         'must not be empty',
       );
     }
-    if (_isSecretKey(publishableKey.trim())) {
+    if (!_headerValue.hasMatch(apiKey)) {
+      // Not ArgumentError.value: the message would carry the key.
+      throw ArgumentError('must be printable ASCII', 'publishableKey');
+    }
+    if (_isSecretKey(apiKey)) {
       // Not ArgumentError.value: the message would carry the key.
       throw ArgumentError(
         'is a secret or service_role key, which bypasses RLS',
@@ -477,7 +489,7 @@ abstract final class SupabaseRealtimePush {
     _listen();
     await _channel.invokeMethod<void>('start', {
       'supabaseUrl': supabaseUrl.toString(),
-      'publishableKey': publishableKey,
+      'publishableKey': apiKey,
       'snapshotFunction': snapshotFunction,
       'channelName': channelName,
       'connectedTitle': connectedTitle,

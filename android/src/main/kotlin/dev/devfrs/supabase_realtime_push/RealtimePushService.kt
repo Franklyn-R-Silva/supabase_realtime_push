@@ -20,6 +20,7 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -292,6 +293,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         val c = config ?: return
         val creds = credentials ?: return
         if (stopped) return
+        // No socket can open on it: the read answers rejected and stops the service, instead of a backoff.
+        if (c.supabaseUrl.toHttpUrlOrNull() == null) return requestSnapshot()
         socket.connect(Phoenix.websocketUrl(c.supabaseUrl, c.publishableKey), Phoenix.channelTopic(creds.topic), c.publishableKey)
     }
 
