@@ -201,6 +201,18 @@ void main() {
           reason: '$vibration',
         );
       }
+      // Android would keep the default sound for that channel id for good.
+      for (final sound in ['new_task.ogg', 'raw/new_task', 'New_Task', '']) {
+        await expectLater(
+          SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: 'anon',
+            channels: {'tasks': PushChannel('Tasks', sound: sound)},
+          ),
+          throwsArgumentError,
+          reason: sound,
+        );
+      }
       expect(calls, hasLength(1));
     });
 
