@@ -861,6 +861,39 @@ end
 $$;
 commit;
 
+\echo '== so does one of 8,000 unread rows sent with p_send_at, a second apart'
+-- The badge rule then looked up the newer rows of the key for each row.
+delete from public.realtime_push_notifications;
+insert into public.realtime_push_notifications (user_id, key, title, created_at, send_at)
+select md5('alice')::uuid, 'chat:1', 'm', now() - make_interval(secs => 8000 - g), now() - make_interval(secs => 8000 - g)
+  from generate_series(1, 8000) g;
+analyze public.realtime_push_notifications;
+begin;
+set local statement_timeout = '500ms';
+do $$
+declare
+  v jsonb := public.realtime_push_snapshot_for(md5('alice')::uuid);
+begin
+  assert (v ->> 'badge')::int = 8000, format('every row was shown when due, so each counts, got %s', v ->> 'badge');
+end
+$$;
+commit;
+
+\echo '== deleting 16,000 unread rows of one key stays fast'
+-- The delete trigger looked for an older unread row once per deleted row, and
+-- each lookup walked the deleted rows still in the index.
+delete from public.realtime_push_notifications;
+insert into public.realtime_push_notifications (user_id, key, title)
+select md5('alice')::uuid, 'chat:1', 'm' from generate_series(1, 16000);
+analyze public.realtime_push_notifications;
+begin;
+set local statement_timeout = '500ms';
+-- The plan Postgres picks on a big table, where hashing every unread row costs more.
+set local enable_hashjoin = off;
+set local enable_mergejoin = off;
+delete from public.realtime_push_notifications where user_id = md5('alice')::uuid;
+commit;
+
 \echo '== mark_read clears a key, for its owner only, with one signal'
 do $$
 declare

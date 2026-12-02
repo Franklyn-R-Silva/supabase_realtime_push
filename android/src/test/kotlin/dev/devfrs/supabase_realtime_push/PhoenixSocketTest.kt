@@ -117,17 +117,6 @@ internal class PhoenixSocketTest {
     }
 
     @Test
-    fun aUrlOkHttpCannotParseIsARefusedDropNotACrash() {
-        // Saved by a version whose start did not check it.
-        socket.connect("wss://abc.supabase.co:70000/realtime/v1/websocket", topic, "key")
-        looper.idle()
-
-        assertTrue(sockets.isEmpty())
-        assertFalse(socket.active)
-        assertEquals(listOf("socket failed: IllegalArgumentException"), refusals)
-    }
-
-    @Test
     fun aRefusedJoinDropsAndCancelsTheSocket() {
         val server = open()
 

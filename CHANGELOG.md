@@ -14,7 +14,9 @@
   the service not running it crashed the app at each watch. A key with any
   other character outside printable ASCII throws an `ArgumentError`. A key
   an older version saved with spaces or a newline around it is read trimmed,
-  so those devices work again without a new `start`.
+  so those devices work again without a new `start`; one that still has a
+  character OkHttp refuses (a BOM before it, say) makes the device report
+  `rejected`, so the app starts it again with the right one.
 - A `supabaseUrl` Android cannot parse, such as `https://x.supabase.co:70000`,
   makes `start` throw a `PlatformException` with code `bad_arguments`; it was
   saved and crashed the app on every launch and boot. A device where an older
