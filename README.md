@@ -13,13 +13,13 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/Franklyn-R-Silva/supabase_realtime_push"><img src="https://api.scorecard.dev/projects/github.com/Franklyn-R-Silva/supabase_realtime_push/badge" alt="OpenSSF Scorecard" /></a>
   <a href="https://www.bestpractices.dev/projects/17222"><img src="https://www.bestpractices.dev/projects/17222/badge" alt="OpenSSF Best Practices" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&amp;logoColor=white" alt="Platform: Android 7.0+" />
+  <img src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Web-3DDC84?logo=android&amp;logoColor=white" alt="Platform: Android 7.0+ and web" />
   <a href="https://supabase.com/docs/guides/realtime"><img src="https://img.shields.io/badge/Supabase-Realtime-3FCF8E?logo=supabase&amp;logoColor=white" alt="Supabase Realtime" /></a>
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-%E2%89%A5%203.44-02569B?logo=flutter&amp;logoColor=white" alt="Flutter 3.44 or later" /></a>
 </p>
 
 <p align="center">
-  <strong>Push notifications for Flutter + Supabase apps on Android, without Firebase Cloud Messaging (FCM).</strong><br />
+  <strong>Push notifications for Flutter + Supabase apps on Android and the web, without Firebase Cloud Messaging (FCM).</strong><br />
   One Supabase Realtime connection, an empty signal, and a notification shade
   that always matches your database.
 </p>
@@ -136,7 +136,7 @@ wrong choice: [doc/comparison.md](doc/comparison.md).
 
 | Android | iOS | Web | Desktop |
 |---|---|---|---|
-| ✅ 7.0+ | ❌ iOS does not allow a background socket; use APNs | ✅ through Web Push, in browsers with the Push API ([Web](#web)) | ❌ |
+| ✅ 7.0+ | ❌ iOS does not allow a background socket; use APNs | ✅ from 0.2.0, through Web Push, in browsers with the Push API ([Web](#web)) | ❌ |
 
 On other platforms every call is a no-op, except `device()`, which throws, so
 you can keep one code path and check `SupabaseRealtimePush.isSupported`.
@@ -596,6 +596,9 @@ if (await SupabaseRealtimePush.launchTap() case final tap?) open(tap); // opened
 ```
 
 ## Web
+
+> Web support ships in 0.2.0, which is not on pub.dev yet: 0.1.0 runs on
+> Android only.
 
 A browser tab cannot hold the socket, and a closed one runs nothing, so on the
 web there is no Realtime connection at all. Every change arrives through Web
