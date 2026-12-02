@@ -72,6 +72,9 @@
 --   - Which phones will miss notifications, and why (as service_role, or in
 --     the SQL editor):
 --       select * from public.realtime_push_device_health where problem is not null;
+--   - Web: a browser holds no socket, so its signal is an empty Web Push sent
+--     by the realtime-push-web Edge Function. Deploy it, then insert its URL
+--     and secret into realtime_push_web_config (README "Web").
 --
 -- Contract: doc/contract.md, sections 1, 3, 7, 9, 10 and 11.
 
@@ -109,6 +112,12 @@ alter table public.realtime_push_devices
   add column if not exists info jsonb,
   add column if not exists reported_at timestamptz;
 
+-- A web device's push subscription, as the browser gives it: {"endpoint",
+-- "keys": {"p256dh", "auth"}}. Null on Android, and on the web until start
+-- sends one or once its push service says it is gone.
+alter table public.realtime_push_devices
+  add column if not exists subscription jsonb;
+
 -- No policies on purpose: only the functions below touch this table.
 alter table public.realtime_push_devices enable row level security;
 revoke all on table public.realtime_push_devices from public, anon, authenticated;
@@ -139,7 +148,7 @@ begin
   if p_secret is null or p_secret !~ '^[A-Za-z0-9_-]{43}$' then
     raise exception 'realtime_push_register: invalid secret' using errcode = '22023';
   end if;
-  if p_platform is distinct from 'android' then
+  if p_platform is null or p_platform not in ('android', 'web') then
     raise exception 'realtime_push_register: unsupported platform' using errcode = '22023';
   end if;
 
@@ -160,11 +169,14 @@ begin
   end if;
 
   -- Reinstalling the app makes a new pair and orphans the old one. Devices of
-  -- this user that have not fetched a snapshot for 60 days go away here.
+  -- this user that have not fetched a snapshot for 60 days go away here. A
+  -- browser reads only when woken, so a subscribed one stays until its push
+  -- service says it is gone (realtime_push_web_gone).
   delete from public.realtime_push_devices d
    where d.user_id = v_user
      and d.topic <> p_topic
-     and d.seen_at < now() - interval '60 days';
+     and d.seen_at < now() - interval '60 days'
+     and (d.platform <> 'web' or d.subscription is null);
 
   -- Every signal fans out to each device, so a script registering thousands
   -- of pairs on one account would make every notification cost thousands of
@@ -174,6 +186,44 @@ begin
                       where k.user_id = v_user
                       order by k.topic = p_topic desc, k.seen_at desc
                       offset 10);
+end;
+$$;
+
+-- Called by a web device without a session, like the snapshot, once its start
+-- has subscribed to push: true once stored, null for a wrong pair or a device
+-- that is not 'web'. Anything but an object with an endpoint on a browser's
+-- push service and its two keys, at most 4 KB, is error 22023: the Edge
+-- Function posts to that URL, so any other host would let any signed-in user
+-- aim the project's requests at it.
+create or replace function public.realtime_push_subscribe(p_topic text, p_secret text, p_subscription jsonb)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+begin
+  if jsonb_typeof(p_subscription) is distinct from 'object'
+     or octet_length(p_subscription::text) > 4096
+     or jsonb_typeof(p_subscription -> 'endpoint') is distinct from 'string'
+     -- Chrome's, Firefox's, Safari's and Edge's.
+     or p_subscription ->> 'endpoint' !~ '^https://(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)/'
+     or jsonb_typeof(p_subscription #> '{keys,p256dh}') is distinct from 'string'
+     or jsonb_typeof(p_subscription #> '{keys,auth}') is distinct from 'string' then
+    raise exception 'realtime_push_subscribe: not a push subscription of a browser''s push service, at most 4 KB'
+      using errcode = '22023';
+  end if;
+
+  update public.realtime_push_devices
+     set subscription = p_subscription
+   where topic = p_topic
+     and secret_hash = sha256(convert_to(p_secret, 'UTF8'))
+     and platform = 'web';
+
+  if not found then
+    return null;
+  end if;
+  return true;
 end;
 $$;
 
@@ -719,7 +769,9 @@ select d.user_id,
        d.info,
        d.reported_at,
        nullif(concat_ws(', ',
-         case when d.seen_at < now() - interval '2 days' then 'unseen for 2 days' end,
+         -- A browser reads the snapshot only when woken or started: quiet days are normal there.
+         case when d.platform <> 'web' and d.seen_at < now() - interval '2 days' then 'unseen for 2 days' end,
+         case when d.platform = 'web' and d.subscription is null then 'no push subscription' end,
          case when d.info -> 'exempt' = 'false' then 'not exempt' end,
          case when d.info -> 'notifications' = 'false' then 'notifications off' end,
          -- A message channel: the "connected" one is the user's to hide.
@@ -737,10 +789,58 @@ grant select on table public.realtime_push_device_health to service_role;
 -- The "changed" signal
 -- =============================================================================
 
+-- Where realtime_push_wake_web posts: the realtime-push-web Edge Function's
+-- URL and the secret it checks (README "Web"). One row, yours to insert;
+-- without it web devices are skipped with a warning.
+create table if not exists public.realtime_push_web_config (
+  id     boolean primary key default true check (id),
+  url    text not null,
+  secret text not null
+);
+
+-- No policies on purpose: it holds a secret, read only by the function below.
+alter table public.realtime_push_web_config enable row level security;
+revoke all on table public.realtime_push_web_config from public, anon, authenticated;
+
+-- Wakes web devices: hands their endpoints to the Edge Function through
+-- pg_net, which sends after commit, in the background. Never raises: without
+-- pg_net or a config, web devices are skipped with a warning.
+create or replace function public.realtime_push_wake_web(p_endpoints text[])
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_config public.realtime_push_web_config;
+begin
+  if coalesce(cardinality(p_endpoints), 0) = 0 then
+    return;
+  end if;
+  select * into v_config from public.realtime_push_web_config;
+  if not found then
+    raise warning 'realtime_push_wake_web: % web device(s) skipped, realtime_push_web_config is empty',
+      cardinality(p_endpoints);
+    return;
+  end if;
+  -- shortcut: one request with every endpoint of the signal; chunk it once one signal wakes thousands of browsers.
+  perform net.http_post(
+    url     := v_config.url,
+    body    := jsonb_build_object('endpoints', p_endpoints),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'X-Realtime-Push-Secret', v_config.secret)
+  );
+exception when others then
+  raise warning 'realtime_push_wake_web: % (%)', sqlerrm, sqlstate;
+end;
+$$;
+
 -- Never raises: a push must not fail the write that caused it.
--- Skips devices unseen for 60 days (an uninstalled app never comes back to be
--- cleaned up): every live device stamps seen_at on each join and watch, and
--- one that returns reads the snapshot when it joins, so nothing is lost.
+-- Skips Android devices unseen for 60 days (an uninstalled app never comes
+-- back to be cleaned up): every live device stamps seen_at on each join and
+-- watch, and one that returns reads the snapshot when it joins, so nothing is
+-- lost. A web device is seen only when woken, so none is skipped: its push
+-- service answers 410 once the browser is gone, and the subscription goes.
 create or replace function public.realtime_push_signal(p_users uuid[])
 returns void
 language plpgsql
@@ -749,13 +849,39 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
-     from public.realtime_push_devices d
-    where d.user_id = any (p_users)
-      and d.seen_at > now() - interval '60 days';
-exception when others then
-  raise warning 'realtime_push_signal: % (%)', sqlerrm, sqlstate;
+  perform public.realtime_push_wake_web(array(
+    select d.subscription ->> 'endpoint'
+      from public.realtime_push_devices d
+     where d.user_id = any (p_users)
+       and d.platform = 'web'
+       and d.subscription is not null));
+  -- Its own block: a failure must not undo the web push pg_net queued above.
+  begin
+    perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
+       from public.realtime_push_devices d
+      where d.user_id = any (p_users)
+        and d.platform <> 'web'
+        and d.seen_at > now() - interval '60 days';
+  exception when others then
+    raise warning 'realtime_push_signal: % (%)', sqlerrm, sqlstate;
+  end;
 end;
+$$;
+
+-- Called by the realtime-push-web Edge Function with the endpoints whose push
+-- service answered 404 or 410: the browser dropped that subscription. The
+-- device stays, without one, until its next start subscribes again.
+create or replace function public.realtime_push_web_gone(p_endpoints text[])
+returns void
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  update public.realtime_push_devices
+     set subscription = null
+   where platform = 'web'
+     and subscription ->> 'endpoint' = any (p_endpoints);
 $$;
 
 -- One signal per statement, not per row: marking ten rows read sends one.
@@ -853,8 +979,9 @@ $$;
 -- A deleted device (unregistered, its session ended, its user deleted, your
 -- own cleanup) is told at once: it reads the snapshot, gets null, clears its
 -- notifications and stops. Nothing else would ever signal that topic again.
--- Skips devices unseen for 60 days, like realtime_push_signal: a bulk cleanup
--- of dead devices must not spend the tenant's events per second. Never raises.
+-- Skips Android devices unseen for 60 days, like realtime_push_signal: a bulk
+-- cleanup of dead devices must not spend the tenant's events per second. A
+-- web device is pushed, reads null the same way and unsubscribes. Never raises.
 create or replace function public.realtime_push_devices_deleted()
 returns trigger
 language plpgsql
@@ -862,12 +989,17 @@ security definer
 set search_path = ''
 as $$
 begin
-  perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
-     from deleted d
-    where d.seen_at > now() - interval '60 days';
-  return null;
-exception when others then
-  raise warning 'realtime_push_devices_deleted: % (%)', sqlerrm, sqlstate;
+  perform public.realtime_push_wake_web(array(
+    select d.subscription ->> 'endpoint' from deleted d where d.platform = 'web' and d.subscription is not null));
+  -- Its own block: a failure must not undo the web push pg_net queued above.
+  begin
+    perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
+       from deleted d
+      where d.platform <> 'web'
+        and d.seen_at > now() - interval '60 days';
+  exception when others then
+    raise warning 'realtime_push_devices_deleted: % (%)', sqlerrm, sqlstate;
+  end;
   return null;
 end;
 $$;
@@ -1035,6 +1167,7 @@ $$;
 -- default, so revoking from public alone is not enough.
 revoke all on function public.realtime_push_register(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_unregister(text) from public, anon, authenticated;
+revoke all on function public.realtime_push_subscribe(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) from public, anon, authenticated;
 revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_read(text) from public, anon, authenticated;
@@ -1050,6 +1183,8 @@ revoke all on function public.realtime_push_action_for(uuid, text, text) from pu
 revoke all on function public.realtime_push_action(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_report(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
+revoke all on function public.realtime_push_wake_web(text[]) from public, anon, authenticated;
+revoke all on function public.realtime_push_web_gone(text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal_due() from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
 revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
@@ -1065,8 +1200,10 @@ grant execute on function public.realtime_push_reply(text, text, text, text) to 
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_action(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_report(text, text, jsonb) to anon, authenticated;
+grant execute on function public.realtime_push_subscribe(text, text, jsonb) to anon, authenticated;
 grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
 grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
 grant execute on function public.realtime_push_signal(uuid[]) to service_role;
 grant execute on function public.realtime_push_signal_due() to service_role;
 grant execute on function public.realtime_push_check(uuid) to service_role;
+grant execute on function public.realtime_push_web_gone(text[]) to service_role;
