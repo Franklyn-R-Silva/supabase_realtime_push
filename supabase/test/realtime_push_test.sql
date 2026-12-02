@@ -1514,6 +1514,34 @@ begin
 end
 $$;
 
+\echo '== a row the tablet read before a scheduled row was due hides it on the tablet only'
+do $$
+declare
+  v_phone  jsonb;
+  v_tablet jsonb;
+begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  -- 8:00: the visit for 9:00, then a newer row of its key for the tablet, read there.
+  perform public.realtime_push_send(md5('alice')::uuid, 'visit', 'Visit at 9:00', p_send_at => now() + interval '1 hour');
+  perform public.realtime_push_send(md5('alice')::uuid, 'visit', 'Visit moved', p_device => test.pad43('alice-tablet'));
+  perform test.act_as('anon');
+  perform public.realtime_push_read(test.pad43('alice-tablet'), test.pad43('alice-secret-3'), 'visit');
+  perform test.act_as('postgres');
+  -- 9:00.
+  update public.realtime_push_notifications
+     set created_at = created_at - interval '1 hour', read_at = read_at - interval '1 hour',
+         send_at = send_at - interval '1 hour 1 second';
+  perform test.act_as('anon');
+  v_phone := public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'));
+  v_tablet := public.realtime_push_snapshot(test.pad43('alice-tablet'), test.pad43('alice-secret-3'));
+  perform test.act_as('postgres');
+  assert v_tablet -> 'notifications' = '[]', format('the tablet''s read row hides the visit there, got %s', v_tablet);
+  assert v_phone #>> '{notifications,0,title}' = 'Visit at 9:00',
+         format('the phone never listed that row, so it shows the visit, got %s', v_phone);
+end
+$$;
+
 -- =============================================================================
 -- Device health
 -- =============================================================================
