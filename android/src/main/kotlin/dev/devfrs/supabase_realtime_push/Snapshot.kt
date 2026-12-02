@@ -44,6 +44,10 @@ internal data class SnapshotNotification(
     val ongoing: Boolean = false,
     /** Buttons whose id goes to `realtime_push_action`; at most 3, as Android shows no more. */
     val actions: List<SnapshotAction> = emptyList(),
+    /** A person's name: posted as a conversation (`MessagingStyle`), [body] being their latest message and [largeIcon] their picture. */
+    val sender: String? = null,
+    /** With [sender], the name of a group conversation. */
+    val conversationTitle: String? = null,
 )
 
 /** [indeterminate]: a bar with no end known; [value] and [max] are then 0. */
@@ -109,6 +113,8 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
     val revision = json.opt("revision") as? Number
     val title = json.opt("title") as? String
     if (id.isNullOrEmpty() || revision == null || title == null) return null
+    // Not empty: Android refuses a shortcut without a label and a conversation's person without a name.
+    val sender = (json.opt("sender") as? String)?.takeIf { it.isNotEmpty() }
     return SnapshotNotification(
         id = id,
         revision = revision.toLong(),
@@ -125,11 +131,14 @@ private fun parseNotification(json: JSONObject): SnapshotNotification? {
         lockScreen = if (json.isNull("lockScreen")) null else if (json.opt("lockScreen") == "redacted") "redacted" else "hidden",
         publicTitle = json.opt("publicTitle") as? String,
         expiresAt = (json.opt("expiresAt") as? Number)?.toLong(),
-        image = pictureUrl(json.opt("image")),
+        // One style per notification: a conversation shows none, so none is downloaded or compared.
+        image = pictureUrl(json.opt("image"))?.takeIf { sender == null },
         group = json.opt("group") as? String,
         progress = progress(json.opt("progress")),
         ongoing = json.opt("ongoing") as? Boolean ?: false,
         actions = parseActions(json.optJSONArray("actions")),
+        sender = sender,
+        conversationTitle = (json.opt("conversationTitle") as? String)?.takeIf { it.isNotEmpty() },
     )
 }
 

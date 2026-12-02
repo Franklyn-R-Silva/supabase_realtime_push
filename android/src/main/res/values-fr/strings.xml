@@ -8,4 +8,5 @@
     <string name="supabase_realtime_push_connected_text">En attente de nouvelles notifications</string>
     <string name="supabase_realtime_push_more">+%d de plus</string>
     <string name="supabase_realtime_push_more_channel">Autres notifications</string>
+    <string name="supabase_realtime_push_you">Vous</string>
 </resources>
