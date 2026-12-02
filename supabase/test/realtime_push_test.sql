@@ -121,8 +121,8 @@ drop policy realtime_push_notifications_own on public.realtime_push_notification
 create policy realtime_push_notifications_own on public.realtime_push_notifications
   for select to authenticated using (user_id = (select auth.uid()));
 alter table public.realtime_push_notifications drop column expires_at, drop column send_at;
-drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
-drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text);
+drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text);
 drop function public.realtime_push_signal_due();
 create function public.realtime_push_send(p_user uuid, p_key text, p_title text, p_body text default '',
                                           p_data jsonb default '{}', p_silent boolean default false)
@@ -135,8 +135,8 @@ drop policy realtime_push_notifications_own on public.realtime_push_notification
 create policy realtime_push_notifications_own on public.realtime_push_notifications
   for select to authenticated using (user_id = (select auth.uid()));
 alter table public.realtime_push_notifications drop column send_at;
-drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
-drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text);
+drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text);
 drop function public.realtime_push_signal_due();
 create function public.realtime_push_send(p_user uuid, p_key text, p_title text, p_body text default '',
                                           p_data jsonb default '{}', p_silent boolean default false,
@@ -146,6 +146,25 @@ create function public.realtime_push_send_many(p_users uuid[], p_key text, p_tit
                                                p_data jsonb default '{}', p_silent boolean default false,
                                                p_expires_at timestamptz default null)
 returns setof bigint language sql as $$ select null::bigint $$;
+\ir ../realtime_push.sql
+
+\echo '== an install from before p_device gets the column, its 8-argument send and send_many and 1-argument signal are replaced, and device health gets topic'
+alter table public.realtime_push_notifications drop column device;
+drop function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text);
+drop function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text);
+drop function public.realtime_push_signal(uuid[], text[]);
+create function public.realtime_push_send(p_user uuid, p_key text, p_title text, p_body text default '',
+                                          p_data jsonb default '{}', p_silent boolean default false,
+                                          p_expires_at timestamptz default null, p_send_at timestamptz default null)
+returns bigint language sql as $$ select null::bigint $$;
+create function public.realtime_push_send_many(p_users uuid[], p_key text, p_title text, p_body text default '',
+                                               p_data jsonb default '{}', p_silent boolean default false,
+                                               p_expires_at timestamptz default null, p_send_at timestamptz default null)
+returns setof bigint language sql as $$ select null::bigint $$;
+create function public.realtime_push_signal(p_users uuid[]) returns void language sql as $$ select null $$;
+drop view public.realtime_push_device_health;
+create view public.realtime_push_device_health as
+select d.user_id, d.seen_at, d.info, d.reported_at, null::text as problem from public.realtime_push_devices d;
 \ir ../realtime_push.sql
 
 do $$
@@ -172,8 +191,15 @@ begin
   assert (select count(*) from pg_constraint
            where conrelid = 'public.realtime_push_devices'::regclass and contype = 'f') = 2,
          'two foreign keys on devices, to the user and to the session';
-  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 5,
-         'five indexes on notifications';
+  assert (select count(*) from pg_indexes where tablename = 'realtime_push_notifications') = 6,
+         'six indexes on notifications';
+  assert (select count(*) from pg_constraint
+           where conrelid = 'public.realtime_push_notifications'::regclass and contype = 'f') = 2,
+         'two foreign keys on notifications, to the user and to the device';
+  assert (select array_agg(attname order by attnum) from pg_attribute
+           where attrelid = 'public.realtime_push_device_health'::regclass and attnum > 0)
+         = array['user_id', 'seen_at', 'info', 'reported_at', 'problem', 'topic']::name[],
+         'device health shows the topic, and no secret';
   assert not exists (select 1 from pg_proc
                       where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%'
                         and prosecdef and not ('search_path=""' = any (coalesce(proconfig, '{}')))),
@@ -272,10 +298,10 @@ begin
         ('public.realtime_push_subscribe(text, text, jsonb)', array['anon', 'authenticated']),
         ('public.realtime_push_wake_web(text[])', array[]::text[]),
         ('public.realtime_push_web_gone(text[])', array[]::text[]),
-        ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz)', array[]::text[]),
-        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz)',
+        ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text)', array[]::text[]),
+        ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text)',
          array[]::text[]),
-        ('public.realtime_push_signal(uuid[])', array[]::text[]),
+        ('public.realtime_push_signal(uuid[], text[])', array[]::text[]),
         ('public.realtime_push_signal_due()', array[]::text[]),
         ('public.realtime_push_snapshot_for(uuid)', array[]::text[]),
         ('public.realtime_push_reply_for(uuid, text, text)', array[]::text[]),
@@ -291,13 +317,13 @@ begin
            format('%s execute on %s', r.who, r.fn);
   end loop;
   assert has_function_privilege('service_role',
-                                'public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz)',
+                                'public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text)',
                                 'execute'), 'service_role execute on send';
   assert has_function_privilege('service_role',
-                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz)',
+                                'public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text)',
                                 'execute'),
          'service_role execute on send_many';
-  assert has_function_privilege('service_role', 'public.realtime_push_signal(uuid[])', 'execute'),
+  assert has_function_privilege('service_role', 'public.realtime_push_signal(uuid[], text[])', 'execute'),
          'service_role execute on signal';
   assert has_function_privilege('service_role', 'public.realtime_push_signal_due()', 'execute'),
          'service_role execute on signal_due';
@@ -904,6 +930,35 @@ end
 $$;
 commit;
 
+\echo '== a key with 8,000 rows for the phone and 8,000 for the tablet between them stays fast on each'
+-- The device filter must not bring back a scan of the key per row.
+delete from public.realtime_push_notifications;
+insert into public.realtime_push_notifications (user_id, key, title, device, created_at, send_at)
+select md5('alice')::uuid, 'chat:1', 'm', test.pad43(case when g % 2 = 1 then 'alice-phone' else 'alice-tablet' end),
+       now() - make_interval(secs => 16000 - g), now() - make_interval(secs => 16000 - g)
+  from generate_series(1, 16000) g;
+analyze public.realtime_push_notifications;
+begin;
+set local statement_timeout = '500ms';
+do $$
+declare
+  v jsonb;
+begin
+  perform test.act_as('anon');
+  v := public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'));
+  assert (v ->> 'badge')::int = 8000, format('the phone counts its own rows, got %s', v ->> 'badge');
+end
+$$;
+do $$
+declare
+  v jsonb := public.realtime_push_snapshot(test.pad43('alice-tablet'), test.pad43('alice-secret-3'));
+begin
+  assert (v ->> 'badge')::int = 8000, format('so does the tablet, got %s', v ->> 'badge');
+  perform test.act_as('postgres');
+end
+$$;
+commit;
+
 \echo '== deleting 16,000 unread rows of one key stays fast'
 -- The delete trigger looked for an older unread row once per deleted row, and
 -- each lookup walked the deleted rows still in the index.
@@ -1265,6 +1320,138 @@ begin
   assert (select array_agg(topic order by topic) from realtime.sent)
          = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
          'two rows read, one signal to each of alice''s devices';
+end
+$$;
+
+-- =============================================================================
+-- One device (p_device)
+-- =============================================================================
+
+\echo '== a row for one device is listed, counted and signalled on that device only'
+do $$
+declare
+  v_phone  jsonb;
+  v_tablet jsonb;
+  v_id     bigint;
+  v_ids    bigint[];
+begin
+  delete from public.realtime_push_notifications;
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  v_id := public.realtime_push_send(md5('alice')::uuid, 'update', 'Update the app', p_device => test.pad43('alice-tablet'));
+  perform test.act_as('postgres');
+  assert (select device from public.realtime_push_notifications where id = v_id) = test.pad43('alice-tablet'),
+         'the device is stored on the row';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-tablet')],
+         'only the tablet is signalled';
+
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'to every device');
+  perform public.realtime_push_send(md5('alice')::uuid, 'chat:42', 'Ana', 'to the tablet', p_device => test.pad43('alice-tablet'));
+  perform public.realtime_push_send(md5('alice')::uuid, 'update', 'Update the app', p_device => test.pad43('alice-phone'));
+  perform test.act_as('anon');
+  v_phone := public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'));
+  v_tablet := public.realtime_push_snapshot(test.pad43('alice-tablet'), test.pad43('alice-secret-3'));
+  perform test.act_as('postgres');
+  assert jsonb_path_query_array(v_phone, '$.notifications[*].body') = '["", "to every device"]'
+     and (v_phone ->> 'badge')::int = 2,
+         format('the phone lists its update and the row for every device, not the tablet''s, got %s', v_phone);
+  assert jsonb_path_query_array(v_tablet, '$.notifications[*].body') = '["to the tablet", ""]'
+     and (v_tablet ->> 'badge')::int = 3,
+         format('on the tablet its own chat:42 replaces the one for every device, and all three count, got %s', v_tablet);
+
+  -- "Mark as read" on the tablet reads what the tablet lists, not the phone's update.
+  truncate realtime.sent;
+  perform test.act_as('anon');
+  perform public.realtime_push_read(test.pad43('alice-tablet'), test.pad43('alice-secret-3'), 'update');
+  perform test.act_as('postgres');
+  assert (select array_agg(device) from public.realtime_push_notifications where key = 'update' and read_at is null)
+         = array[test.pad43('alice-phone')], 'the phone''s update is still unread';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-tablet')],
+         'and only the tablet is signalled';
+
+  -- The app's mark_read reads the key on every device.
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_mark_read('update');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_notifications where key = 'update' and read_at is null),
+         'mark_read reads every device''s row of the key';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-phone')],
+         'and signals the phone, whose row it read';
+
+  -- Deleting a live unread row of one device signals that device.
+  truncate realtime.sent;
+  delete from public.realtime_push_notifications where body = 'to the tablet';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-tablet')],
+         'deleting the tablet''s chat:42 signals the tablet only';
+
+  perform test.act_as('service_role');
+  perform test.expect_error(
+    $q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't', p_device => test.pad43('bob-phone'))$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't', p_device => test.pad43('nobody'))$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_send_many(array[md5('alice')::uuid, md5('bob')::uuid], 'k', 't',
+                                             p_device => test.pad43('alice-phone'))$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_send_many(array[md5('alice')::uuid], 'k', 't', p_device => test.pad43('nobody'))$q$,
+    '22023');
+  v_ids := array(select public.realtime_push_send_many(array[md5('alice')::uuid, null], 'k', 't',
+                                                        p_device => test.pad43('alice-phone')));
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_notifications where key = 'k' and not id = any (v_ids)),
+         'a device of another user, or none, is refused and stores nothing';
+  assert (select array_agg(device) from public.realtime_push_notifications where id = any (v_ids))
+         = array[test.pad43('alice-phone')], 'send_many takes a device of its one user';
+
+  perform test.act_as('service_role');
+  assert (select array_agg(topic order by topic) from public.realtime_push_device_health where user_id = md5('alice')::uuid)
+         = array[test.pad43('alice-phone'), test.pad43('alice-tablet')], 'device health shows what p_device takes';
+  perform test.act_as('postgres');
+end
+$$;
+
+\echo '== a scheduled row for one device signals that device once due'
+do $$
+begin
+  delete from public.realtime_push_notifications;
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('alice')::uuid, 'appt', 'Dentist', p_send_at => now() + interval '1 hour',
+                                    p_device => test.pad43('alice-tablet'));
+  perform public.realtime_push_send(md5('bob')::uuid, 'appt', 'Dentist', p_send_at => now() + interval '1 hour');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from realtime.sent), 'not due yet: nobody is signalled';
+
+  update public.realtime_push_notifications set send_at = now() - interval '1 second';
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal_due();
+  perform test.act_as('postgres');
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-tablet'), 'push:' || test.pad43('bob-phone')],
+         'once due: alice''s tablet, not her phone, and every device of bob';
+end
+$$;
+
+\echo '== a row for one device goes with the device'
+do $$
+declare
+  v_id bigint;
+begin
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_register(test.pad43('alice-scanner'), test.pad43('alice-secret-4'));
+  perform test.act_as('service_role');
+  v_id := public.realtime_push_send(md5('alice')::uuid, 'update', 'Update the app', p_device => test.pad43('alice-scanner'));
+  perform test.act_as('postgres');
+  truncate realtime.sent;
+  perform test.act_as('authenticated', md5('alice')::uuid);
+  perform public.realtime_push_unregister(test.pad43('alice-scanner'));
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_notifications where id = v_id), 'the row is deleted';
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('alice-scanner')],
+         'and only the deleted device is told';
 end
 $$;
 
@@ -1707,6 +1894,27 @@ begin
 end
 $$;
 
+\echo '== a row for a web device pushes that browser only, and only its snapshot lists it'
+do $$
+declare
+  v jsonb;
+begin
+  truncate realtime.sent;
+  truncate net.posted;
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('erin')::uuid, 'update', 'Update the app', p_device => test.pad43('erin-browser'));
+  perform test.act_as('anon');
+  v := public.realtime_push_snapshot(test.pad43('erin-browser'), test.pad43('erin-secret-1'));
+  assert v #>> '{notifications,0,id}' = 'update', format('the browser lists it, got %s', v);
+  v := public.realtime_push_snapshot(test.pad43('erin-phone'), test.pad43('erin-secret-3'));
+  assert v -> 'notifications' = '[]', format('the phone does not, got %s', v);
+  perform test.act_as('postgres');
+  assert (select body from net.posted) = '{"endpoints": ["https://fcm.googleapis.com/fcm/send/erin-2"]}',
+         'the browser is pushed';
+  assert not exists (select 1 from realtime.sent), 'and the phone is not signalled';
+end
+$$;
+
 \echo '== deleting a web device pushes it, so it reads null and unsubscribes'
 do $$
 begin
@@ -1739,10 +1947,10 @@ returns jsonb language sql stable as $$
   select '{"badge": 7, "notifications": []}'::jsonb
 $$;
 
-create table test.replies (user_id uuid, id text, text text);
+create table test.replies (user_id uuid, id text, text text, device text);
 create or replace function public.realtime_push_reply_for(p_user uuid, p_id text, p_text text)
 returns void language sql as $$
-  insert into test.replies values (p_user, p_id, p_text)
+  insert into test.replies values (p_user, p_id, p_text, current_setting('realtime_push.device', true))
 $$;
 
 create table test.reads (user_id uuid, id text);
@@ -1775,8 +1983,9 @@ begin
          'one read handed over, with the device''s user and the notification id';
   assert (select count(*) from test.replies) = 1, 'one reply handed over';
   assert exists (select 1 from test.replies
-                  where user_id = md5('alice')::uuid and id = 'chat:42' and text = 'See you'),
-         'with the device''s user, the notification id and the text';
+                  where user_id = md5('alice')::uuid and id = 'chat:42' and text = 'See you'
+                    and device = test.pad43('alice-phone')),
+         'with the device''s user, the notification id and the text, and realtime_push.device set to its topic';
 end
 $$;
 
@@ -1808,6 +2017,57 @@ begin
   perform test.act_as('anon');
   assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
          = '{"notifications": []}'::jsonb, 'a JSON null from the replacement becomes an empty snapshot';
+  perform test.act_as('postgres');
+end
+$$;
+
+\echo '== the snapshot sets realtime_push.device to the topic, for the transaction'
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable as $$
+  select jsonb_build_object('notifications', '[]'::jsonb, 'device', current_setting('realtime_push.device', true))
+$$;
+
+do $$
+begin
+  perform test.act_as('anon');
+  assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2')) ->> 'device'
+         = test.pad43('alice-phone'), 'the topic of the device asking';
+  perform test.act_as('postgres');
+end
+$$;
+
+\echo '== the README''s realtime_push_snapshot_for reads the language the device reported'
+-- A stand-in for the app's data. Its name does not start with realtime_push_, so the counts at the top hold.
+create function public.my_shipped_orders(p_user uuid) returns table (id bigint, revision bigint)
+language sql stable as $$ select 42::bigint, 7::bigint $$;
+
+-- Verbatim from README.md, "Your own data instead of the inbox": keep the two in sync.
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable
+set search_path = public, pg_temp as $$
+  select jsonb_build_object('notifications', coalesce(jsonb_agg(jsonb_build_object(
+    'id', 'order:' || o.id,
+    'revision', o.revision,
+    'title', case split_part(d.info ->> 'locale', '-', 1)
+               when 'pt' then 'Pedido enviado'
+               else 'Order shipped'
+             end
+  )), '[]'::jsonb))
+  from my_shipped_orders(p_user) o
+  -- The device asking, and the language it reported ('pt-BR'), if any.
+  left join realtime_push_devices d on d.topic = current_setting('realtime_push.device', true);
+$$;
+
+do $$
+begin
+  perform test.act_as('anon');
+  perform public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '{"locale": "en-US"}');
+  assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
+         = '{"notifications": [{"id": "order:42", "revision": 7, "title": "Order shipped"}]}', 'in English';
+  perform public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '{"locale": "pt-BR"}');
+  assert public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2'))
+         = '{"notifications": [{"id": "order:42", "revision": 7, "title": "Pedido enviado"}]}',
+         'in Portuguese, once the phone reports it';
   perform test.act_as('postgres');
 end
 $$;
@@ -1948,10 +2208,10 @@ begin
 end
 $$;
 
-create table test.actions (user_id uuid, id text, action text);
+create table test.actions (user_id uuid, id text, action text, device text);
 create or replace function public.realtime_push_action_for(p_user uuid, p_id text, p_action text)
 returns void language sql as $$
-  insert into test.actions values (p_user, p_id, p_action)
+  insert into test.actions values (p_user, p_id, p_action, current_setting('realtime_push.device', true))
 $$;
 
 \ir ../realtime_push.sql
@@ -1996,8 +2256,9 @@ begin
   perform test.act_as('postgres');
   assert (select count(*) from test.actions) = 1
          and exists (select 1 from test.actions
-                      where user_id = md5('alice')::uuid and id = 'leave:7' and action = 'decline'),
-         'one action handed over, with the device''s user, the notification id and the action';
+                      where user_id = md5('alice')::uuid and id = 'leave:7' and action = 'decline'
+                        and device = test.pad43('alice-phone')),
+         'one action handed over, with the device''s user, the notification id and the action, and the device set';
 end
 $$;
 

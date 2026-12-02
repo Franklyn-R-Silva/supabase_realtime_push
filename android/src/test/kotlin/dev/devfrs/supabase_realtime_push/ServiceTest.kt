@@ -30,6 +30,7 @@ import org.robolectric.shadows.ShadowLooper
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Duration
+import java.util.Locale
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -322,12 +323,13 @@ internal class ServiceTest {
         assertEquals(1, reports.size)
         val info = reports[0]
         // appVersion is left out when the package has no versionName, as in these tests.
-        assertTrue(info.keys().asSequence().all { it in setOf("exempt", "notifications", "mutedChannels", "foregroundService", "sdk", "appVersion") })
+        assertTrue(info.keys().asSequence().all { it in setOf("exempt", "notifications", "mutedChannels", "foregroundService", "sdk", "appVersion", "locale") })
         assertFalse(info.getBoolean("exempt"))
         assertTrue(info.getBoolean("notifications"))
         assertEquals("""["promotions"]""", info.getJSONArray("mutedChannels").toString())
         assertFalse(info.getBoolean("foregroundService"))
         assertEquals(Build.VERSION.SDK_INT, info.getInt("sdk"))
+        assertEquals(Locale.getDefault().toLanguageTag(), info.getString("locale"))
 
         exempt()
         RealtimePushService.readWithoutService(context, reporting(reports))
@@ -341,6 +343,17 @@ internal class ServiceTest {
         )
         RealtimePushService.readWithoutService(context, reporting(reports))
         assertEquals(3, reports.size)
+
+        // The user picks another language: sent after the next snapshot.
+        val locale = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("pt-BR"))
+            RealtimePushService.readWithoutService(context, reporting(reports))
+        } finally {
+            Locale.setDefault(locale)
+        }
+        assertEquals(4, reports.size)
+        assertEquals("pt-BR", reports[3].getString("locale"))
     }
 
     @Test

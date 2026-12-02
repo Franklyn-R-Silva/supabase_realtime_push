@@ -172,13 +172,13 @@ It creates, in `public`:
 | `realtime_push_register(p_topic, p_secret, p_platform)` | the app, signed in | Links this device to `auth.uid()` |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Unlinks it (on sign-out) |
 | `realtime_push_snapshot(p_topic, p_secret)` | the service (`anon`) | Returns the snapshot, or `null` for an unknown device |
-| `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent, p_expires_at, p_send_at)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices, returns the row id |
-| `realtime_push_send_many(p_users, p_key, p_title, p_body, p_data, p_silent, p_expires_at, p_send_at)` | your backend (`service_role`) | The same, to many users in one statement; returns the row ids |
+| `realtime_push_send(p_user, p_key, p_title, p_body, p_data, p_silent, p_expires_at, p_send_at, p_device)` | your backend (`service_role`) | Puts a notification in the user's inbox, signals their devices (or only `p_device`), returns the row id |
+| `realtime_push_send_many(p_users, p_key, p_title, p_body, p_data, p_silent, p_expires_at, p_send_at, p_device)` | your backend (`service_role`) | The same, to many users in one statement; returns the row ids |
 | `realtime_push_mark_read(p_key)` | the app, signed in | Clears that notification on every device |
 | `realtime_push_mark_all_read()` | the app, signed in | Clears all of the user's notifications on every device |
 | `realtime_push_send_test(p_title, p_body)` | the app, signed in | Sends the user a test notification |
 | `realtime_push_snapshot_for(p_user)` | the snapshot | **Yours to replace** (see below) |
-| `realtime_push_signal(p_users)` | your triggers | Wakes those users' devices |
+| `realtime_push_signal(p_users, p_devices)` | your triggers | Wakes those users' devices, and the devices of `p_devices` (topics) |
 | `realtime_push_signal_due()` | `pg_cron`, every minute | Wakes the users whose scheduled notifications just became due |
 | `realtime_push_reply(p_topic, p_secret, p_id, p_text)` | the service (`anon`) | Takes a reply typed in the notification |
 | `realtime_push_reply_for(p_user, p_id, p_text)` | the reply | **Yours to replace** ([reply](#reply-from-the-notification)) |
@@ -402,6 +402,25 @@ select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_p
 
 The app's own `select` on `realtime_push_notifications` does not see it
 before then either, so an inbox screen cannot show it early.
+
+A notification about the device itself, whoever is signed in on it (update
+the app, a scanner that is not exempt), takes `p_device`: the device's
+`topic`, from [Device health](#device-health). Only that device is signalled,
+and only its snapshot lists and counts it, so it replaces an older one of the
+same key on that device alone. It is deleted with the device. A `p_device`
+that is not one of the user's devices is refused (error `22023`):
+
+```sql
+select realtime_push_send(user_id, 'update', 'Update the app', 'Version 1.4 fixes the scanner',
+                          p_device => topic)
+  from realtime_push_device_health
+ where info ->> 'appVersion' = '1.3.0';
+```
+
+"Mark as read" on that device reads it; on another device it does not, since
+that device never lists it. `realtime_push_mark_read` from the app reads its
+key on every device, as for any notification. `realtime_push_send_many`
+takes `p_device` too, with only its user in `p_users`.
 
 From any backend, over HTTP, with a secret key (`sb_secret_…`):
 
@@ -787,6 +806,35 @@ create trigger chat_message_signal after insert on public.chat_messages
   such as `largeicon`, more than 20 notifications. No rows means the phone
   shows all of it.
 - The shape is in [doc/contract.md §3](doc/contract.md#3-snapshot).
+
+To write in the phone's language, ask which device is reading: every
+function a device calls sets `realtime_push.device` to its topic for the
+transaction, and its row in `realtime_push_devices` has the language it
+reported, `info ->> 'locale'` (such as `pt-BR`; null until the phone reports
+it, and on the web, which does not):
+
+```sql
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable
+set search_path = public, pg_temp as $$
+  select jsonb_build_object('notifications', coalesce(jsonb_agg(jsonb_build_object(
+    'id', 'order:' || o.id,
+    'revision', o.revision,
+    'title', case split_part(d.info ->> 'locale', '-', 1)
+               when 'pt' then 'Pedido enviado'
+               else 'Order shipped'
+             end
+  )), '[]'::jsonb))
+  from my_shipped_orders(p_user) o
+  -- The device asking, and the language it reported ('pt-BR'), if any.
+  left join realtime_push_devices d on d.topic = current_setting('realtime_push.device', true);
+$$;
+```
+
+A version of yours that does not read it works as before. The phone reports
+a new language after the first snapshot that follows the change, so its
+notifications change language at the snapshot after that, quietly, at the
+same `revision`. The inbox translates nothing.
 
 ## Reply from the notification
 
@@ -1204,9 +1252,11 @@ select user_id, seen_at, problem, info ->> 'appVersion' as app_version
 - `channel off`: the user turned off one of the package's message channels.
 
 `info` is the phone's latest report (`exempt`, `notifications`,
-`mutedChannels`, `foregroundService`, `sdk`, `appVersion`) and `reported_at`
-its time. Both stay `null` until the phone reports, for example while it runs
-a version of your app from before this feature.
+`mutedChannels`, `foregroundService`, `sdk`, `appVersion`, and `locale`, its
+language, such as `pt-BR`) and `reported_at` its time. Both stay `null`
+until the phone reports, for example while it runs a version of your app
+from before this feature. `topic` is what `realtime_push_send` takes as
+`p_device`, to reach only that device; the view never shows its secret.
 
 ## Security
 

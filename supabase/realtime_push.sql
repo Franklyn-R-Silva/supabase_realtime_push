@@ -31,7 +31,9 @@
 --       select realtime_push_send(user_id, 'chat:42', 'Ana', 'See you at 3',
 --                                 '{"route": "/chat/42"}');
 --     Same key = same notification, replaced in place. The same one to many
---     users: realtime_push_send_many(array[...], 'route:7', 'New route').
+--     users: realtime_push_send_many(array[...], 'route:7', 'New route'). To
+--     one device of the user only: p_device => its topic, from
+--     realtime_push_device_health.
 --   - Scheduled ones (p_send_at => tomorrow at 9:00) wait until then. To
 --     signal the phones at that time, with pg_cron:
 --       select cron.schedule('realtime-push-due', '* * * * *',
@@ -54,7 +56,10 @@
 --     this file again keeps your version; drop it to get the default back.
 --     Keep it `security invoker` and replace it with `create or replace`: a
 --     drop and create gets Supabase's default grants, which let anyone call it
---     with any user id. Running this file again revokes them.
+--     with any user id. Running this file again revokes them. Which device
+--     asks: current_setting('realtime_push.device', true), its topic, set by
+--     every function a device calls; its row in realtime_push_devices has the
+--     language it reported (info ->> 'locale').
 --   - Replies from the notification: add 'reply', true to a notification in
 --     your realtime_push_snapshot_for, and replace realtime_push_reply_for
 --     (it gets the user id, the notification id and the text) the same way.
@@ -266,6 +271,17 @@ alter table public.realtime_push_notifications
 alter table public.realtime_push_notifications
   add column if not exists send_at timestamptz;
 
+-- The one device it is for (p_device), or null for every device of the
+-- user: only that device is signalled, and the default snapshot lists and
+-- counts it only for that device. The row goes with its device.
+alter table public.realtime_push_notifications
+  add column if not exists device text references public.realtime_push_devices (topic) on delete cascade;
+
+-- Deleting a device deletes its rows by this column.
+create index if not exists realtime_push_notifications_device
+  on public.realtime_push_notifications (device)
+  where device is not null;
+
 -- realtime_push_signal_due reads it every minute.
 create index if not exists realtime_push_notifications_send_at
   on public.realtime_push_notifications (send_at)
@@ -301,6 +317,8 @@ create policy realtime_push_notifications_own on public.realtime_push_notificati
 drop function if exists public.realtime_push_send(uuid, text, text, text, jsonb, boolean);
 drop function if exists public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz);
 drop function if exists public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz);
+drop function if exists public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz);
+drop function if exists public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz);
 
 create or replace function public.realtime_push_send(
   p_user       uuid,
@@ -310,25 +328,36 @@ create or replace function public.realtime_push_send(
   p_data       jsonb default '{}',
   p_silent     boolean default false,
   p_expires_at timestamptz default null,
-  p_send_at    timestamptz default null
+  p_send_at    timestamptz default null,
+  p_device     text default null
 )
 returns bigint
-language sql
+language plpgsql
 volatile
 security definer
 set search_path = ''
 as $$
-  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at, send_at)
+declare
+  v_id bigint;
+begin
+  if p_device is not null
+     and not exists (select 1 from public.realtime_push_devices d where d.topic = p_device and d.user_id = p_user) then
+    raise exception 'realtime_push_send: p_device is not a device of p_user' using errcode = '22023';
+  end if;
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at, send_at, device)
   -- A trigger passing a null column must not fail, and roll back, the write it was called from.
   values (p_user, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
-          p_expires_at, p_send_at)
-  returning id;
+          p_expires_at, p_send_at, p_device)
+  returning id into v_id;
+  return v_id;
+end;
 $$;
 
 -- The same notification to many users in one statement, so the trigger runs
 -- once and signals each device once. Every signal still goes out at commit:
 -- see README "Limits" before sending to a whole fleet. A user listed twice
--- gets one row; a null user is skipped, like a null or empty list.
+-- gets one row; a null user is skipped, like a null or empty list. A device
+-- has one user: with p_device, every user listed must be its owner.
 create or replace function public.realtime_push_send_many(
   p_users      uuid[],
   p_key        text,
@@ -337,20 +366,31 @@ create or replace function public.realtime_push_send_many(
   p_data       jsonb default '{}',
   p_silent     boolean default false,
   p_expires_at timestamptz default null,
-  p_send_at    timestamptz default null
+  p_send_at    timestamptz default null,
+  p_device     text default null
 )
 returns setof bigint
-language sql
+language plpgsql
 volatile
 security definer
 set search_path = ''
 as $$
-  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at, send_at)
+begin
+  if p_device is not null
+     and exists (select 1 from unnest(p_users) u (user_id)
+                  where u.user_id is distinct from (select d.user_id from public.realtime_push_devices d
+                                                     where d.topic = p_device)
+                    and u.user_id is not null) then
+    raise exception 'realtime_push_send_many: p_device is not a device of every user in p_users' using errcode = '22023';
+  end if;
+  return query
+  insert into public.realtime_push_notifications (user_id, key, title, body, data, silent, expires_at, send_at, device)
   select u.user_id, p_key, p_title, coalesce(p_body, ''), coalesce(p_data, '{}'), coalesce(p_silent, false),
-         p_expires_at, p_send_at
+         p_expires_at, p_send_at, p_device
     from (select distinct unnest(p_users)) as u (user_id)
    where u.user_id is not null
   returning id;
+end;
 $$;
 
 -- Rows not due yet are left alone: reading them now would cancel a reminder
@@ -419,7 +459,9 @@ $$;
 -- first, at most 20; badge = the unexpired unread rows of the keys left,
 -- not hidden by a newer row read before they were due, nor a scheduled row
 -- that a newer row of its key replaced while it waited; more = the keys past
--- those 20. Created only when
+-- those 20. A row for one device (p_device) is there only when that device
+-- asks: realtime_push_snapshot sets realtime_push.device to its topic, and
+-- every other row is as if it did not exist. Created only when
 -- missing, so a version you wrote survives running this file again.
 do $do$
 begin
@@ -435,6 +477,7 @@ begin
           from public.realtime_push_notifications n
          where n.user_id = p_user
            and n.read_at is null
+           and (n.device is null or n.device = current_setting('realtime_push.device', true))
            -- Not due yet: not sent, so the row it will replace stays until then.
            and (n.send_at is null or n.send_at <= now())
            -- Replaced for good by a newer row of its key read before it was due: a
@@ -445,7 +488,8 @@ begin
            and (n.send_at is null
                 or not exists (select 1 from public.realtime_push_notifications r
                                 where r.user_id = p_user and r.key = n.key and r.id > n.id
-                                  and r.read_at is not null and r.read_at < n.send_at))
+                                  and r.read_at is not null and r.read_at < n.send_at
+                                  and (r.device is null or r.device = current_setting('realtime_push.device', true))))
       ),
       newest as (
         select distinct on (u.key) u.*
@@ -527,6 +571,11 @@ begin
     update public.realtime_push_devices set seen_at = now() where topic = p_topic;
   end if;
 
+  -- Which device asks, until the transaction ends, for realtime_push_snapshot_for
+  -- (the reply, read and action functions set it too). anon and authenticated
+  -- cannot call the *_for functions, so no client can make it up for them.
+  perform set_config('realtime_push.device', p_topic, true);
+
   -- null means "unknown device" and stops the service for good; a replaced
   -- snapshot_for that finds no rows must mean an empty shade instead. So must
   -- a JSON null (a jsonb column holding null): PostgREST sends it as null too.
@@ -588,6 +637,7 @@ begin
     raise exception 'realtime_push_reply: empty id or text' using errcode = '22023';
   end if;
 
+  perform set_config('realtime_push.device', p_topic, true);
   perform public.realtime_push_reply_for(v_user, p_id, p_text);
   return true;
 end;
@@ -598,7 +648,8 @@ $$;
 -- =============================================================================
 
 -- What "Mark as read" does is yours, like a reply. The default reads the
--- user's inbox rows of that key, which signals every device of theirs.
+-- user's inbox rows of that key that the device asking lists (not those for
+-- another device), which signals every device that lists them.
 -- Created only when missing, so a version you wrote survives running this
 -- file again.
 do $do$
@@ -615,7 +666,8 @@ begin
        where user_id = p_user
          and key = p_id
          and read_at is null
-         and (send_at is null or send_at <= now());
+         and (send_at is null or send_at <= now())
+         and (device is null or device = current_setting('realtime_push.device', true));
     $fn$;
   end if;
 end
@@ -647,6 +699,7 @@ begin
     raise exception 'realtime_push_read: empty id' using errcode = '22023';
   end if;
 
+  perform set_config('realtime_push.device', p_topic, true);
   perform public.realtime_push_read_for(v_user, p_id);
   return true;
 end;
@@ -707,6 +760,7 @@ begin
     return null;
   end if;
 
+  perform set_config('realtime_push.device', p_topic, true);
   v_snapshot := public.realtime_push_snapshot_for(v_user);
   if not exists (
     select 1
@@ -742,7 +796,7 @@ as $$
 begin
   if jsonb_typeof(p_info) is distinct from 'object'
      or octet_length(p_info::text) > 4096
-     or p_info - array['exempt', 'notifications', 'mutedChannels', 'foregroundService', 'sdk', 'appVersion'] <> '{}' then
+     or p_info - array['exempt', 'notifications', 'mutedChannels', 'foregroundService', 'sdk', 'appVersion', 'locale'] <> '{}' then
     raise exception 'realtime_push_report: info must be an object of the known keys, at most 4 KB'
       using errcode = '22023';
   end if;
@@ -761,7 +815,8 @@ end;
 $$;
 
 -- For admins: every device, and why it may miss notifications. problem is
--- null when nothing is wrong. It compares jsonb values instead of casting
+-- null when nothing is wrong; topic is what realtime_push_send's p_device
+-- takes (never the secret). It compares jsonb values instead of casting
 -- them, so a phone that stored odd values cannot make the view fail.
 create or replace view public.realtime_push_device_health as
 select d.user_id,
@@ -777,7 +832,9 @@ select d.user_id,
          -- A message channel: the "connected" one is the user's to hide.
          case when d.info @? '$.mutedChannels[*] ? (@ starts with "supabase_realtime_push_messages")'
               then 'channel off' end
-       ), '') as problem
+       ), '') as problem,
+       -- Last: create or replace view only adds columns at the end.
+       d.topic
   from public.realtime_push_devices d;
 
 -- It reads every user's devices: a view in public is in the API unless
@@ -841,7 +898,9 @@ $$;
 -- watch, and one that returns reads the snapshot when it joins, so nothing is
 -- lost. A web device is seen only when woken, so none is skipped: its push
 -- service answers 410 once the browser is gone, and the subscription goes.
-create or replace function public.realtime_push_signal(p_users uuid[])
+-- p_devices adds single devices by topic (rows sent with p_device).
+drop function if exists public.realtime_push_signal(uuid[]);
+create or replace function public.realtime_push_signal(p_users uuid[], p_devices text[] default null)
 returns void
 language plpgsql
 volatile
@@ -852,14 +911,14 @@ begin
   perform public.realtime_push_wake_web(array(
     select d.subscription ->> 'endpoint'
       from public.realtime_push_devices d
-     where d.user_id = any (p_users)
+     where (d.user_id = any (p_users) or d.topic = any (p_devices))
        and d.platform = 'web'
        and d.subscription is not null));
   -- Its own block: a failure must not undo the web push pg_net queued above.
   begin
     perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
        from public.realtime_push_devices d
-      where d.user_id = any (p_users)
+      where (d.user_id = any (p_users) or d.topic = any (p_devices))
         and d.platform <> 'web'
         and d.seen_at > now() - interval '60 days';
   exception when others then
@@ -892,7 +951,8 @@ $$;
 -- README's trim keeps the ones that hide, so a nightly trim of the inbox
 -- wakes no phone.
 -- Neither does inserting rows not due yet: realtime_push_signal_due signals
--- them then.
+-- them then. A row for one device signals that device, the rest every device
+-- of the user.
 create or replace function public.realtime_push_notifications_changed()
 returns trigger
 language plpgsql
@@ -900,38 +960,45 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_uncovered uuid[];
+  v_users            uuid[];
+  v_devices          text[];
+  v_uncovered        uuid[];
+  v_uncovered_device text[];
 begin
   -- Planned for each delete by execute: a cached plan keeps the size of the
   -- first delete, then probes a big trim row by row, or scans every unread
   -- row for a one-row delete.
   if tg_op = 'DELETE' then
     execute $q$
-      select array(
-        select distinct c.user_id
-          -- One lookup per key, from its newest deleted row: the deleted rows stay in the
-          -- index until vacuum, so one per row walked them all again, quadratic on a busy key.
-          from (select d.user_id, d.key, max(d.id) as id from changed d
-                 where d.send_at is null or d.send_at <= now()
-                 group by d.user_id, d.key) c
-         where exists (select 1 from public.realtime_push_notifications o
-                        where o.user_id = c.user_id and o.key = c.key and o.id < c.id
-                          and o.read_at is null
-                          and (o.send_at is null or o.send_at <= now())
-                          and (o.expires_at is null or o.expires_at > now())))
-    $q$ into v_uncovered;
+      select array_agg(distinct c.user_id) filter (where c.device is null),
+             array_agg(distinct c.device) filter (where c.device is not null)
+        -- One lookup per key, from its newest deleted row: the deleted rows stay in the
+        -- index until vacuum, so one per row walked them all again, quadratic on a busy key.
+        from (select d.user_id, d.key, d.device, max(d.id) as id from changed d
+               where d.send_at is null or d.send_at <= now()
+               group by d.user_id, d.key, d.device) c
+       where exists (select 1 from public.realtime_push_notifications o
+                      where o.user_id = c.user_id and o.key = c.key and o.id < c.id
+                        and o.read_at is null
+                        and (o.send_at is null or o.send_at <= now())
+                        and (o.expires_at is null or o.expires_at > now())
+                        -- A row for one device hid only what that device lists.
+                        and (c.device is null or o.device is null or o.device = c.device))
+    $q$ into v_uncovered, v_uncovered_device;
   end if;
-  -- A user in both arrays is still signalled once.
-  perform public.realtime_push_signal(array(
-    select distinct c.user_id from changed c
-     where case tg_op
-             when 'DELETE' then c.read_at is null
-                                and (c.send_at is null or c.send_at <= now())
-                                and (c.expires_at is null or c.expires_at > now())
-             when 'INSERT' then c.send_at is null or c.send_at <= now()
-             else true
-           end
-  ) || v_uncovered);
+  select array_agg(distinct c.user_id) filter (where c.device is null),
+         array_agg(distinct c.device) filter (where c.device is not null)
+    into v_users, v_devices
+    from changed c
+   where case tg_op
+           when 'DELETE' then c.read_at is null
+                              and (c.send_at is null or c.send_at <= now())
+                              and (c.expires_at is null or c.expires_at > now())
+           when 'INSERT' then c.send_at is null or c.send_at <= now()
+           else true
+         end;
+  -- A user in both arrays, or a device of a listed user, is still signalled once.
+  perform public.realtime_push_signal(v_users || v_uncovered, v_devices || v_uncovered_device);
   return null;
 end;
 $$;
@@ -959,7 +1026,7 @@ create trigger realtime_push_notifications_deleted
 -- two runs shows at the phone's next periodic check; one signalled twice
 -- costs one more snapshot read. Every user due in that minute is signalled
 -- at one commit: spread a fleet's send_at over several minutes (README
--- "Limits").
+-- "Limits"). A row for one device signals that device only.
 create or replace function public.realtime_push_signal_due()
 returns void
 language sql
@@ -967,13 +1034,12 @@ volatile
 security definer
 set search_path = ''
 as $$
-  select public.realtime_push_signal(array(
-    select distinct n.user_id
-      from public.realtime_push_notifications n
-     where n.send_at > now() - interval '1 minute'
-       and n.send_at <= now()
-       and n.read_at is null
-  ));
+  select public.realtime_push_signal(array_agg(distinct n.user_id) filter (where n.device is null),
+                                     array_agg(distinct n.device) filter (where n.device is not null))
+    from public.realtime_push_notifications n
+   where n.send_at > now() - interval '1 minute'
+     and n.send_at <= now()
+     and n.read_at is null;
 $$;
 
 -- A deleted device (unregistered, its session ended, its user deleted, your
@@ -1168,8 +1234,8 @@ $$;
 revoke all on function public.realtime_push_register(text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_unregister(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_subscribe(text, text, jsonb) from public, anon, authenticated;
-revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) from public, anon, authenticated;
-revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) from public, anon, authenticated;
+revoke all on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text) from public, anon, authenticated;
+revoke all on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_read(text) from public, anon, authenticated;
 revoke all on function public.realtime_push_mark_all_read() from public, anon, authenticated;
 revoke all on function public.realtime_push_send_test(text, text) from public, anon, authenticated;
@@ -1182,7 +1248,7 @@ revoke all on function public.realtime_push_read(text, text, text) from public, 
 revoke all on function public.realtime_push_action_for(uuid, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_action(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_report(text, text, jsonb) from public, anon, authenticated;
-revoke all on function public.realtime_push_signal(uuid[]) from public, anon, authenticated;
+revoke all on function public.realtime_push_signal(uuid[], text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_wake_web(text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_web_gone(text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal_due() from public, anon, authenticated;
@@ -1201,9 +1267,9 @@ grant execute on function public.realtime_push_read(text, text, text) to anon, a
 grant execute on function public.realtime_push_action(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_report(text, text, jsonb) to anon, authenticated;
 grant execute on function public.realtime_push_subscribe(text, text, jsonb) to anon, authenticated;
-grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
-grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz) to service_role;
-grant execute on function public.realtime_push_signal(uuid[]) to service_role;
+grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text) to service_role;
+grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text) to service_role;
+grant execute on function public.realtime_push_signal(uuid[], text[]) to service_role;
 grant execute on function public.realtime_push_signal_due() to service_role;
 grant execute on function public.realtime_push_check(uuid) to service_role;
 grant execute on function public.realtime_push_web_gone(text[]) to service_role;
