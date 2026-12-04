@@ -99,6 +99,32 @@ supabase start
 example/integration_test/e2e.sh
 ```
 
+The workflow's `web` job checks the web path in headless Google Chrome,
+driven by Playwright, against a local Supabase of its own. Chrome, because
+Chromium builds lack the keys of Google's push service; with a profile of its
+own, because in an incognito-like context subscribing is refused.
+[`example/integration_test/web_e2e.sh`](example/integration_test/web_e2e.sh)
+makes a VAPID key pair, serves the realtime-push-web Edge Function with
+`supabase functions serve`, points `realtime_push_web_config` at it through
+`pg_net`, and builds
+[`web_e2e.dart`](example/integration_test/web_e2e.dart) as a web app that
+signs in, registers the browser and calls `start`.
+[`web_e2e.mjs`](example/integration_test/web_e2e.mjs) opens it with the
+notification permission granted and reads the worker's notifications with
+`getNotifications()`. It checks that:
+
+- `start` subscribes the browser to Google's push service;
+- a `realtime_push_send` from `psql` shows the notification, through the
+  function and the push service;
+- deleting its row removes it.
+
+To run it yourself, with Docker, the Supabase CLI, Flutter, Node, Python 3 and
+Google Chrome, from the repository root, after `supabase start`:
+
+```bash
+example/integration_test/web_e2e.sh
+```
+
 ## Changelog
 
 A change an app or its database would notice adds a bullet to `CHANGELOG.md`,
