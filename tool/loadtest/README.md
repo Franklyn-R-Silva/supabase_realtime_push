@@ -21,7 +21,7 @@ loadtest > Run workflow). The results go to `doc/scale.md`.
 
 Why k6 and not the service's own Kotlin: `Phoenix` builds the frames without
 Android, but `PhoenixSocket`, which joins, beats and filters the frames, runs on
-an Android `Handler`, and a JVM with OkHttp would hold two threads per socket.
+an Android `Handler`, and a JVM with OkHttp would hold a reading thread per socket.
 k6 holds thousands of WebSockets in one process and runs 50 devices per VU
 (`PER_VU`) on one event loop.
 
