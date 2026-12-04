@@ -396,9 +396,11 @@ alone; then it shows with that time. A notification sent with the same key
 in the meantime replaces it for good: it never shows, and the badge does not
 count it. To wake the phones at that time, run
 `realtime_push_signal_due()` every minute with `pg_cron`. A late or skipped
-run is made up by the next one. Without the job, the reminder shows at the
-phone's next periodic check (about every 5 minutes, longer in Doze); a
-browser has none and shows it at its next push:
+run is made up by the next one, but a row whose transaction commits after its
+`send_at` can be missed: schedule it at least a few seconds ahead. Without the
+job, or for such a row, the reminder shows at the phone's next periodic check
+(about every 5 minutes, longer in Doze); a browser has none and shows it at
+its next push:
 
 ```sql
 select realtime_push_send('9f3c…'::uuid, 'appointment:7', 'Dentist at 9:00', 'In one hour',
