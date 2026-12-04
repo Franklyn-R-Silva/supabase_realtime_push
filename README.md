@@ -842,8 +842,8 @@ create trigger chat_message_signal after insert on public.chat_messages
 To write in the phone's language, ask which device is reading: every
 function a device calls sets `realtime_push.device` to its topic for the
 transaction, and its row in `realtime_push_devices` has the language it
-reported, `info ->> 'locale'` (such as `pt-BR`; null until the phone reports
-it, and on the web, which does not):
+reported, `info ->> 'locale'` (such as `pt-BR`; null until the device
+reports it):
 
 ```sql
 create or replace function public.realtime_push_snapshot_for(p_user uuid)
@@ -869,8 +869,8 @@ notifications change language at the snapshot after that, quietly, at the
 same `revision`. The inbox translates nothing.
 
 The phone reports its time zone too, `info ->> 'timeZone'` (such as
-`America/Recife`; null until it reports, on the web, and for a name this
-database does not know, which the report leaves out), for times written on its
+`America/Recife`; null until it reports, and for a name this database does
+not know, which the report leaves out), for times written on its
 clock and for quiet hours. This one keeps a user's notifications `silent`
 between the hours they picked, kept in your own tables:
 
@@ -1319,6 +1319,13 @@ select user_id, seen_at, problem, info ->> 'appVersion' as app_version
 - `no push subscription`: a browser whose push service dropped its
   subscription ([Web](#web)), until the app's next `start`.
 
+A browser reports `notifications` (the permission is granted), `locale` and
+`timeZone` only: at `start`, also when the user refused the permission there,
+and after a push whose snapshot it applies, when one of them changed. A
+browser that blocked notifications later gets no push to report it with:
+it shows `no push subscription` once its push service drops the
+subscription, and `notifications off` at the app's next `start`.
+
 `info` is the phone's latest report (`exempt`, `notifications`,
 `mutedChannels`, `foregroundService`, `sdk`, `appVersion`, `locale`, its
 language, such as `pt-BR`, and `timeZone`, such as `America/Recife`) and
@@ -1362,8 +1369,9 @@ never shows its secret.
   `pt-BR`) and its time zone (`timeZone`, such as `America/Recife`) ([Device
   health](#device-health)). That is all: no notification content, and nothing
   that identifies the phone or its user beyond the row it already has. Only
-  `service_role` can read it. The database refuses a report with other keys or
-  over 4 KB, and a report signals nothing.
+  `service_role` can read it. A browser reports only whether its notifications
+  are on, its language and its time zone. The database refuses a report with
+  other keys or over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

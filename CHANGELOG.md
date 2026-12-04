@@ -2,6 +2,9 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: the browser reports `notifications`, `locale` and `timeZone` to
+  device health, at `start` (also when the permission is refused there, so
+  `notifications off` shows) and after a push, when one of them changed.
 - The phone's time zone: the device health report carries `timeZone`
   (`TimeZone.getDefault().id`, such as `America/Recife`; left out when the
   database does not know the name), sent again after the first snapshot that

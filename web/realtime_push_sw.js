@@ -137,6 +137,18 @@ async function sync() {
   prune(memory.dismissed, listed);
   await idb('put', memory, 'memory');
   await setBadge(typeof snapshot.badge === 'number' ? snapshot.badge : 0);
+  // Woken by a push, so granted, unless the user blocked it since and the browser kept the subscription.
+  await report(state, (self.Notification?.permission ?? 'granted') === 'granted').catch(() => {});
+}
+
+// What the browser tells device health (doc/contract.md §7), sent when it differs from the last one
+// sent: a network error, 5xx, 408 or 429 tries again after the next snapshot, any other answer counts.
+async function report(state, notifications) {
+  const info = { notifications, locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+  const key = JSON.stringify(info);
+  if ((await idb('get', 'reported')) === key) return;
+  const { status } = await rpc(state, 'realtime_push_report', { p_info: info });
+  if (status < 500 && status !== 408 && status !== 429) await idb('put', key, 'reported');
 }
 
 // A swipe or a tap hides the notification until its revision grows (doc/contract.md §4).
@@ -166,6 +178,13 @@ async function command(message) {
         snapshotFunction: message.snapshotFunction,
         appUrl: message.appUrl,
       };
+      // The row may be new (registered again after rejected): the first report after start always goes.
+      await idb('delete', 'reported');
+      if (!message.notifications) {
+        // Refused in the page: device health says "notifications off" for this browser.
+        await report(next, false).catch(() => {});
+        throw new Error('notification permission not granted');
+      }
       await idb('put', next, 'state');
       const options = {
         userVisibleOnly: true,
@@ -192,7 +211,7 @@ async function command(message) {
       await closeAll();
       await unsubscribe();
       if (message.forgetDevice) {
-        for (const key of ['state', 'memory', 'launchTap']) await idb('delete', key);
+        for (const key of ['state', 'memory', 'launchTap', 'reported']) await idb('delete', key);
       } else if (state) {
         await idb('put', { ...state, status: 'stopped' }, 'state');
       }
