@@ -43,6 +43,7 @@ Without the battery exemption Android shows a low-priority "connected" notificat
 - [README](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/README.md): Setup from the database to the first notification, your own data, reply, channels, battery modes, security, limits, troubleshooting
 - [Contract](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/contract.md): How the Dart API, the Android service and the database talk: device credentials, Realtime, the snapshot shape, reconciling the shade
 - [Comparison](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/comparison.md): How it differs from FCM, UnifiedPush (ntfy, NextPush), Pushy and OneSignal, and when not to use it
+- [Managed fleets](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/fleets.md): What a device management (MDM) tool can do: the battery exemption (Samsung Knox, Zebra; Android Enterprise has none), the notification permission, the Supabase URL and key as managed configurations. From the docs, not yet checked on a real MDM
 - [SQL](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/supabase/realtime_push.sql): The script to run: device registration, snapshot, signal, inbox, reply
 - [Example](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/example/lib/main.dart): An app that signs in, registers the device and starts the service
 
