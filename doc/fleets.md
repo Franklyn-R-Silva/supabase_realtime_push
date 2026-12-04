@@ -21,16 +21,20 @@ roles for other kinds of app.
 
 Vendors fill the gap:
 
-- **Samsung:** in the MDM console's Knox Service Plugin configuration,
-  Application management policies > Battery optimization allowlist, with the
-  app's package name. It needs a fully managed device or a work profile and
+- **Samsung:** in the MDM console's Knox Service Plugin configuration, under
+  Device-wide policies, turn on "Enable device policy controls" and
+  Application management policies > "Enable application management controls",
+  then add the app's package name to that section's Battery optimization
+  allowlist. It needs a fully managed device or a work profile and
   a Knox Platform for Enterprise premium license ([Knox KBA][knox-kba]). From
   code: Knox SDK `ApplicationPolicy.addPackageToBatteryOptimizationWhiteList`
   ([Knox SDK][knox-sdk]).
 - **Zebra:** Zebra OEMConfig, Package Configuration > Feature Variance
   "Exempt from Battery Optimization", MX 9.3+ ([OEMConfig][zebra-oem]); or
-  the MX App Manager's `BatteryOptimization` action, MX 7.0+
-  ([App Manager][zebra-appmgr]).
+  the MX App Manager's `BatteryOptimization` action, MX 7.0+, with the
+  package name in "Exclude App(s) from Battery Optimization"
+  (`RemovePackageNames`; "Add App(s) to Battery Optimization" does the
+  opposite) ([App Manager][zebra-appmgr]).
 
 Neither says whether its list is the one
 `PowerManager.isIgnoringBatteryOptimizations` reads, which is what this
