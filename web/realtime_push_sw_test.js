@@ -98,3 +98,41 @@ Deno.test("an older snapshot never lands after a newer one", async () => {
   check(reads === 2, `two reads, got ${reads}`);
   check(shown.size === 0, `the newer snapshot is what shows, got ${[...shown.keys()]}`);
 });
+
+Deno.test("the snapshot's badge sets the app badge, and nothing failing there fails the apply", async () => {
+  let badge;
+  navigator.setAppBadge = (count) => Promise.resolve((badge = count));
+  navigator.clearAppBadge = () => Promise.resolve((badge = "cleared"));
+  const snapshot = (value) => () => Promise.resolve(Response.json(value));
+
+  running();
+  globalThis.fetch = snapshot({ badge: 3, notifications: [] });
+  await push();
+  check(badge === 3, `set to 3, got ${badge}`);
+
+  // A badge Android ignores, and a null snapshot (signed out), clear it.
+  for (const value of [{ badge: 0 }, {}, { badge: "3" }, null]) {
+    running();
+    badge = 3;
+    globalThis.fetch = snapshot(value);
+    await push();
+    check(badge === "cleared", `${JSON.stringify(value)} clears it, got ${badge}`);
+  }
+
+  running();
+  badge = 3;
+  await call({ method: "stop" });
+  check(badge === "cleared", `stop clears it, got ${badge}`);
+
+  // Refused (no notification permission), or no Badging API at all.
+  for (const setAppBadge of [() => Promise.reject(new Error("NotAllowedError")), undefined]) {
+    running();
+    navigator.setAppBadge = setAppBadge;
+    globalThis.fetch = snapshot({ badge: 2, notifications: [{ id: "a", revision: 1, title: "shown" }] });
+    await push();
+    check(shown.has("a"), "the notification shows anyway");
+    check(db.get("memory")?.alerted.a === 1, "and the apply is kept");
+  }
+  delete navigator.setAppBadge;
+  delete navigator.clearAppBadge;
+});
