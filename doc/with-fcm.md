@@ -31,8 +31,10 @@ can be installed, turned off or updated after the app.
   `stop(forgetDevice: true)`.
 - **This package:** [step 3](../README.md#3-register-and-start-after-sign-in).
   If the phone stored an FCM token before, delete it from your table (keep it
-  in the app's preferences to know which), or FCM may still reach the phone
-  and it shows each notification twice.
+  in the app's preferences to know which). Play services that were only
+  updating can work again before the next app start moves the phone back to
+  FCM; with its token still there, the phone meanwhile gets each notification
+  from both paths.
 
 ## 2. Two device lists, one inbox
 
@@ -71,7 +73,9 @@ or dismisses it. So does one past its `expires_at`. A reminder sent with
 `p_send_at` reaches FCM phones only if a job of yours sends it to FCM when it
 is due: the webhook fires at the insert, and `realtime_push_signal_due` signals
 this package's devices only. Reply, "Mark as read" and the buttons from the
-notification are this package's too.
+notification are this package's too. So is `silent`: FCM alerts for every
+row, unless your function sends the silent ones to a channel of your app
+without sound (`android.notification.channel_id`).
 
 ## 4. Taps
 
