@@ -47,6 +47,8 @@ import kotlin.concurrent.thread
  * handshake, join and snapshot per minute all night. The watch reads the snapshot instead,
  * and turning the screen on reconnects. Plugged in, with `keepAliveWhileCharging` and
  * `foregroundService`, a wake lock keeps the CPU awake instead, and the socket open as with the screen on.
+ *
+ * tool/loadtest/device.js copies its reconnect, watch and retry logic, screen on: change the two together.
  */
 internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     companion object {
@@ -54,14 +56,15 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 
         /** Started with startForegroundService: Android kills the app unless startForeground follows, exempt or not. */
         private const val EXTRA_FOREGROUND_REQUIRED = "dev.devfrs.supabase_realtime_push.FOREGROUND_REQUIRED"
-        private const val WATCH_INTERVAL_MS = 5 * 60_000L
+        // Internal, like REFUSALS_BEFORE_WAIT and SNAPSHOT_RETRIES: PhoenixTest checks tool/loadtest/phoenix.js has the same.
+        internal const val WATCH_INTERVAL_MS = 5 * 60_000L
         private const val WAKE_MS = 20_000L
 
         /** Refusals in a row (HTTP 429, a refused join) after which a reconnect waits [WATCH_INTERVAL_MS]. */
-        private const val REFUSALS_BEFORE_WAIT = 3
+        internal const val REFUSALS_BEFORE_WAIT = 3
 
         /** Retries of a failed snapshot read, after about 2, 4 and 8 s, before leaving it to the next signal or watch. */
-        private const val SNAPSHOT_RETRIES = 3
+        internal const val SNAPSHOT_RETRIES = 3
 
         /** Throws when Android refuses (Android 12+ from the background, for instance). */
         fun start(context: Context) {

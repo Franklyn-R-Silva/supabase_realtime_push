@@ -155,6 +155,12 @@ internal class PhoenixTest {
                 val args = list.getJSONArray(i).getJSONArray(0)
                 val actual: Any? = when (name) {
                     "HEARTBEAT_MS" -> Phoenix.HEARTBEAT_MS
+                    "OPEN_TIMEOUT_MS" -> PhoenixSocket.OPEN_TIMEOUT_MS
+                    "JOIN_TIMEOUT_MS" -> PhoenixSocket.JOIN_TIMEOUT_MS
+                    "CHECK_TIMEOUT_MS" -> PhoenixSocket.CHECK_TIMEOUT_MS
+                    "WATCH_INTERVAL_MS" -> RealtimePushService.WATCH_INTERVAL_MS
+                    "REFUSALS_BEFORE_WAIT" -> RealtimePushService.REFUSALS_BEFORE_WAIT
+                    "SNAPSHOT_RETRIES" -> RealtimePushService.SNAPSHOT_RETRIES
                     "backoffMs" -> Phoenix.backoffMs(args.getInt(0))
                     "reconnectDelayMs" -> Phoenix.reconnectDelayMs(args.getInt(0), args.getLong(1), args.getDouble(2))
                     "nextAttempt" -> Phoenix.nextAttempt(args.getInt(0), args.getLong(1))

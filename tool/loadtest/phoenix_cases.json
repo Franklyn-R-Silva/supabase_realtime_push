@@ -1,5 +1,11 @@
 {
   "HEARTBEAT_MS": [[[], 25000]],
+  "OPEN_TIMEOUT_MS": [[[], 60000]],
+  "JOIN_TIMEOUT_MS": [[[], 15000]],
+  "CHECK_TIMEOUT_MS": [[[], 10000]],
+  "WATCH_INTERVAL_MS": [[[], 300000]],
+  "REFUSALS_BEFORE_WAIT": [[[], 3]],
+  "SNAPSHOT_RETRIES": [[[], 3]],
   "backoffMs": [[[0], 1000], [[3], 10000], [[4], 30000], [[9], 30000]],
   "reconnectDelayMs": [
     [[0, 0, 0.0], 500],

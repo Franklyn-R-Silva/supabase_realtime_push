@@ -15,7 +15,7 @@ loadtest > Run workflow). The results go to `doc/scale.md`.
 |---|---|
 | `seed.sql` | Registers the devices in bulk, as `realtime_push_register` stores them: users `loadtest-<n>@example.invalid`, a random topic and secret per device with the secret's sha256 in the table, and unread notifications per user. Prints each device's `topic,secret` |
 | `device.js` | The devices, for [k6](https://grafana.com/docs/k6/latest/). Each one does what `RealtimePushService` and `PhoenixSocket` do with the screen on: one WebSocket joined to `push:<topic>`, a heartbeat every 25 s, `realtime_push_snapshot` on join, on each signal and on the 5-minute watch, and the service's backoff, refusal wait and snapshot retries |
-| `phoenix.js` | `Phoenix.kt`'s frames (join, heartbeat, which frames count) and delays. `PhoenixTest` and `phoenix_test.js` check both against `phoenix_cases.json`, so the load test cannot drift from the service |
+| `phoenix.js` | `Phoenix.kt`'s frames (join, heartbeat) and delays, and the timeouts and limits of `PhoenixSocket` and `RealtimePushService`. `PhoenixTest` and `phoenix_test.js` check both against `phoenix_cases.json`. Which frames count (`receive`) and `device.js`'s reconnect, watch and retry logic are copied by hand: change them with the Kotlin |
 | `run.sh` | Seeds, runs k6, drives one scenario (a restart, the sends) and prints its numbers |
 | `report.sql` | The numbers of one phase, from the events CSV |
 

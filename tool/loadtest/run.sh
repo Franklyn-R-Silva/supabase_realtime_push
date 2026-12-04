@@ -66,7 +66,7 @@ sql -v devices="$DEVICES" -v users="${USERS:-$DEVICES}" -v inbox="${INBOX:-1}" -
 start=$(now)
 k6 run --quiet --log-format raw --console-output "$out/events.csv" \
   -e SUPABASE_URL="$API_URL" -e KEY="$KEY" -e DEVICES_CSV="$out/devices.csv" \
-  -e DURATION_S=$((duration + 60)) -e RAMP_S="${RAMP_S:-10}" -e WATCH_S="${WATCH_S:-300}" -e PER_VU="${PER_VU:-50}" \
+  -e DURATION_S=$((duration + 60)) -e RAMP_S="${RAMP_S:-10}" -e WATCH_S="${WATCH_S:-}" -e PER_VU="${PER_VU:-50}" \
   "$dir/device.js" >"$out/k6.txt" 2>&1 &
 k6=$!
 trap 'kill $k6 2>/dev/null || true' EXIT

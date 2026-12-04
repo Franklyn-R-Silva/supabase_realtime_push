@@ -134,7 +134,8 @@ internal class PhoenixSocket(
         fun onDropped(reason: String, joinedForMs: Long, refused: Boolean = false)
     }
 
-    private companion object {
+    // Internal: PhoenixTest checks tool/loadtest/phoenix.js has the same. device.js copies this class's logic: change the two together.
+    internal companion object {
         const val CHECK_TIMEOUT_MS = 10_000L
         const val JOIN_TIMEOUT_MS = 15_000L
 

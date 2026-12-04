@@ -4,6 +4,10 @@
 // each signal and on the 5-minute watch, the same backoff and retries. PER_VU devices
 // share one VU's event loop, so 10,000 devices take 200 VUs, not 10,000.
 //
+// Tests pin phoenix.js to the Kotlin; this file's logic (connect, fail, watch, the read
+// funnel and its retries) is copied by hand from PhoenixSocket and RealtimePushService.
+// Change it with them.
+//
 // Each event is a console line: device,event,t_ms,ms,detail. With --log-format raw
 // --console-output events.csv that file is the CSV.
 //   join      ms: from connect to the join's ok
@@ -29,14 +33,8 @@ const devices = new SharedArray('devices', () =>
 );
 const perVu = Number(__ENV.PER_VU || 50);
 const rampMs = Number(__ENV.RAMP_S || 10) * 1000;
-const watchMs = Number(__ENV.WATCH_S || 300) * 1000;
-
-// PhoenixSocket's and RealtimePushService's private constants.
-const OPEN_TIMEOUT_MS = 60000;
-const JOIN_TIMEOUT_MS = 15000;
-const CHECK_TIMEOUT_MS = 10000;
-const REFUSALS_BEFORE_WAIT = 3;
-const SNAPSHOT_RETRIES = 3;
+const watchMs = __ENV.WATCH_S ? Number(__ENV.WATCH_S) * 1000 : phoenix.WATCH_INTERVAL_MS;
+const { OPEN_TIMEOUT_MS, JOIN_TIMEOUT_MS, CHECK_TIMEOUT_MS, REFUSALS_BEFORE_WAIT, SNAPSHOT_RETRIES } = phoenix;
 
 const snapshotUrl = `${supabaseUrl.replace(/\/+$/, '')}/rest/v1/rpc/realtime_push_snapshot`;
 // Snapshot.kt's rpcRequest, and its client's 10 s call timeout.

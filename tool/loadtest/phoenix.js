@@ -1,7 +1,14 @@
-// The frames and delays of android/.../Phoenix.kt, for device.js. phoenix_test.js
-// and PhoenixTest check both against phoenix_cases.json: change all of them together.
+// The frames and delays of android/.../Phoenix.kt, and the timeouts and limits of
+// PhoenixSocket and RealtimePushService, for device.js. phoenix_test.js and
+// PhoenixTest check both against phoenix_cases.json: change all of them together.
 
 export const HEARTBEAT_MS = 25000;
+export const OPEN_TIMEOUT_MS = 60000;
+export const JOIN_TIMEOUT_MS = 15000;
+export const CHECK_TIMEOUT_MS = 10000;
+export const WATCH_INTERVAL_MS = 300000;
+export const REFUSALS_BEFORE_WAIT = 3;
+export const SNAPSHOT_RETRIES = 3;
 const BACKOFF_MS = [1000, 2000, 5000, 10000, 30000];
 const LONG_SESSION_MS = 60000;
 const SOON_MS = 5000;
