@@ -1327,7 +1327,8 @@ while it runs a version of your app from before this feature. `topic` is what
 `realtime_push_send` takes as `p_device`, to reach only that device; the view
 never shows its secret. Keys `realtime_push.sql` does not know yet, sent by a
 newer version of the package, are left out and the rest is stored: run the
-script again to get them.
+script again to get them. The 0.2.0 script refuses the whole report instead
+(error `22023`).
 
 ## Security
 
