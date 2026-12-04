@@ -101,8 +101,9 @@ if (url != null && key != null) {
 }
 ```
 
-Your Supabase client needs the same two values, so read them before you
-create it.
+Give `Supabase.initialize` the same two values, so the service never gets a
+key from another project
+([3. Register and start](../README.md#3-register-and-start-after-sign-in)).
 
 With the Android Management API, the permission and the configuration go in
 the app's policy; each `managedConfiguration` key must match one in
