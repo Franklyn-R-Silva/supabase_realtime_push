@@ -38,7 +38,8 @@
 --     signal the phones at that time, with pg_cron:
 --       select cron.schedule('realtime-push-due', '* * * * *',
 --                            'select public.realtime_push_signal_due()');
---     Without it they show at the phone's next periodic check.
+--     Without it they show at the phone's next periodic check, and in a
+--     browser at its next push.
 --   - The app clears it when the user has seen it:
 --       select realtime_push_mark_read('chat:42');
 --     or every unread one at once: select realtime_push_mark_all_read();
@@ -1072,9 +1073,10 @@ begin
     where n.send_at > coalesce(v_from, now() - interval '1 minute')
       and n.send_at <= now()
       and n.read_at is null;
-  -- greatest: a run that started before the one it waited for must not move it back.
-  insert into public.realtime_push_due (signalled_until) values (greatest(v_from, now()))
-    on conflict (id) do update set signalled_until = excluded.signalled_until;
+  -- greatest: a run that started before the one it waited for must not move it back, nor
+  -- one of two first runs, which find no row to lock.
+  insert into public.realtime_push_due as d (signalled_until) values (greatest(v_from, now()))
+    on conflict (id) do update set signalled_until = greatest(d.signalled_until, excluded.signalled_until);
 end;
 $$;
 
