@@ -233,7 +233,8 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   if (!data) return;
   const tap = { id: data.id, data: JSON.stringify(data.data) };
-  event.waitUntil(Promise.all([
+  // allSettled: a failed dismissal must not end the click, and with it the right to open a window, early.
+  event.waitUntil(Promise.allSettled([
     // In the queue, as a close, but not before the window: browsers allow focus()
     // and openWindow() only shortly after the click, and a push can hold the queue for seconds.
     serial(() => dismiss(data)),

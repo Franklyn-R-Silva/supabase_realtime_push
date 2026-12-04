@@ -201,3 +201,18 @@ Deno.test("a click while a push is still showing others opens the app at once an
   await push();
   check(!shown.has("a"), "A stays away on the next push");
 });
+
+Deno.test("a click whose dismissal fails still opens the app while the click lasts", async () => {
+  running();
+  db.set("memory", {}); // No dismissed map: the dismissal throws.
+  let opened = false;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    openWindow: () => Promise.resolve(void (opened = true)),
+  };
+
+  // Chrome lets a click open a window only until what it handed to waitUntil settles.
+  await dispatch("notificationclick", { notification: { data: { id: "a", revision: 1, data: {} }, close() {} } });
+  delete globalThis.clients;
+  check(opened, "the app opened before the click ended");
+});
