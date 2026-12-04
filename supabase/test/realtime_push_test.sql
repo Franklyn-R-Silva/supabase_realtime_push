@@ -2183,10 +2183,8 @@ set search_path = public, pg_temp as $$
   -- The user's quiet hours, such as 22:00 to 07:00: your own data.
   left join my_quiet_hours(p_user) q on true
   left join realtime_push_devices d on d.topic = current_setting('realtime_push.device', true)
-  -- Only a zone this database knows: any other name would fail the snapshot.
-  left join pg_timezone_names z on z.name = d.info ->> 'timeZone'
   -- The time on the phone's clock; null without a zone, which is never quiet.
-  cross join lateral (select (now() at time zone z.name)::time as clock) t;
+  cross join lateral (select (now() at time zone (d.info ->> 'timeZone'))::time as clock) t;
 $$;
 
 -- Fails unless alice's phone, reporting p_zone, reads silent = p_silent.

@@ -865,8 +865,9 @@ notifications change language at the snapshot after that, quietly, at the
 same `revision`. The inbox translates nothing.
 
 The phone reports its time zone too, `info ->> 'timeZone'` (such as
-`America/Recife`; null until it reports, and on the web), for times written on
-its clock and for quiet hours. This one keeps a user's notifications `silent`
+`America/Recife`; null until it reports, on the web, and for a name this
+database does not know, which the report leaves out), for times written on its
+clock and for quiet hours. This one keeps a user's notifications `silent`
 between the hours they picked, kept in your own tables:
 
 ```sql
@@ -886,15 +887,14 @@ set search_path = public, pg_temp as $$
   -- The user's quiet hours, such as 22:00 to 07:00: your own data.
   left join my_quiet_hours(p_user) q on true
   left join realtime_push_devices d on d.topic = current_setting('realtime_push.device', true)
-  -- Only a zone this database knows: any other name would fail the snapshot.
-  left join pg_timezone_names z on z.name = d.info ->> 'timeZone'
   -- The time on the phone's clock; null without a zone, which is never quiet.
-  cross join lateral (select (now() at time zone z.name)::time as clock) t;
+  cross join lateral (select (now() at time zone (d.info ->> 'timeZone'))::time as clock) t;
 $$;
 ```
 
-`at time zone z.name` writes a time the same way, such as
-`to_char(o.eta at time zone z.name, 'HH24:MI')` for "arrives at 14:30". A
+`at time zone (d.info ->> 'timeZone')` writes a time the same way, such as
+`to_char(o.eta at time zone (d.info ->> 'timeZone'), 'HH24:MI')` for "arrives
+at 14:30". A
 notification shown silently does not alert later at the same `revision`.
 
 ## Reply from the notification

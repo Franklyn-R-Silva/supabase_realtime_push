@@ -815,7 +815,10 @@ begin
   end if;
 
   update public.realtime_push_devices
-     set info = p_info,
+     -- A time zone this database does not know is left out, so at time zone with it never fails a
+     -- snapshot_for. Checked here, once per report: pg_timezone_names reads every zone on each call.
+     set info = case when p_info ->> 'timeZone' in (select name from pg_catalog.pg_timezone_names) then p_info
+                     else p_info - 'timeZone' end,
          reported_at = now()
    where topic = p_topic
      and secret_hash = sha256(convert_to(p_secret, 'UTF8'));
