@@ -85,6 +85,9 @@ notifications then arrive more slowly with the app closed (see
 How it compares with FCM, UnifiedPush, Pushy and OneSignal, and when it is the
 wrong choice: [doc/comparison.md](doc/comparison.md).
 
+Some users with Google and some without: FCM where it works and this package
+on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
+
 ## Contents
 
 - [How it works](#how-it-works)
