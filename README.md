@@ -1273,7 +1273,9 @@ void main() {
   starts at once. Without a handler, no engine ever starts.
 - Battery: each run keeps the phone awake until the handler returns, 20
   seconds at most, and the service reads the next snapshot only after that.
-  Keep it to a query or two.
+  With the screen off the periodic check runs it about every 5 minutes,
+  something new or not, so its run time adds to each check. Keep it to a
+  query or two.
 - It has no UI and no `BuildContext`, and cannot count on a signed-in Supabase
   client: nothing `main()` set up runs there, and the user may have signed
   out. Starting one there that restores the app's session makes two engines
