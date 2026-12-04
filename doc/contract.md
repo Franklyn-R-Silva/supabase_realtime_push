@@ -231,7 +231,8 @@ fill the app's memory:
 **`null` response** means the topic/secret pair is not registered (the user
 signed out on another device, or the row was deleted). The service removes its
 notifications, forgets what section 4 remembers (as `stop` does), stops itself
-and reports status `rejected`. A known pair never
+and reports status `rejected`; after a `stop` made while that read was in
+flight, the status stays `stopped`. A known pair never
 gets `null`: when `realtime_push_snapshot_for` returns `null`, the snapshot is
 `{"notifications": []}`.
 

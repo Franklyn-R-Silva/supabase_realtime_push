@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- Android: a `stop()` made while a snapshot read was in flight stays
+  `stopped` when that read finds the device gone. Before, the status became
+  `rejected`, and an app that registers and starts again on `rejected`
+  turned the service back on.
 - `realtime_push_report` keeps the keys it knows and leaves out the others,
   instead of refusing the whole report. A newer version of the package that
   sends a new key then still updates device health against this script.
