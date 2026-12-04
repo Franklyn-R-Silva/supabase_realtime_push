@@ -79,6 +79,10 @@ internal class ShadeTest {
         Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it)
     }.toByteArray()
 
+    /** As the reply receiver does: the entry, and the signature of what was posted, come back from [intent]. */
+    private fun Shade.replyFailed(intent: Intent, text: CharSequence) =
+        replyFailed(repliedTo(intent)!!, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE))
+
     /** Answers every request with [code] and [body], without a network, after [delay]. */
     private fun client(code: Int, body: ByteArray, delay: Duration = Duration.ZERO) = OkHttpClient.Builder().addInterceptor { chain ->
         ShadowSystemClock.advanceBy(delay)
@@ -185,7 +189,7 @@ internal class ShadeTest {
         val approve = shadowOf(shown().getValue("req:7").actions.single { it.title.toString() == "Approve" }.actionIntent).savedIntent
 
         // As the reply receiver does for a button: the entry from the intent, and no text.
-        shade.replyFailed(repliedTo(approve)!!, "", config)
+        shade.replyFailed(approve, "")
 
         val repost = shown().getValue("req:7")
         assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
@@ -255,7 +259,7 @@ internal class ShadeTest {
         assertEquals("New message", intent.getStringExtra(Shade.EXTRA_PUBLIC_TITLE))
         assertFalse(Shade.isSealed(Intent(intent).apply { removeExtra(Shade.EXTRA_LOCK_SCREEN) }, store.tapKey()))
 
-        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
+        shade.replyFailed(intent, "on my way")
 
         val repost = shown().getValue("chat")
         assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
@@ -273,7 +277,7 @@ internal class ShadeTest {
         assertFalse(Shade.isSealed(Intent(intent).putExtra(Shade.EXTRA_MARK_READ, false), store.tapKey()))
 
         // As the reply receiver does: the entry comes back from the intent.
-        shade.replyFailed(repliedTo(intent)!!, "on my way", config)
+        shade.replyFailed(intent, "on my way")
 
         val repost = shown().getValue("chat")
         assertEquals("Not sent", repost.extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
@@ -304,7 +308,7 @@ internal class ShadeTest {
         // A failed action reposts from its own intent: the same entry.
         assertEquals(replied, repliedTo(shadowOf(actions.single { it.title.toString() == "Approve" }.actionIntent).savedIntent))
 
-        shade.replyFailed(replied, "on my way", config)
+        shade.replyFailed(intent, "on my way")
         assertTrue(shown().getValue("chat").timeoutAfter > 0)
         assertEquals("Team", shown().getValue("chat").conversation()?.conversationTitle.toString())
     }
@@ -320,11 +324,11 @@ internal class ShadeTest {
 
         // Shade reads the real clock (ShadowSystemClock does not reach it), so the expiry moves back instead.
         // 30 s on: 30 s left on the phone's clock, the intent's. Against the server's, an hour ahead, it would look expired.
-        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 30_000), "on my way", config)
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 30_000), "on my way", config, null)
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
 
         // 61 s on: expired, so it goes instead of alerting again.
-        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 61_000), "on my way", config)
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 61_000), "on my way", config, null)
         assertNull(shown()["chat"])
     }
 
@@ -775,12 +779,12 @@ internal class ShadeTest {
         val shade = Shade(context)
         shade.apply(Snapshot(3, listOf(chat)), config)
 
-        shade.replyFailed(chat, "on my way", config)
+        shade.replyFailed(chat, "on my way", config, null)
         assertEquals(3, shown().getValue("chat").number)
 
         // While the reply was in flight, a snapshot moved the badge to a newer notification.
         shade.apply(Snapshot(4, listOf(n("offer"), chat)), config)
-        shade.replyFailed(chat, "on my way", config)
+        shade.replyFailed(chat, "on my way", config, null)
 
         assertEquals(0, shown().getValue("chat").number)
         assertEquals(4, shown().getValue("offer").number)
@@ -788,17 +792,20 @@ internal class ShadeTest {
 
     private fun replyIntent(id: String) = shadowOf(shown().getValue(id).actions.single { it.remoteInputs != null }.actionIntent).savedIntent
 
+    private fun notSent() = shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+
     @Test
     fun aFailedReplyOverANewerRevisionLetsTheNextSnapshotPutItBack() {
         val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
         val shade = Shade(context)
         shade.apply(Snapshot(null, listOf(chat)), config)
-        val replied = repliedTo(replyIntent("chat"))!!
+        // As sent: a later post replaces the PendingIntent's extras.
+        val intent = Intent(replyIntent("chat"))
         // While the reply was in flight, a snapshot posted revision 2: the server took the reply, say, and its answer was lost.
         val newer = chat.copy(revision = 2, body = "See you")
         shade.apply(Snapshot(null, listOf(newer)), config)
 
-        shade.replyFailed(replied, "on my way", config)
+        shade.replyFailed(intent, "on my way")
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
 
         shade.apply(Snapshot(null, listOf(newer)), config)
@@ -807,6 +814,63 @@ internal class ShadeTest {
         assertEquals("See you", back.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         // Quietly: revision 2 rang already.
         assertTrue((back.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+    }
+
+    @Test
+    fun aFailedReplyOverAQuietUpdateLetsTheNextSnapshotPutItBack() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        val intent = Intent(replyIntent("chat"))
+        // While the reply was in flight, a snapshot updated it quietly at the same revision, as a live status does.
+        val updated = chat.copy(body = "Running late")
+        shade.apply(Snapshot(null, listOf(updated)), config)
+
+        shade.replyFailed(intent, "on my way")
+        assertEquals("Not sent", notSent())
+        assertEquals("Hi", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+
+        shade.apply(Snapshot(null, listOf(updated)), config)
+        val back = shown().getValue("chat")
+        assertEquals("Running late", back.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue((back.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+    }
+
+    @Test
+    fun aFailedReplyStaysNotSentThroughSnapshotsThatChangeNothing() {
+        // Silent, with the badge, expiring on a server clock ahead of the phone's: the intent carries none of these as the snapshot has them.
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", true, null, reply = true, expiresAt = System.currentTimeMillis() + 3_600_000)
+        val snapshot = Snapshot(3, listOf(chat), clockOffset = 5_000)
+        val shade = Shade(context)
+        shade.apply(snapshot, config)
+
+        shade.replyFailed(replyIntent("chat"), "on my way")
+        shade.apply(snapshot, config)
+        assertEquals("Not sent", notSent())
+
+        // Failed again, from the "Not sent" repost's own Reply.
+        shade.replyFailed(replyIntent("chat"), "on my way")
+        shade.apply(snapshot, config)
+        assertEquals("Not sent", notSent())
+    }
+
+    @Test
+    fun aFailedReplyFromAnIntentWithoutASignatureStaysNotSentUntilANewerRevision() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        // Posted by 0.2.0 before the upgrade: its intent has no signature.
+        val intent = Intent(replyIntent("chat")).apply { removeExtra(Shade.EXTRA_SIGNATURE) }
+
+        shade.replyFailed(intent, "on my way")
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        assertEquals("Not sent", notSent())
+
+        val newer = chat.copy(revision = 2, body = "See you")
+        shade.apply(Snapshot(null, listOf(newer)), config)
+        shade.replyFailed(intent, "on my way")
+        shade.apply(Snapshot(null, listOf(newer)), config)
+        assertEquals("See you", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_TEXT).toString())
     }
 
     @Test
@@ -820,7 +884,7 @@ internal class ShadeTest {
         LargeIcons.prefetch(client(200, png(256, 256)), (1..24).map { n("$it", largeIcon = "https://x/other-$it.png") }, 256)
         assertNull(LargeIcons.get(url))
 
-        shade.replyFailed(repliedTo(replyIntent("chat"))!!, "on my way", config)
+        shade.replyFailed(replyIntent("chat"), "on my way")
 
         assertNotNull(shown().getValue("chat").getLargeIcon())
     }
@@ -1012,7 +1076,7 @@ internal class ShadeTest {
         assertNotNull(shown().getValue("chat").picture())
         // As the reply receiver does: the entry, its image URL included, comes back from the intent.
         val reply = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
-        shade.replyFailed(repliedTo(reply)!!, "on my way", config)
+        shade.replyFailed(reply, "on my way")
         assertNotNull(shown().getValue("chat").picture())
     }
 
