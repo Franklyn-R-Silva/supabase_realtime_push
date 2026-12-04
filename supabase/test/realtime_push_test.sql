@@ -2599,6 +2599,30 @@ begin
 end
 $$;
 
+\echo '== a signed-in user''s send and unregister signal privately too: the config is read as its owner'
+do $$
+begin
+  update public.realtime_push_config set private_channels = true;
+  insert into auth.users (id) values (md5('erin')::uuid);
+  insert into public.realtime_push_devices (topic, user_id, secret_hash, platform)
+  values (test.pad43('erin-phone'), md5('erin')::uuid, '\x00', 'android');
+  truncate realtime.sent;
+
+  -- authenticated cannot read realtime_push_config: a function on these paths running as the caller would fail
+  -- the send, and the exception block around realtime.send would hide it.
+  perform test.act_as('authenticated', md5('erin')::uuid);
+  perform public.realtime_push_send_test();
+  perform public.realtime_push_unregister(test.pad43('erin-phone'));
+  perform test.act_as('postgres');
+
+  assert (select array_agg((topic, private)::text order by id) from realtime.sent)
+         = array[('push:' || test.pad43('erin-phone'), true)::text, ('push:' || test.pad43('erin-phone'), true)::text],
+         'the send and the unregistered device both signalled, private';
+  delete from auth.users where id = md5('erin')::uuid;
+  update public.realtime_push_config set private_channels = false;
+end
+$$;
+
 -- =============================================================================
 -- The README's trigger example
 -- =============================================================================
