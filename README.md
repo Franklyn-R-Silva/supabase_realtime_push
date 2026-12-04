@@ -1263,6 +1263,16 @@ notification while it does: the low-priority "connected" one
 
 With the app open, notifications arrive in a second or two in every mode.
 
+### Plugged in
+
+`start(keepAliveWhileCharging: true)` keeps the connection open with the
+screen off while the phone is plugged in, so notifications arrive in a second
+or two then too: for phones that sit in a cradle or on a charger between
+shifts. The service holds a wake lock from the moment the phone is plugged in
+until it is unplugged or the service stops. Doze never starts while the phone
+charges. It needs `foregroundService` (the default) and is ignored without
+it. Off by default.
+
 ### Ask for the exemption when notifications are turned on
 
 This is the fix for the notification, and it gives the best delivery: exempt
@@ -1414,7 +1424,9 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   so the service wakes every five minutes instead (up to about fifteen in
   deep Doze, Android's idle mode for a phone left still) and
   fetches the snapshot; turning the screen on reconnects at once. FCM does not
-  have this limit, because Google holds that connection for every app.
+  have this limit, because Google holds that connection for every app. A
+  phone that is plugged in can keep the connection with
+  [`keepAliveWhileCharging`](#plugged-in).
 - Android, and the web through Web Push ([Web](#web)); no iOS app or desktop.
 - One Realtime connection per Android device while its screen is on (see the
   self-hosted limit above).
