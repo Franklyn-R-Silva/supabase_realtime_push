@@ -193,6 +193,7 @@ It creates, in `public`:
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
 | `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
+| `realtime_push_due` | `realtime_push_signal_due()` | Where its last run stopped, so the next one starts there |
 | `realtime_push_web_gone(p_endpoints)` | the Edge Function (`service_role`) | Clears subscriptions the push service says are gone |
 
 The phone calls its functions through the Data API with
@@ -394,8 +395,10 @@ older notification of the same key stays as it is, and marking read leaves it
 alone; then it shows with that time. A notification sent with the same key
 in the meantime replaces it for good: it never shows, and the badge does not
 count it. To wake the phones at that time, run
-`realtime_push_signal_due()` every minute with `pg_cron`; without it, or for
-a minute it misses, the reminder shows at the phone's next periodic check
+`realtime_push_signal_due()` every minute with `pg_cron`. A late or skipped
+run is made up by the next one, but a row whose transaction commits after its
+`send_at` can be missed: schedule it at least a few seconds ahead. Without the
+job, or for such a row, the reminder shows at the phone's next periodic check
 (about every 5 minutes, longer in Doze); a browser has none and shows it at
 its next push:
 
@@ -551,8 +554,8 @@ connection open longer, and every signal still leaves at the one commit.
 Users with more than one phone (up to 10) take more of the limit.
 
 Chunks with a `p_send_at` are signalled when they become due, not as each
-call returns: `realtime_push_signal_due()` signals every user due in the
-last minute at one commit. So give each chunk a later `p_send_at`, at least
+call returns: `realtime_push_signal_due()` signals every user due since its
+last run at one commit. So give each chunk a later `p_send_at`, at least
 a minute apart.
 
 When the user opens it in the app, clear it everywhere:
@@ -722,8 +725,10 @@ Limits on the web:
   that origin, like a session token in `localStorage`.
 - A notification already shown when it expires stays until the next push:
   there is no timer to remove it.
-- The browser reads the snapshot only on a push or at `start`: a read that
-  fails is not retried, and the shade stays as it was until the next push.
+- The browser reads the snapshot only on a push or at `start`. A push tries
+  a read that failed with a network error, HTTP 5xx, 408 or 429 up to 3 more
+  times, 1 to 3 s apart, for about 10 s; after that, or after any other
+  failure, the shade stays as it was until the next push.
 - Only the push services of Chrome, Firefox, Safari and Edge are taken
   (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `web.push.apple.com`, `*.notify.windows.com`): the function posts to the
@@ -842,8 +847,8 @@ create trigger chat_message_signal after insert on public.chat_messages
 To write in the phone's language, ask which device is reading: every
 function a device calls sets `realtime_push.device` to its topic for the
 transaction, and its row in `realtime_push_devices` has the language it
-reported, `info ->> 'locale'` (such as `pt-BR`; null until the phone reports
-it, and on the web, which does not):
+reported, `info ->> 'locale'` (such as `pt-BR`; null until the device
+reports it):
 
 ```sql
 create or replace function public.realtime_push_snapshot_for(p_user uuid)
@@ -869,8 +874,8 @@ notifications change language at the snapshot after that, quietly, at the
 same `revision`. The inbox translates nothing.
 
 The phone reports its time zone too, `info ->> 'timeZone'` (such as
-`America/Recife`; null until it reports, on the web, and for a name this
-database does not know, which the report leaves out), for times written on its
+`America/Recife`; null until it reports, and for a name this database does
+not know, which the report leaves out), for times written on its
 clock and for quiet hours. This one keeps a user's notifications `silent`
 between the hours they picked, kept in your own tables:
 
@@ -1031,6 +1036,7 @@ await SupabaseRealtimePush.start(
   supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
   publishableKey: '<publishable or anon key>',
   channelName: 'Messages',
+  color: const Color(0xFF00897B),
   channels: {
     'chat': 'Chat',
     'offers': PushChannel('Offers', importance: PushImportance.low),
@@ -1085,6 +1091,10 @@ await SupabaseRealtimePush.start(
   that channel's settings, and a new sound or vibration is ignored. To change
   them, give the channel a new id. A channel you stop declaring is deleted
   at the next `start`; declaring it again brings back the user's settings.
+- `color` tints every notification the package posts, its summaries and the
+  "connected" one included: Android draws the small icon and the app name in
+  it, as FCM apps set `default_notification_color`. Without it, Android's
+  default grey. It is one color for the app, not per notification.
 - The ready-made inbox sets none of them.
 
 ## Live status
@@ -1319,6 +1329,13 @@ select user_id, seen_at, problem, info ->> 'appVersion' as app_version
 - `no push subscription`: a browser whose push service dropped its
   subscription ([Web](#web)), until the app's next `start`.
 
+A browser reports `notifications` (the permission is granted), `locale` and
+`timeZone` only: at `start`, also when the user refused the permission there,
+and after a push whose snapshot it applies, when one of them changed. A
+browser that blocked notifications later gets no push to report it with:
+it shows `no push subscription` once its push service drops the
+subscription, and `notifications off` at the app's next `start`.
+
 `info` is the phone's latest report (`exempt`, `notifications`,
 `mutedChannels`, `foregroundService`, `sdk`, `appVersion`, `locale`, its
 language, such as `pt-BR`, and `timeZone`, such as `America/Recife`) and
@@ -1365,8 +1382,9 @@ script again to get them. The 0.2.0 script refuses the whole report instead
   `pt-BR`) and its time zone (`timeZone`, such as `America/Recife`) ([Device
   health](#device-health)). That is all: no notification content, and nothing
   that identifies the phone or its user beyond the row it already has. Only
-  `service_role` can read it. The database keeps only the keys it knows,
-  refuses a report over 4 KB, and a report signals nothing.
+  `service_role` can read it. A browser reports only whether its notifications
+  are on, its language and its time zone. The database keeps only the keys it
+  knows, refuses a report over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

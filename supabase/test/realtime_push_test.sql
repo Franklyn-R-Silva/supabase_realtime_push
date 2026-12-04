@@ -336,6 +336,8 @@ begin
     assert not has_table_privilege('anon', 'public.realtime_push_web_config', priv), 'anon ' || priv || ' on web config';
     assert not has_table_privilege('authenticated', 'public.realtime_push_web_config', priv),
            'authenticated ' || priv || ' on web config';
+    assert not has_table_privilege('anon', 'public.realtime_push_due', priv), 'anon ' || priv || ' on due';
+    assert not has_table_privilege('authenticated', 'public.realtime_push_due', priv), 'authenticated ' || priv || ' on due';
     assert not has_table_privilege('anon', 'public.realtime_push_devices', priv), 'anon ' || priv || ' on devices';
     assert not has_table_privilege('authenticated', 'public.realtime_push_devices', priv),
            'authenticated ' || priv || ' on devices';
@@ -765,7 +767,8 @@ begin
   perform test.act_as('postgres');
   assert not exists (select 1 from realtime.sent), 'signal_due signals nobody before the time';
 
-  -- An hour later: the rows, written an hour ago, became due 30 s ago.
+  -- An hour later: the rows, written an hour ago, became due 30 s ago, and the last run was a minute ago.
+  update public.realtime_push_due set signalled_until = now() - interval '1 minute';
   update public.realtime_push_notifications
      set created_at = now() - interval '1 hour', send_at = now() - interval '30 seconds'
    where send_at is not null;
@@ -791,12 +794,30 @@ begin
          'once due, her select shows all four';
   perform test.act_as('postgres');
 
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal_due();
+  perform test.act_as('postgres');
+  assert not exists (select 1 from realtime.sent), 'the next run starts where the last one stopped';
+
+  -- The last run 60.5 s ago, and the rows due just after it: a run that came half a second late.
+  update public.realtime_push_due set signalled_until = now() - interval '60.5 seconds';
+  update public.realtime_push_notifications set send_at = now() - interval '60.2 seconds' where send_at is not null;
+  truncate realtime.sent;
+  perform test.act_as('service_role');
+  perform public.realtime_push_signal_due();
+  perform test.act_as('postgres');
+  assert (select array_agg(topic order by topic) from realtime.sent)
+         = array['push:' || test.pad43('alice-phone'), 'push:' || test.pad43('alice-tablet')],
+         'a row due between two runs more than a minute apart is signalled';
+
+  delete from public.realtime_push_due;
   update public.realtime_push_notifications set send_at = now() - interval '2 minutes' where send_at is not null;
   truncate realtime.sent;
   perform test.act_as('service_role');
   perform public.realtime_push_signal_due();
   perform test.act_as('postgres');
-  assert not exists (select 1 from realtime.sent), 'signal_due looks back one minute only';
+  assert not exists (select 1 from realtime.sent), 'the first run looks back one minute only';
 end
 $$;
 
@@ -1983,6 +2004,29 @@ begin
          'a browser reads only when woken: its push service says when it is gone';
   assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('erin-laptop')),
          'one without a subscription goes, as a phone would';
+end
+$$;
+
+\echo '== a browser''s report is taken, and flags only what it says'
+do $$
+declare
+  v_info jsonb := '{"notifications": true, "locale": "pt-BR", "timeZone": "America/Recife"}';
+  v_problem text;
+begin
+  perform test.act_as('anon');
+  assert public.realtime_push_report(test.pad43('erin-browser'), test.pad43('erin-secret-1'), v_info),
+         'the keys a browser sends are all known';
+  perform test.act_as('service_role');
+  v_problem := (select problem from public.realtime_push_device_health where topic = test.pad43('erin-browser'));
+  assert v_problem is null, format('without exempt, sdk or mutedChannels nothing is wrong, got %s', v_problem);
+
+  perform test.act_as('anon');
+  perform public.realtime_push_report(test.pad43('erin-browser'), test.pad43('erin-secret-1'),
+                                      v_info || '{"notifications": false}');
+  perform test.act_as('service_role');
+  v_problem := (select problem from public.realtime_push_device_health where topic = test.pad43('erin-browser'));
+  perform test.act_as('postgres');
+  assert v_problem = 'notifications off', format('a refused permission is, got %s', v_problem);
 end
 $$;
 
