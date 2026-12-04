@@ -137,6 +137,22 @@ Deno.test("the snapshot's badge sets the app badge, and nothing failing there fa
   delete navigator.clearAppBadge;
 });
 
+Deno.test("stop(forgetDevice: true) forgets the pair even when the push service errs", async () => {
+  running();
+  db.set("memory", { alerted: { a: 1 }, dismissed: {} });
+  const getSubscription = registration.pushManager.getSubscription;
+  // The Push API lets getSubscription() reject with an AbortError.
+  registration.pushManager.getSubscription = () =>
+    Promise.reject(new DOMException("Error retrieving push subscription.", "AbortError"));
+  let reply;
+  await dispatch("message", { data: { method: "stop", forgetDevice: true }, ports: [{ postMessage: (m) => (reply = m) }] });
+  registration.pushManager.getSubscription = getSubscription;
+
+  check(!db.has("state"), `the pair is gone, got ${JSON.stringify(db.get("state"))}`);
+  check(!db.has("memory"), "and the memory");
+  check(reply && !("error" in reply), `stop answered without an error, got ${JSON.stringify(reply)}`);
+});
+
 // Chrome resolves showNotification once the notification is up, after fetching
 // its image: a push that brings A, then B with an image, holds the queue while
 // B's image downloads. Resolves once A shows, with the push and B's release.
