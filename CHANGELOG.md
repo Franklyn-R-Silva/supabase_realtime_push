@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: `stop` changes the state first and no longer fails when the browser's
+  push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
+  threw and kept the device pair, so the README's sign-out never reached
+  `signOut()` and the next user of that browser got the same pair.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves
   the older content in the shade until the revision changes: the next

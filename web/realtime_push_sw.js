@@ -189,13 +189,15 @@ async function command(message) {
       return null;
     }
     case 'stop':
-      await closeAll();
-      await unsubscribe();
+      // The state first: a push service that errs must not keep the pair, or fail a sign-out.
+      // A subscription left behind wakes a worker that is stopped, which shows nothing.
       if (message.forgetDevice) {
         for (const key of ['state', 'memory', 'launchTap']) await idb('delete', key);
       } else if (state) {
         await idb('put', { ...state, status: 'stopped' }, 'state');
       }
+      await closeAll();
+      await unsubscribe().catch(() => {});
       return null;
     case 'launchTap': {
       const tap = await idb('get', 'launchTap');
