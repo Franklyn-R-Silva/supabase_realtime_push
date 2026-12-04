@@ -482,8 +482,9 @@ internal open class Shade(private val context: Context) {
         if (importance == NotificationManager.IMPORTANCE_MAX) {
             // Do Not Disturb lets alarms through by default, unlike a channel's bypass, which needs its access.
             builder.setCategory(NotificationCompat.CATEGORY_ALARM)
-            // Not a tap, which would dismiss it and stop its sound; nor on a quiet update. The app opts in, as Google Play reviews it.
-            if (post.alert && context.declares(Manifest.permission.USE_FULL_SCREEN_INTENT)) builder.setFullScreenIntent(openApp(null), true)
+            // Not a tap, which would dismiss it and stop its sound; nor on a quiet update, nor on a failed reply's repost, which
+            // the user is already on and the snapshot may no longer list. The app opts in, as Google Play reviews it.
+            if (post.alert && unsent == null && context.declares(Manifest.permission.USE_FULL_SCREEN_INTENT)) builder.setFullScreenIntent(openApp(null), true)
         }
         // In place of the style above, with the same title, actions and the rest.
         n.sender?.let { conversation(n, it, icon, n.time ?: `when`, builder) }

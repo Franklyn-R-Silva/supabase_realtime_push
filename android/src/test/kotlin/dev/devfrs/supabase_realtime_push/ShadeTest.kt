@@ -790,6 +790,10 @@ internal class ShadeTest {
         shade.apply(Snapshot(null, listOf(n("a", channel = "alarms").copy(body = "changed"))), urgent)
         assertEquals("changed", shown().getValue("a").extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
         assertNull(shown().getValue("a").fullScreenIntent)
+
+        // Nor a reply or button that failed, posted again alerting.
+        shade.replyFailed(n("a", channel = "alarms"), "on my way", urgent, null)
+        assertNull(shown().getValue("a").fullScreenIntent)
     }
 
     @Test
