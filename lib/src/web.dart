@@ -76,6 +76,9 @@ abstract final class SupabaseRealtimePushWeb {
   // Counts stop(forgetDevice: true): a tap refused after one was the previous user's.
   static int _forgets = 0;
 
+  // The last snapshot the worker applied, for lastSnapshot: in memory only, as on Android.
+  static Object? _snapshot;
+
   /// Answers the package's platform channel on the web.
   static void registerWith(Registrar registrar) {
     final channel = MethodChannel(
@@ -91,6 +94,18 @@ abstract final class SupabaseRealtimePushWeb {
       (_Event event) {
         final data = event.data.dartify();
         if (data is! Map) return;
+        if (data.containsKey('supabaseRealtimePushSnapshot')) {
+          // null after a stop in any tab or a rejected device. Dart ignores it,
+          // but until Dart listens Flutter holds the channel's last message,
+          // and it must not stay the previous user's snapshot.
+          channel
+              .invokeMethod<void>(
+                'snapshot',
+                _snapshot = data['supabaseRealtimePushSnapshot'],
+              )
+              .ignore();
+          return;
+        }
         final tap = data['supabaseRealtimePushTap'];
         if (tap is! Map) return;
         // Dart refuses it while nothing listens to taps: keep it, as Android does.
@@ -119,14 +134,17 @@ abstract final class SupabaseRealtimePushWeb {
           }),
         );
       case 'stop':
+        _snapshot = null;
         final arguments = call.arguments;
         if (arguments is Map && arguments['forgetDevice'] == true) {
           _forgets++;
           _tap = null;
         }
         return _ask(call);
-      case 'device' || 'status':
+      case 'device' || 'status' || 'lastError' || 'setFocus':
         return _ask(call);
+      case 'lastSnapshot':
+        return _snapshot;
       case 'launchTap':
         final tap = _tap;
         _tap = null;

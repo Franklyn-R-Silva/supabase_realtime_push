@@ -396,13 +396,15 @@ There is no socket: a browser's push service wakes a service worker,
 `web/realtime_push_sw.js`, shipped as a web-only package asset and registered
 from `assets/packages/supabase_realtime_push/web/realtime_push_sw.js` (its
 scope is that folder; push needs none wider). The plugin hands `device`,
-`status`, `start`, `stop` and `launchTap` to the worker with `postMessage` and
+`status`, `start`, `stop`, `launchTap`, `lastError` and `setFocus` to the
+worker with `postMessage` and
 a `MessageChannel`, and the worker answers `{value}` or `{error}` (a
 `PlatformException` with code `<method>_failed`). The worker keeps everything
 in IndexedDB (`supabase_realtime_push`, store `kv`): `state` (topic, secret,
 status, `supabaseUrl`, `publishableKey`, `snapshotFunction`, `appUrl`, the
 page's `document.baseURI`), `memory` (alerted and dismissed revisions),
-`launchTap` and `reported` (the last report sent, section 7).
+`launchTap`, `reported` (the last report sent, section 7), `lastError`
+(`{reason, at}`) and `focus` (`{client, id}`).
 
 - `device`: the pair, created as in section 1 with `crypto.getRandomValues`.
   `registerParams` says `p_platform: "web"`.
@@ -442,14 +444,40 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   a rejection (`NotAllowedError` without the notification permission)
   changes nothing. A close by the user
   (`notificationclose`) or a tap dismisses at the shown revision.
+- After each snapshot applied, the worker deletes `lastError` and posts
+  `{supabaseRealtimePushSnapshot: {badge, notifications}}` to every window of
+  the origin (`clients.matchAll` with `includeUncontrolled`): the map
+  `lastSnapshot` returns, of the entries kept above, `badge` a number cut to
+  an integer of at least 0 or `null`, `body` a string or `null`, `data` a JSON
+  string. The plugin keeps the last one in memory for `lastSnapshot` and sends
+  it to Dart as `snapshot`. Closing them all (`stop`, a `null` snapshot) posts
+  `null` instead, which clears `lastSnapshot` in every tab and goes to Dart
+  as `snapshot` too, which ignores it: until Dart listens, Flutter holds the
+  channel's last message, and it must not stay the previous user's snapshot.
+  The plugin's own `stop` clears it too. A new tab has none until the next
+  snapshot.
+- A failed read stores `lastError`: `snapshot failed: HTTP <status>`, with
+  PostgREST's `code` in brackets as on Android, or `snapshot failed: <name>`
+  of the error (`TypeError` for a network error, `TimeoutError`). A
+  subscription `realtime_push_subscribe` refuses at `start` stores
+  `subscribe failed: HTTP <status>`, the call's error too. `lastError` answers
+  it, or `null`.
+- `setFocus`: `{id}` stores `focus` with the calling window's `Client.id`, and
+  closes that notification at once if the window is focused; the last call
+  from any window wins. `null`, or a call with no `state`, deletes it. While
+  the window with that `client` is focused (`WindowClient.focused`), the
+  entry with that `id` is closed and skipped, and its revision remembered as
+  alerted (section 4). Unlike Android it is in IndexedDB, since the browser
+  stops the worker between pushes; a closed window never matches again.
 - On `notificationclick`: `{id, data}`, `data` as a JSON string, is posted to
   the most recently focused window of the origin, which is focused; the plugin
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
-- `stop`: `forgetDevice` deletes `state`, `memory` and `launchTap`, and the
-  plugin forgets the tap it keeps and one Dart refuses after it, as on
-  Android; otherwise the status becomes `stopped`. Then it closes every
+- `stop`: `forgetDevice` deletes `state`, `memory`, `launchTap`, `reported`,
+  `lastError` and `focus`, and the plugin forgets the tap it keeps and one
+  Dart refuses after it, as on Android; otherwise the status becomes
+  `stopped`. Then it closes every
   notification, clears the app badge and unsubscribes. A push service that
   errs while unsubscribing does not fail the stop: a worker without a running
   `state` shows nothing when woken. A close or tap the browser hands over
