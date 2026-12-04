@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- On the web, a notification the user closes or clicks while a push is still
+  showing others stays away. Before, the push's memory write could undo the
+  dismissal, and it came back on the next push; or the dismissal undid what
+  the push had alerted, and the next push rang again.
 - The phone's time zone: the device health report carries `timeZone`
   (`TimeZone.getDefault().id`, such as `America/Recife`; left out when the
   database does not know the name), sent again after the first snapshot that
