@@ -53,9 +53,11 @@ internal class BackgroundSnapshotTest {
         BackgroundSnapshot.activities.clear()
     }
 
-    private fun read() = RealtimePushService.readWithoutService(
+    /** [onCall] sees each request's path before its answer. */
+    private fun read(onCall: (String) -> Unit = {}) = RealtimePushService.readWithoutService(
         context,
         OkHttpClient.Builder().addInterceptor { chain ->
+            onCall(chain.request().url.encodedPath)
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
                 .body("""{"badge":2,"notifications":[]}""".toResponseBody()).build()
         }.build(),
@@ -103,6 +105,13 @@ internal class BackgroundSnapshotTest {
         plugin.onDetachedFromActivity()
         read()
         assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun aStopDuringTheReportHandsTheOldSnapshotToNoHandler() {
+        register()
+        read { if (it.endsWith(REPORT_FUNCTION)) Store(context).status = Store.STOPPED }
+        assertTrue(sent.isEmpty())
     }
 
     @Test

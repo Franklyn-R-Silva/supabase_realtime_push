@@ -473,8 +473,8 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             // After the shade, and only for a pair the server just accepted.
             sendReceipts(http, config, credentials, delivered)
             reportIfChanged(context, http, config, credentials, store)
-            // Last: it may wait for the app's handler.
-            applied?.let { BackgroundSnapshot.run(context, it) }
+            // Last: it may wait for the app's handler. Not for a pair a stop() or sign-out ended during the receipts and report.
+            if (applied != null && store.status == Store.RUNNING && store.credentials() == credentials) BackgroundSnapshot.run(context, applied)
         }
         is SnapshotResult.Rejected -> {
             // A stop() while this was in flight wins, and has cleared everything: rejected, the app would start it again.
