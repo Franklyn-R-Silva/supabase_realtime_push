@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -43,7 +44,8 @@ import kotlin.concurrent.thread
  * With the screen off it does not reconnect. The CPU sleeps, heartbeats stop, and the
  * server closes the idle socket within a minute; reconnecting then meant one TLS
  * handshake, join and snapshot per minute all night. The watch reads the snapshot instead,
- * and turning the screen on reconnects.
+ * and turning the screen on reconnects. Plugged in, with `keepAliveWhileCharging` and
+ * `foregroundService`, a wake lock keeps the CPU awake instead, and the socket open as with the screen on.
  */
 internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     companion object {
@@ -132,6 +134,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     private lateinit var shade: Shade
     private lateinit var http: OkHttpClient
     private lateinit var wakeLock: PowerManager.WakeLock
+    private lateinit var charging: PowerManager.WakeLock
     private val fetcher = Executors.newSingleThreadExecutor()
     private val funnel = FetchFunnel()
 
@@ -161,12 +164,19 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         }
     }
 
+    // Like SCREEN_ON: since Android 8 the manifest gets neither.
+    private val power = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            handler.post { if (followPower(intent.action == Intent.ACTION_POWER_CONNECTED) && !socket.active) reconnectNow() }
+        }
+    }
+
     // A new default network (Wi-Fi back, Wi-Fi to mobile data) would otherwise wait for the
     // backoff, up to 30 s, or for a heartbeat to time out on a socket left on the old path.
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             handler.post {
-                if (config == null || stopped || !interactive()) return@post
+                if (config == null || stopped || !awake()) return@post
                 if (socket.active) socket.check() else reconnectNow()
             }
         }
@@ -183,12 +193,17 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "supabase_realtime_push:fetch")
             .apply { setReferenceCounted(false) }
+        charging = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "supabase_realtime_push:charging")
+            .apply { setReferenceCounted(false) }
         // No read timeout and no OkHttp ping on the socket: the Phoenix heartbeat already
         // finds dead sockets, and a second clock out of phase would wake the radio twice as often.
         val socketClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(0, TimeUnit.MILLISECONDS).build()
         http = socketClient.newBuilder().callTimeout(10, TimeUnit.SECONDS).build()
         socket = PhoenixSocket(socketClient, handler, this)
         ContextCompat.registerReceiver(this, screenOn, IntentFilter(Intent.ACTION_SCREEN_ON), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val plug = IntentFilter(Intent.ACTION_POWER_CONNECTED).apply { addAction(Intent.ACTION_POWER_DISCONNECTED) }
+        ContextCompat.registerReceiver(this, power, plug, ContextCompat.RECEIVER_NOT_EXPORTED)
         try {
             (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).registerDefaultNetworkCallback(network)
         } catch (e: Exception) {
@@ -232,6 +247,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
             val changed = current != config || creds != credentials
             config = current
             credentials = creds
+            followPower(plugged())
             when {
                 intent?.action == ACTION_WATCH -> watch()
                 changed || !socket.active -> reconnectNow()
@@ -245,12 +261,17 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         stopped = true
         if (store.status != Store.RUNNING) cancelWatch(this)
         unregisterReceiver(screenOn)
+        unregisterReceiver(power)
         try {
             (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(network)
         } catch (e: Exception) {
             // Never registered.
         }
-        handler.post { socket.disconnect() }
+        handler.post {
+            socket.disconnect()
+            // On the handler, after any followPower that read stopped before it changed.
+            if (charging.isHeld) charging.release()
+        }
         thread.quitSafely()
         // Not shutdownNow: interrupting a snapshot mid-post skipped saving what it posted, which then rang again.
         fetcher.shutdown()
@@ -320,7 +341,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         refusals = if (refused) refusals + 1 else 0
         // Never joined: why nothing arrives (HTTP 429, join refused). A drop after a join is ordinary.
         if (joinedForMs == 0L) store.saveError(reason)
-        if (!interactive()) {
+        if (!awake()) {
             Log.d(TAG, "screen off: reconnecting when it turns on, the watch reads the snapshot meanwhile")
             return
         }
@@ -332,10 +353,27 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         handler.postDelayed(reconnect, delay)
     }
 
-    private fun interactive(): Boolean = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+    /** The screen is on, or [charging] keeps the CPU, and so the heartbeat, awake. */
+    private fun awake(): Boolean = charging.isHeld || (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
 
     /** The screen is off, or the long wait after refusals: only the watch reads the snapshot. */
-    private fun watchReads(): Boolean = !interactive() || refusals >= REFUSALS_BEFORE_WAIT
+    private fun watchReads(): Boolean = !awake() || refusals >= REFUSALS_BEFORE_WAIT
+
+    // Plugged in, as POWER_CONNECTED means it. BatteryManager.isCharging also wants the level going up, which a charge limit stops.
+    private fun plugged(): Boolean =
+        (registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+
+    /**
+     * Holds [charging] while plugged in with `keepAliveWhileCharging`, only with `foregroundService`: without it
+     * Android 14+ can freeze the process (#125). `true` when it just took it.
+     */
+    private fun followPower(plugged: Boolean): Boolean {
+        val keep = plugged && !stopped && config?.let { it.keepAliveWhileCharging && it.foregroundService } == true
+        if (keep == charging.isHeld) return false
+        // No timeout: released on unplug, on stop, and by Android with the process.
+        if (keep) charging.acquire() else charging.release()
+        return keep
+    }
 
     // The watch: a wake-up every few minutes, even in Doze, without SCHEDULE_EXACT_ALARM.
 
@@ -416,8 +454,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
 }
 
 /**
- * Reads the snapshot and makes the shade match it, then reports the phone's settings if they
- * changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
+ * Reads the snapshot and makes the shade match it, then sends receipts for what it posted new and
+ * reports the phone's settings if they changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
  * `rejected` and the shade empty. `null` when the pair changed meanwhile. Blocking: off the main thread.
  */
 internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store): SnapshotResult? {
@@ -429,10 +467,11 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
             // An https icon never redirects to http.
             LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize, shade.shownImages())
-            shade.apply(result.snapshot, config)
+            val delivered = shade.apply(result.snapshot, config)
             LastSnapshot.applied(result.snapshot, store)
             store.clearError()
             // After the shade, and only for a pair the server just accepted.
+            sendReceipts(http, config, credentials, delivered)
             reportIfChanged(context, http, config, credentials, store)
         }
         is SnapshotResult.Rejected -> {

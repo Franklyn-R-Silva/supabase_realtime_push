@@ -22,7 +22,7 @@ internal class StoreTest {
             "https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"),
             channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW), channelSound = mapOf("offers" to "offer"),
             channelVibration = mapOf("offers" to listOf(0L, 400L, 200L, 400L)), foregroundService = false,
-            color = 0xFFFF6D00.toInt(),
+            color = 0xFFFF6D00.toInt(), keepAliveWhileCharging = true, deliveryReceipts = true,
         )
 
         store.config = config

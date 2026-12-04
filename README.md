@@ -206,7 +206,8 @@ Every device keeps one Realtime connection open while its screen is on (with
 the screen off the processor sleeps and the connection drops within a minute;
 the service reconnects when the screen turns on), and an open app's own
 Supabase client holds another. So the peak is the phones whose screen is on,
-or whose processor another app keeps awake (music, navigation), at the same
+or whose processor another app keeps awake (music, navigation), or that are
+plugged in with [`keepAliveWhileCharging`](#plugged-in), at the same
 time, not every phone: size the limit for your busiest hour, with room to
 spare. Self-hosted Realtime accepts **200** concurrent
 connections per tenant by default and refuses the rest with `429 Too many
@@ -1286,6 +1287,17 @@ notification while it does: the low-priority "connected" one
 
 With the app open, notifications arrive in a second or two in every mode.
 
+### Plugged in
+
+`start(keepAliveWhileCharging: true)` keeps the connection open with the
+screen off while the phone is plugged in, so notifications arrive in a second
+or two then too: for phones that sit in a cradle or on a charger between
+shifts. The service holds a wake lock from the moment the phone is plugged in
+until it is unplugged or the service stops. Doze never starts while the phone
+charges. It needs `foregroundService` (the default) and is ignored without
+it. Off by default. Every phone plugged in then holds a Realtime connection:
+count them in the [connection limit](#self-hosted-supabase-raise-the-realtime-connection-limit-first).
+
 ### Ask for the exemption when notifications are turned on
 
 This is the fix for the notification, and it gives the best delivery: exempt
@@ -1388,6 +1400,51 @@ newer version of the package, are left out and the rest is stored: run the
 script again to get them. The 0.2.0 script refuses the whole report instead
 (error `22023`).
 
+### Delivery receipts
+
+Did the driver's phone show it? Run `realtime_push.sql` again, then turn
+receipts on in `start`:
+
+```dart
+await SupabaseRealtimePush.start(
+  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
+  publishableKey: '<publishable key>',
+  deliveryReceipts: true,
+);
+```
+
+From then on, each time an Android phone posts a notification at a revision
+new to it, alerting or silent, it tells the database, and
+`realtime_push_deliveries` gets a row: `topic` (the device),
+`user_id`, the snapshot entry's `id` and `revision` (for the inbox, the key and
+the row's id) and `delivered_at`, the database's time. Like the view, only
+`service_role` and the SQL editor can read it:
+
+```sql
+select topic, revision, delivered_at
+  from realtime_push_deliveries
+ where user_id = '<user id>' and id = 'route:7'
+ order by delivered_at;
+```
+
+A quiet update, a repost after a reboot and an entry the app shows on screen
+instead add no row. A receipt is never retried: no row means "not known", not
+"not shown". `stop()` makes the phone forget what it showed, so after the next
+`start` a revision it had shown can get a second row. It says the phone
+posted the notification, whatever the user's settings: `problem` above says
+whether its notifications are off.
+Off, the default, the phone sends nothing. Browsers send none. Turned on
+before the script runs again, each receipt fails and is only logged.
+
+Rows go with their device; nothing else trims them. Keep what you need on a
+schedule:
+
+```sql
+select cron.schedule('realtime-push-deliveries', '0 4 * * *', $$
+  delete from public.realtime_push_deliveries where delivered_at < now() - interval '30 days'
+$$);
+```
+
 ## Security
 
 - The topic is public and the signal carries nothing: knowing a topic tells
@@ -1437,10 +1494,13 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   so the service wakes every five minutes instead (up to about fifteen in
   deep Doze, Android's idle mode for a phone left still) and
   fetches the snapshot; turning the screen on reconnects at once. FCM does not
-  have this limit, because Google holds that connection for every app.
+  have this limit, because Google holds that connection for every app. A
+  phone that is plugged in can keep the connection with
+  [`keepAliveWhileCharging`](#plugged-in).
 - Android, and the web through Web Push ([Web](#web)); no iOS app or desktop.
-- One Realtime connection per Android device while its screen is on (see the
-  self-hosted limit above).
+- One Realtime connection per Android device while its screen is on, or
+  while it is plugged in with `keepAliveWhileCharging` (see the self-hosted
+  limit above).
 - Supabase Cloud closes public Realtime connections after 24 hours; the service
   reconnects at once.
 - **Realtime messages per second.** A notification is one Realtime message to

@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.HandlerThread
 import android.os.Looper
@@ -27,6 +28,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowPowerManager
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Duration
@@ -413,12 +415,16 @@ internal class ServiceTest {
                 "channelVibration" to mapOf("tasks" to listOf(0, 400, 5_000_000_000L)),
                 // An opaque color, past Int.MAX_VALUE: a Long.
                 "color" to 0xFFFF6D00L,
+                "keepAliveWhileCharging" to true,
+                "deliveryReceipts" to true,
             ),
         )
 
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)
+        assertEquals(true, store.config?.keepAliveWhileCharging)
+        assertEquals(true, store.config?.deliveryReceipts)
     }
 
     @Test
@@ -445,6 +451,52 @@ internal class ServiceTest {
         repeat(2) { RealtimePushService.readWithoutService(context, reporting(reports)) }
 
         assertEquals(2, reports.size)
+    }
+
+    /** Answers the snapshot with [snapshot] and anything else `true`, keeping each receipt's items as `id@revision`. */
+    private fun receipts(snapshot: String, sent: MutableList<List<String>>) = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        val receipt = request.url.encodedPath.endsWith("/$DELIVERED_FUNCTION")
+        if (receipt) {
+            val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            assertEquals(store.credentials()?.topic, body.getString("p_topic"))
+            val items = body.getJSONArray("p_items")
+            sent += List(items.length()) { items.getJSONObject(it).let { item -> "${item.getString("id")}@${item.getLong("revision")}" } }
+        }
+        val answer = if (request.url.encodedPath.endsWith("/snap")) snapshot else "true"
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("").body(answer.toResponseBody()).build()
+    }.build()
+
+    @Test
+    fun aReceiptListsWhatThePhonePostedAtARevisionNewToIt() {
+        running(foregroundService = false)
+        store.config = store.config!!.copy(deliveryReceipts = true)
+        val sent = mutableListOf<List<String>>()
+        val read = { snapshot: String -> RealtimePushService.readWithoutService(context, receipts(snapshot, sent)) }
+
+        // Alerting or silent, both new to the phone.
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi"},{"id":"b","revision":1,"title":"Hey","silent":true}]}""")
+        // Nothing posted: no request.
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi"},{"id":"b","revision":1,"title":"Hey","silent":true}]}""")
+        // A quiet update of a, a new revision of b.
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi!"},{"id":"b","revision":2,"title":"Hey"}]}""")
+        // A reboot cleared the shade: both are posted again, quietly.
+        manager.cancelAll()
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi!"},{"id":"b","revision":2,"title":"Hey"}]}""")
+
+        assertEquals(listOf(listOf("a@1", "b@1"), listOf("b@2")), sent)
+        assertEquals(listOf("a", "b"), manager.activeNotifications.map { it.tag }.sorted())
+    }
+
+    @Test
+    fun withoutDeliveryReceiptsNoReceiptIsSent() {
+        running(foregroundService = false)
+        val sent = mutableListOf<List<String>>()
+
+        RealtimePushService.readWithoutService(context, receipts("""{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}""", sent))
+
+        assertEquals(listOf("a"), manager.activeNotifications.map { it.tag })
+        assertEquals(emptyList<List<String>>(), sent)
     }
 
     @Test
@@ -613,5 +665,73 @@ internal class ServiceTest {
         assertEquals(1, connectivity.networkCallbacks.size)
         controller.destroy()
         assertTrue(connectivity.networkCallbacks.isEmpty())
+    }
+
+    /** The battery's sticky broadcast, which the service reads at each start: [plug] 0 is on battery. */
+    private fun plugged(plug: Int) =
+        context.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, plug))
+
+    /** Starts the service with the screen off and runs [block] with its looper and its charging wake lock, then destroys it. */
+    private fun screenOff(block: (RealtimePushService, ShadowLooper, PowerManager.WakeLock) -> Unit) {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(false)
+        val threads = { Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push" }.toSet() }
+        val before = threads()
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val thread = (threads() - before).single() as HandlerThread
+        // The last one onCreate makes.
+        val charging = ShadowPowerManager.getLatestWakeLock()
+        try {
+            controller.startCommand(0, 1)
+            shadowOf(thread.looper).idle()
+            block(controller.get(), shadowOf(thread.looper), charging)
+        } finally {
+            controller.destroy()
+        }
+        thread.join(5_000)
+        assertFalse(charging.isHeld, "released on stop")
+    }
+
+    private fun power(action: String, looper: ShadowLooper) {
+        context.sendBroadcast(Intent(action))
+        shadowOf(Looper.getMainLooper()).idle()
+        looper.idle()
+    }
+
+    private fun lastDrop() = ShadowLog.getLogsForTag(TAG).last { it.msg.startsWith("reconnecting in ") || it.msg.startsWith("screen off") }.msg
+
+    @Test
+    fun pluggedInWithKeepAliveWhileChargingTheSocketOutlivesTheScreen() {
+        running(foregroundService = true)
+        store.config = store.config!!.copy(keepAliveWhileCharging = true)
+        plugged(BatteryManager.BATTERY_PLUGGED_AC)
+
+        screenOff { service, looper, charging ->
+            assertTrue(charging.isHeld)
+            service.onDropped("socket closed (1000)", joinedForMs = 5_000L)
+            assertTrue(lastDrop().startsWith("reconnecting in "))
+
+            plugged(0)
+            power(Intent.ACTION_POWER_DISCONNECTED, looper)
+            assertFalse(charging.isHeld)
+            service.onDropped("socket closed (1000)", joinedForMs = 5_000L)
+            assertTrue(lastDrop().startsWith("screen off"))
+
+            power(Intent.ACTION_POWER_CONNECTED, looper)
+            assertTrue(charging.isHeld)
+        }
+    }
+
+    @Test
+    fun pluggedInWithoutKeepAliveWhileChargingOrTheForegroundServiceItStillSleeps() {
+        plugged(BatteryManager.BATTERY_PLUGGED_USB)
+        for ((keepAlive, foregroundService) in listOf(false to true, true to false)) {
+            running(foregroundService)
+            store.config = store.config!!.copy(keepAliveWhileCharging = keepAlive)
+
+            screenOff { _, looper, charging ->
+                power(Intent.ACTION_POWER_CONNECTED, looper)
+                assertFalse(charging.isHeld)
+            }
+        }
     }
 }

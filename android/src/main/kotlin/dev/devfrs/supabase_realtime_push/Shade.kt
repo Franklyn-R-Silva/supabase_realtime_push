@@ -210,9 +210,10 @@ internal open class Shade(private val context: Context) {
             .setContentIntent(openApp(null))
             .build()
 
-    fun apply(snapshot: Snapshot, config: Config): Unit = synchronized(LOCK) {
+    /** Returns what it posted at a revision new to this phone, for [sendReceipts]: not quiet updates, nor reposts after a reboot. */
+    fun apply(snapshot: Snapshot, config: Config): List<SnapshotNotification> = synchronized(LOCK) {
         // A stop() that ran while this snapshot was in flight wins.
-        if (store.status != Store.RUNNING) return
+        if (store.status != Store.RUNNING) return emptyList()
         createChannels(config)
         // An icon not downloaded yet leaves its URL out of the signature: posted without it now, posted
         // again (quietly, same revision) once a later snapshot has it. An image too, with BigTextStyle meanwhile.
@@ -225,19 +226,28 @@ internal open class Shade(private val context: Context) {
                 if (n.image != null && LargeIcons.image(n.image) == null && pictured[n.id] != n.image) n.copy(image = null) else n
             },
         )
-        val plan = reconcile(ready, shown(), store.memory(), Focus.current(), System.currentTimeMillis() + snapshot.clockOffset)
+        val memory = store.memory()
+        val plan = reconcile(ready, shown(), memory, Focus.current(), System.currentTimeMillis() + snapshot.clockOffset)
         for (id in plan.cancel) manager.cancel(id, NOTIFICATION_ID)
         val now = System.currentTimeMillis()
+        val delivered = mutableListOf<SnapshotNotification>()
         // A decreasing `when` keeps the snapshot's order among what is posted together, first on top.
         plan.post.forEachIndexed { i, post ->
             // A stop() waiting on the lock gets in within one gap.
-            if (i > 0 && store.status != Store.RUNNING) return
-            notify(post, config, now - i, clockOffset = snapshot.clockOffset, posted = signature(post))
+            if (i > 0 && store.status != Store.RUNNING) return emptyList()
+            val n = post.notification
+            // Every revision listed before is remembered in alerted, silent or not.
+            if (notify(post, config, now - i, clockOffset = snapshot.clockOffset, posted = signature(post)) &&
+                n.revision > (memory.alerted[n.id] ?: Long.MIN_VALUE)
+            ) {
+                delivered += n
+            }
         }
         store.saveMemory(plan.memory)
         more(snapshot.more, config)
         summaries(ready.notifications.filter { it.id in plan.memory.posted }.mapNotNull { it.group }.groupingBy { it }.eachCount(), config)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
+        delivered
     }
 
     /** The app now shows [id] on screen: its notification leaves the shade at once. */
@@ -379,21 +389,26 @@ internal open class Shade(private val context: Context) {
     private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null, clockOffset: Long = 0, posted: String?) =
         notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent, clockOffset, posted) }
 
-    private fun notify(tag: String?, id: Int, make: () -> Notification) {
-        try {
+    /** `false` when it could not be built or Android refused it. */
+    private fun notify(tag: String?, id: Int, make: () -> Notification): Boolean {
+        val posted = try {
             // Built in the try, intents included: one entry that threw out of apply skipped saveMemory, and the rest re-alerted on every snapshot.
             val notification = make()
             // Only background threads post (the snapshot's and a reply's), so the wait never blocks the main thread.
             val wait = lastPostAt + POST_GAP_MS - SystemClock.elapsedRealtime()
             if (wait > 0) Thread.sleep(wait)
             manager.notify(tag, id, notification)
+            true
         } catch (e: SecurityException) {
             Log.w(TAG, "notification not posted: no permission")
+            false
         } catch (e: RuntimeException) {
             // An intent or the notification too big for the binder, say. Never which one: its id or title can name a person.
             Log.w(TAG, "notification not posted: ${e.javaClass.simpleName}")
+            false
         }
         lastPostAt = SystemClock.elapsedRealtime()
+        return posted
     }
 
     private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?, clockOffset: Long, posted: String?): Notification {
