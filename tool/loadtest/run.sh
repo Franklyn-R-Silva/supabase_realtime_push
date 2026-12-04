@@ -20,6 +20,11 @@ set -euo pipefail
 scenario=${1:-}
 dir=$(cd "$(dirname "$0")" && pwd)
 : "${DB_URL:?}" "${API_URL:?}" "${KEY:?}" "${DEVICES:?}"
+# realtime_push_register keeps at most 10 devices per user; more would multiply each user's signals.
+if ((DEVICES > 10 * ${USERS:-$DEVICES})); then
+  echo "USERS must be at least DEVICES / 10: realtime_push_register keeps 10 devices per user" >&2
+  exit 2
+fi
 # a and d run this long; b and c stop once done, at the latest then.
 case $scenario in
   a) duration=${DURATION_S:-120} ;;
