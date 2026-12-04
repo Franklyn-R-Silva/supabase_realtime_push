@@ -1160,8 +1160,9 @@ your app declares the permission in `android/app/src/main/AndroidManifest.xml`:
 
 The package does not declare it for you. The user can turn Live Updates off
 for your app, and then the device does not ask; Android decides the rest, and
-some phone makers show them differently or not at all. Earlier versions show
-the notification as before. The bar stays the classic one, without the
+some phone makers show them differently or not at all. An entry with an `image`
+asks but stays a plain notification: Android promotes no picture style. Earlier
+versions show the notification as before. The bar stays the classic one, without the
 segments, points or icons of Android 16's `ProgressStyle`.
 
 ## The screen the user is looking at
