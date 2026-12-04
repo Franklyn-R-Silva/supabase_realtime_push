@@ -15,6 +15,7 @@ import android.provider.Settings
 import android.security.NetworkSecurityPolicy
 import android.util.Log
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -48,6 +49,8 @@ class SupabaseRealtimePushPlugin :
             "high" to NotificationManager.IMPORTANCE_HIGH,
             "medium" to NotificationManager.IMPORTANCE_DEFAULT,
             "low" to NotificationManager.IMPORTANCE_LOW,
+            // Only a mark: Shade makes it a HIGH channel that posts alarms.
+            "urgent" to NotificationManager.IMPORTANCE_MAX,
         )
     }
 
@@ -147,6 +150,14 @@ class SupabaseRealtimePushPlugin :
                 "areNotificationsEnabled" -> result.success(Shade(context).enabled())
                 "openNotificationSettings" -> {
                     openNotificationSettings()
+                    result.success(null)
+                }
+                "canUseFullScreenIntent" -> result.success(
+                    context.declares(Manifest.permission.USE_FULL_SCREEN_INTENT) &&
+                        NotificationManagerCompat.from(context).canUseFullScreenIntent(),
+                )
+                "openFullScreenIntentSettings" -> {
+                    openFullScreenIntentSettings()
                     result.success(null)
                 }
                 "launchTap" -> {
@@ -251,10 +262,8 @@ class SupabaseRealtimePushPlugin :
      */
     private fun requestIgnoreBatteryOptimizations() {
         if (RealtimePushService.isIgnoringBatteryOptimizations(context)) return
-        val declared = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
-            .requestedPermissions?.contains(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) == true
         openSettings(
-            if (declared) {
+            if (context.declares(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
             } else {
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -285,6 +294,12 @@ class SupabaseRealtimePushPlugin :
             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         },
     )
+
+    /** Where the user lets the app open full screen, Android 14+; below, where nothing needs allowing, the notification settings. */
+    private fun openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return openNotificationSettings()
+        openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+    }
 
     private fun openSettings(intent: Intent) {
         try {
@@ -423,6 +438,10 @@ internal val AUTOSTART_SETTINGS = listOf(
     // https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L82-L83
     ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
 )
+
+/** Whether the app's manifest asks for [permission]: how an app opts in to one Google Play reviews, which this package never declares. */
+internal fun Context.declares(permission: String): Boolean =
+    packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS).requestedPermissions?.contains(permission) == true
 
 /** Where `http` is local development: this device, or the emulator's host. */
 private val LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")

@@ -103,6 +103,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
 - [Buttons from the notification](#buttons-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
+- [Urgent notifications](#urgent-notifications)
 - [Live status](#live-status)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
@@ -1084,7 +1085,8 @@ await SupabaseRealtimePush.start(
 - A channel rings, vibrates and pops up over the screen, like the
   `channelName` one. A `PushChannel` makes it quieter:
   `PushImportance.medium` rings without popping up, `PushImportance.low`
-  shows in the shade without a sound.
+  shows in the shade without a sound. `PushImportance.urgent` makes it
+  louder: [Urgent notifications](#urgent-notifications).
 - A `PushChannel` can also sound and vibrate its own way, so a new task stands
   out from chat in a loud warehouse. `sound` names a file in your app's
   `android/app/src/main/res/raw`, without its extension: `'new_task'` for
@@ -1124,6 +1126,53 @@ await SupabaseRealtimePush.start(
   it, as FCM apps set `default_notification_color`. Without it, Android's
   default grey. It is one color for the app, not per notification.
 - The ready-made inbox sets none of them.
+
+## Urgent notifications
+
+For what must not wait in the shade or stay silent in Do Not Disturb: an
+urgent dispatch, an on-call alert, a cold-room alarm. How far Android lets an
+app go depends on its version:
+
+| | Android 7–8 | 9 | 10–13 | 14+ |
+|---|---|---|---|---|
+| An alarm (`CATEGORY_ALARM`) in "Priority only" Do Not Disturb | Gets through, always | Gets through while Do Not Disturb allows alarms, as it does by default | As 9 | As 9 |
+| A channel the app asks to bypass Do Not Disturb (`setBypassDnd`) | Ignored: only the user can set it (7 has no channels) | Kept only if the app has Do Not Disturb access; on an existing channel, only if the user never changed it | As 9 | As 9 |
+| Full screen over the lock screen (`setFullScreenIntent`) | Any app | Any app | Apps that declare `USE_FULL_SCREEN_INTENT` | Apps that declare it, while allowed: Google Play allows calling and alarm apps, the user any other. Otherwise a heads-up that stays on screen longer |
+
+"Total silence" holds back every notification, alarms included.
+
+```dart
+channels: {
+  'alarms': PushChannel('Alarms', importance: PushImportance.urgent),
+},
+```
+
+- An `urgent` channel pops up and rings like a `high` one, and each of its
+  notifications is posted as an alarm: that is what gets it through Do Not
+  Disturb, with no permission. The channel also asks to bypass Do Not
+  Disturb, which Android keeps only for an app the user gave Do Not Disturb
+  access (`ACCESS_NOTIFICATION_POLICY`); the package neither declares nor
+  asks for it. The user can also let the app through in Do Not Disturb's
+  settings.
+- Made `urgent` later, a channel that exists posts alarms from then on but
+  keeps its importance: a `medium` or `low` one still does not pop up. Give
+  it a new id, as for any [channel](#channels-and-pictures) change.
+- It rings on the notification volume: with the phone on silent or vibrate,
+  it does not ring like an alarm clock.
+- For full screen, declare
+  `<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />`
+  in your app's manifest; the package does not, as Google Play reviews it.
+  Then an urgent notification that alerts also opens your launch activity on
+  a locked phone, as an alarm clock does; on one in use it stays a heads-up.
+  It opens the app without a tap: the notification stays, ringing, until the
+  user taps or swipes it, and the tap reaches `taps` as usual. To show over
+  the lock screen rather than behind it, the activity needs
+  `android:showWhenLocked="true"`; it then shows there whenever it is on top,
+  to anyone holding the phone.
+- `canUseFullScreenIntent()` says whether it can, and
+  `openFullScreenIntentSettings()` opens the page where the user allows it
+  (Android 14+). When it cannot, the notification still pops up and rings.
+- The web has no channels: there it is an ordinary notification.
 
 ## Live status
 
@@ -1271,8 +1320,8 @@ testWidgets('shows the unread count', (tester) async {
   Android, by name ([doc/contract.md](doc/contract.md) §6).
 - Set what the calls return: `device`, `status`, `lastError`,
   `notificationsEnabled`, `ignoringBatteryOptimizations`,
-  `autostartSettings`, `launchTap`, `lastSnapshot`. `start` and `stop` change
-  `status` as on a phone.
+  `autostartSettings`, `canUseFullScreenIntent`, `launchTap`, `lastSnapshot`.
+  `start` and `stop` change `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
   `taps` becomes the next `launchTap`. Sent before the app's first call to the

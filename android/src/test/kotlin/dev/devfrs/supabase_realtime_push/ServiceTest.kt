@@ -13,6 +13,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import okhttp3.OkHttpClient
@@ -31,6 +32,7 @@ import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowPowerManager
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Duration
@@ -321,6 +323,44 @@ internal class ServiceTest {
 
         assertEquals("bad_arguments", code)
         assertNull(store.config)
+    }
+
+    @Test
+    fun startMarksAnUrgentChannel() {
+        SupabaseRealtimePushPlugin().also { it.context = context }.call(
+            "start",
+            mapOf(
+                "supabaseUrl" to "https://abc.supabase.co", "publishableKey" to "key", "snapshotFunction" to "snap",
+                "channels" to mapOf("alarms" to "Alarms", "chat" to "Chat"), "channelImportance" to mapOf("alarms" to "urgent"),
+            ),
+        )
+
+        assertEquals(mapOf("alarms" to NotificationManager.IMPORTANCE_MAX), store.config?.channelImportance)
+    }
+
+    @Test
+    fun fullScreenNeedsTheAppToDeclareItEvenWhereAndroidAsksNothingMore() {
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+        val sdk = Build.VERSION.SDK_INT
+        // Android 9 lets any app open full screen.
+        ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.P)
+        try {
+            assertEquals(false, plugin.call("canUseFullScreenIntent"))
+            val info = shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName)
+            info.requestedPermissions = arrayOf(*info.requestedPermissions.orEmpty(), android.Manifest.permission.USE_FULL_SCREEN_INTENT)
+            assertEquals(true, plugin.call("canUseFullScreenIntent"))
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", sdk)
+        }
+    }
+
+    @Test
+    fun openFullScreenIntentSettingsOpensItsOwnPage() {
+        SupabaseRealtimePushPlugin().also { it.context = context }.call("openFullScreenIntentSettings")
+
+        val opened = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
+        assertEquals(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, opened.action)
+        assertEquals("package:${context.packageName}", opened.dataString)
     }
 
     @Test

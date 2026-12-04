@@ -176,6 +176,14 @@ enum PushImportance {
   /// No sound or vibration: the notification only shows in the shade
   /// (`IMPORTANCE_LOW`).
   low,
+
+  /// Like [high], posted as an alarm (`CATEGORY_ALARM`), which Do Not Disturb
+  /// lets through while it allows alarms, as it does by default. When the
+  /// app's manifest declares `android.permission.USE_FULL_SCREEN_INTENT`, it
+  /// also opens the app on a locked phone: see
+  /// [SupabaseRealtimePush.canUseFullScreenIntent]. README "Urgent
+  /// notifications" says what each Android version allows.
+  urgent,
 }
 
 /// A channel in [SupabaseRealtimePush.start]'s `channels` with more than a
@@ -355,8 +363,8 @@ abstract final class SupabaseRealtimePush {
   ///   settings, so they can mute one kind (offers, say) and keep another. A
   ///   snapshot entry with `"channel": "<id>"` posts to that channel; any
   ///   other goes to [channelName]. A value is a name, or a [PushChannel] for
-  ///   a quieter one or one with its own sound or vibration; anything else
-  ///   throws an [ArgumentError].
+  ///   a quieter or urgent one, or one with its own sound or vibration;
+  ///   anything else throws an [ArgumentError].
   /// - [foregroundService]: with `false`, Android never shows the "connected"
   ///   notification. Without the battery exemption the connection is then
   ///   held only while the app is open, and with it closed a periodic check
@@ -684,6 +692,26 @@ abstract final class SupabaseRealtimePush {
     if (!isSupported) return;
     _listen();
     await _channel.invokeMethod<void>('openNotificationSettings');
+  }
+
+  /// Whether a [PushImportance.urgent] notification can open the app on a
+  /// locked phone: the app's manifest declares
+  /// `android.permission.USE_FULL_SCREEN_INTENT` and, on Android 14+, the
+  /// user or Google Play left it allowed. Never prompts. When false, it still
+  /// pops up and rings. To ask the user, offer [openFullScreenIntentSettings].
+  static Future<bool> canUseFullScreenIntent() async {
+    if (!isSupported) return false;
+    _listen();
+    return await _channel.invokeMethod<bool>('canUseFullScreenIntent') ?? false;
+  }
+
+  /// Opens the page where the user lets the app open full screen (Android
+  /// 14+). Below Android 14, which has no such page, the app's notification
+  /// settings.
+  static Future<void> openFullScreenIntentSettings() async {
+    if (!isSupported) return;
+    _listen();
+    await _channel.invokeMethod<void>('openFullScreenIntentSettings');
   }
 
   /// The tap that opened the app from a closed state, if any. Read it at
