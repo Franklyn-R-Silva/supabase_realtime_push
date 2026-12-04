@@ -41,7 +41,7 @@ the k6 machine's clock:
 | `event` | `ms` | `detail` |
 |---|---|---|
 | `join` | from connecting to the join's `ok` | |
-| `refused` | 0 | a refused join and Realtime's reason, or a failed WebSocket handshake (k6 does not give the script its HTTP status; Realtime's is 429) |
+| `refused` | 0 | a refused join and Realtime's reason, or, with `HANDSHAKE_429`, a failed WebSocket handshake (k6 does not give the script its HTTP status; Realtime's is 429). Without it a failed handshake is a `drop`, as the gateway's 503 while Realtime restarts is for the service |
 | `drop` | how long it had been joined | why: socket closed, `phx_close`, heartbeat unanswered |
 | `signal` | | |
 | `snapshot` | the read's latency | HTTP status, then PostgREST's code (`500 57014` is the statement timeout), or `0` and k6's error code (`0 1050` is the 10 s timeout) |
@@ -70,6 +70,7 @@ the k6 machine's clock:
 | `USERS` | how many users they are spread over; default `DEVICES`, one phone each |
 | `INBOX` | unread notifications per user before the run; default 1 |
 | `RAMP_S` | every device starts within this many seconds; default 10 |
+| `HANDSHAKE_429` | set on Supabase Cloud, where a failed WebSocket handshake is the connection quota's 429; leave it out on the self-hosted stack, where it is the gateway's 503 during b's restart |
 
 and `PER_VU`, `WATCH_S`, `DURATION_S`, `GAP_S` and `REALTIME_CONTAINER`, in
 `run.sh`'s header. Each run writes `tool/loadtest/out/<scenario>-<devices>-<time>/`:
@@ -153,7 +154,7 @@ its 200 connections, to see the real quota errors (`too_many_connections`,
 `too_many_joins`, `tenant_events`) and how the devices back off from them:
 
 ```sh
-export DB_URL="<Connect > Session pooler>" API_URL=https://<ref>.supabase.co KEY=<publishable key>
+export DB_URL="<Connect > Session pooler>" API_URL=https://<ref>.supabase.co KEY=<publishable key> HANDSHAKE_429=1
 DEVICES=250 tool/loadtest/run.sh a
 DEVICES=250 RAMP_S=1 tool/loadtest/run.sh a   # 250 joins in one second, past the 100 a second
 DEVICES=250 tool/loadtest/run.sh c            # 250 signals in one commit, past the 100 messages a second

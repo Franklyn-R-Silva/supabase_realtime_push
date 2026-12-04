@@ -33,6 +33,7 @@ const devices = new SharedArray('devices', () =>
 );
 const perVu = Number(__ENV.PER_VU || 50);
 const rampMs = Number(__ENV.RAMP_S || 10) * 1000;
+const handshake429 = Boolean(__ENV.HANDSHAKE_429);
 const watchMs = __ENV.WATCH_S ? Number(__ENV.WATCH_S) * 1000 : phoenix.WATCH_INTERVAL_MS;
 const { OPEN_TIMEOUT_MS, JOIN_TIMEOUT_MS, CHECK_TIMEOUT_MS, REFUSALS_BEFORE_WAIT, SNAPSHOT_RETRIES } = phoenix;
 
@@ -107,9 +108,11 @@ function device(n) {
     socket.onopen = () => current === generation && join();
     socket.onmessage = (e) => current === generation && receive(e.data);
     socket.onclose = (e) => current === generation && fail(`socket closed (${e.code})`);
-    // shortcut: k6 does not give the script a failed handshake's HTTP status, so every one
-    // counts as refused, as Realtime's 429 is; move to a client that exposes it if another status shows up.
-    socket.onerror = (e) => current === generation && fail(`socket failed: ${e.error}`, /bad handshake/.test(e.error));
+    // shortcut: k6 does not give the script a failed handshake's HTTP status. The service counts only
+    // a 429 (Realtime's connection limit) as refused, so with HANDSHAKE_429 every failed handshake does,
+    // and without it none does (the gateway's 503 while Realtime restarts, in b). A run that can get
+    // both needs a client that exposes the status.
+    socket.onerror = (e) => current === generation && fail(`socket failed: ${e.error}`, handshake429 && /bad handshake/.test(e.error));
     setTimeout(() => current === generation && !joined && joinRef === null && fail('open unanswered'), OPEN_TIMEOUT_MS);
   }
 
