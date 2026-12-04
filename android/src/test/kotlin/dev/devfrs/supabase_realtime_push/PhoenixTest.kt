@@ -177,7 +177,7 @@ internal class PhoenixTest {
                     "websocketUrl" -> Phoenix.websocketUrl(args.getString(0), args.getString(1))
                     "channelTopic" -> Phoenix.channelTopic(args.getString(0))
                     "isJwt" -> Phoenix.isJwt(args.getString(0))
-                    "join" -> JSONObject(Phoenix.join(args.getString(0), args.getString(1), args.getString(2)))
+                    "join" -> JSONObject(Phoenix.join(args.getString(0), args.getString(1), args.getString(2), args.optBoolean(3)))
                     "heartbeat" -> JSONObject(Phoenix.heartbeat(args.getString(0)))
                     "parse" -> Phoenix.parse(args.getString(0))?.let { f ->
                         JSONArray(listOf(f.topic, f.event, f.ref, f.status).map { it ?: JSONObject.NULL })

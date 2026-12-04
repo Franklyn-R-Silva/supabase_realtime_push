@@ -70,6 +70,7 @@ the k6 machine's clock:
 | `USERS` | how many users they are spread over; default `DEVICES`, one phone each |
 | `INBOX` | unread notifications per user before the run; default 1 |
 | `RAMP_S` | every device starts within this many seconds; default 10 |
+| `PRIVATE_CHANNEL` | set when the project has `private_channels` on in `realtime_push_config`: the devices then join as `start(privateChannel: true)` does. The two must agree, or no device gets a signal ([Private channels](../../README.md#private-channels)) |
 | `HANDSHAKE_429` | set on Supabase Cloud, where a failed WebSocket handshake is the connection quota's 429; leave it out on the self-hosted stack, where it is the gateway's 503 during b's restart |
 
 and `PER_VU`, `WATCH_S`, `DURATION_S`, `GAP_S` and `REALTIME_CONTAINER`, in

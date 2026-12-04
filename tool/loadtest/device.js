@@ -34,6 +34,8 @@ const devices = new SharedArray('devices', () =>
 const perVu = Number(__ENV.PER_VU || 50);
 const rampMs = Number(__ENV.RAMP_S || 10) * 1000;
 const handshake429 = Boolean(__ENV.HANDSHAKE_429);
+// start(privateChannel:), off by default as in the app.
+const privateChannel = Boolean(__ENV.PRIVATE_CHANNEL);
 const watchMs = __ENV.WATCH_S ? Number(__ENV.WATCH_S) * 1000 : phoenix.WATCH_INTERVAL_MS;
 const { OPEN_TIMEOUT_MS, JOIN_TIMEOUT_MS, CHECK_TIMEOUT_MS, REFUSALS_BEFORE_WAIT, SNAPSHOT_RETRIES } = phoenix;
 
@@ -127,7 +129,7 @@ function device(n) {
   function join() {
     const ref = newRef();
     joinRef = ref;
-    send(phoenix.join(channel, ref, key));
+    send(phoenix.join(channel, ref, key, privateChannel));
     const current = generation;
     setTimeout(() => current === generation && joinRef === ref && fail('join unanswered'), JOIN_TIMEOUT_MS);
   }

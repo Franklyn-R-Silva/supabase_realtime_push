@@ -45,6 +45,16 @@
         "ref": "1",
         "join_ref": "1"
       }
+    ],
+    [
+      ["realtime:push:abc", "2", "sb_publishable_abc123", true],
+      {
+        "topic": "realtime:push:abc",
+        "event": "phx_join",
+        "payload": {"config": {"broadcast": {"self": false}, "presence": {"key": ""}, "private": true}},
+        "ref": "2",
+        "join_ref": "2"
+      }
     ]
   ],
   "heartbeat": [[["3"], {"topic": "phoenix", "event": "heartbeat", "payload": {}, "ref": "3"}]],

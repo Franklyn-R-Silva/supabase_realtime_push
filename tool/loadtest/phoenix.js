@@ -39,8 +39,8 @@ export const channelTopic = (deviceTopic) => `realtime:push:${deviceTopic}`;
 
 export const isJwt = (key) => key.startsWith('eyJ') && key.split('.').length === 3;
 
-export function join(topic, ref, key) {
-  const payload = { config: { broadcast: { self: false }, presence: { key: '' }, private: false } };
+export function join(topic, ref, key, privateChannel = false) {
+  const payload = { config: { broadcast: { self: false }, presence: { key: '' }, private: privateChannel } };
   if (isJwt(key)) payload.access_token = key;
   return JSON.stringify({ topic, event: 'phx_join', payload, ref, join_ref: ref });
 }

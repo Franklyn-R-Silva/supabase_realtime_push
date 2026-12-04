@@ -13,7 +13,8 @@
 # Also: USERS (default DEVICES), INBOX (unread rows per user, default 1), PER_VU,
 # WATCH_S, DURATION_S (seconds; a: 120, d: 2100, b and c: at most 900), GAP_S
 # (c: seconds after each send, 60), REALTIME_CONTAINER (b) and HANDSHAKE_429 (set it
-# on Supabase Cloud: a failed WebSocket handshake then counts as Realtime's 429). Everything lands
+# on Supabase Cloud: a failed WebSocket handshake then counts as Realtime's 429) and
+# PRIVATE_CHANNEL (set it when the project's realtime_push_config has private_channels on). Everything lands
 # in tool/loadtest/out/<scenario>-<devices>-<time>/: devices.csv (the pairs),
 # events.csv (one line per device event), k6.txt and report.txt.
 set -euo pipefail
@@ -73,7 +74,7 @@ start=$(now)
 k6 run --quiet --log-format raw --console-output "$out/events.csv" \
   -e SUPABASE_URL="$API_URL" -e KEY="$KEY" -e DEVICES_CSV="$out/devices.csv" \
   -e DURATION_S=$((duration + 60)) -e RAMP_S="${RAMP_S:-10}" -e WATCH_S="${WATCH_S:-}" -e PER_VU="${PER_VU:-50}" \
-  -e HANDSHAKE_429="${HANDSHAKE_429:-}" \
+  -e HANDSHAKE_429="${HANDSHAKE_429:-}" -e PRIVATE_CHANNEL="${PRIVATE_CHANNEL:-}" \
   "$dir/device.js" >"$out/k6.txt" 2>&1 &
 k6=$!
 trap 'kill $k6 2>/dev/null || true' EXIT
