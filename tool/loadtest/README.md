@@ -154,7 +154,8 @@ its 200 connections, to see the real quota errors (`too_many_connections`,
 `too_many_joins`, `tenant_events`) and how the devices back off from them:
 
 ```sh
-export DB_URL="<Connect > Session pooler>" API_URL=https://<ref>.supabase.co KEY=<publishable key> HANDSHAKE_429=1
+export DB_URL="<Connect > Session pooler>" API_URL=https://<ref>.supabase.co KEY=<publishable key>
+export HANDSHAKE_429=1   # a failed handshake here is the quota's 429
 DEVICES=250 tool/loadtest/run.sh a
 DEVICES=250 RAMP_S=1 tool/loadtest/run.sh a   # 250 joins in one second, past the 100 a second
 DEVICES=250 tool/loadtest/run.sh c            # 250 signals in one commit, past the 100 messages a second
