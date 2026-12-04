@@ -6,6 +6,10 @@
   runs no longer leaves its dismissal or its tap for the next user of that
   browser. Before, the next user's entry with the same id stayed hidden, and
   their `launchTap()` returned the previous user's tap.
+- On the web, calls made together before the service worker is active (the
+  first visit, or after the site's data was cleared) all return. Before, only
+  the last one did and the others waited forever, so an app that awaited one
+  at startup, as the example's `initState` does, stopped there.
 - Web: `stop` changes the state first and no longer fails when the browser's
   push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
   threw and kept the device pair, so the README's sign-out never reached
