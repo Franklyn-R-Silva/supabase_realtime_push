@@ -58,8 +58,8 @@ uid=$(curl -fsS "$API_URL/auth/v1/admin/users" \
   jq -r .id)
 
 # The page: web_e2e.dart as a web app. The example has no web/ folder, so this
-# adds the template's; do not commit it.
-flutter create --platforms=web --project-name supabase_realtime_push_example . >/dev/null
+# adds the template's, which example/.gitignore leaves out; --empty adds no test.
+flutter create --empty --platforms=web --project-name supabase_realtime_push_example . >/dev/null
 flutter build web -t integration_test/web_e2e.dart \
   --dart-define=SUPABASE_URL="$API_URL" \
   --dart-define=SUPABASE_PUBLISHABLE_KEY="$PUBLISHABLE_KEY" \

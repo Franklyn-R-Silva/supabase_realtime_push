@@ -121,7 +121,7 @@ To run it yourself, with Docker, the Supabase CLI, Flutter, Node, Python 3 and
 Google Chrome, from the repository root, after `supabase start`:
 
 ```bash
-example/integration_test/web_e2e.sh   # adds example/web/; do not commit it
+example/integration_test/web_e2e.sh
 ```
 
 ## Changelog

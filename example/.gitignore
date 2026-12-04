@@ -50,5 +50,7 @@ app.*.map.json
 # Local Supabase URL and key (see .env.example)
 .env
 
-# Playwright, for integration_test/web_e2e.sh
+# Playwright, and what flutter create adds, for integration_test/web_e2e.sh
 node_modules/
+/web/
+/.metadata
