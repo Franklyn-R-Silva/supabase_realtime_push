@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 - Unreleased
+
+- Web: the snapshot's `badge` sets the app icon's badge through the Badging
+  API, in an installed web app (Chrome and Edge on desktop, Safari for a web
+  app added to the home screen). 0, `stop` and a rejected device clear it.
+
 ## 0.2.0 - 2026-12-02
 
 ### Breaking changes

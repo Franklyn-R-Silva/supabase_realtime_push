@@ -413,26 +413,29 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   request to the database gives up after 10 s.
 - On `push`, and after `start`: `POST` the snapshot as in section 3. An HTTP
   error leaves the notifications as they are; `null` closes them all,
-  unsubscribes and sets `rejected`. Otherwise section 4 with these
-  differences: notifications are the worker registration's own
+  unsubscribes, clears the app badge and sets `rejected`. Otherwise section 4
+  with these differences: notifications are the worker registration's own
   (`getNotifications()`), tag = `id`; an entry without a non-empty string
   `id`, a number `revision` or a string `title`, or with a repeated `id`, is
   skipped, and the first 50 kept; one past `expiresAt` on the browser's clock
   is closed and skipped; an unchanged entry (the same JSON) is left alone;
   `alert` is `revision` above the last alerted and not `silent`, shown with
   `renotify` and without `silent`, otherwise `silent: true`. Fields used:
-  `title`, `body`, `time` (`timestamp`), `largeIcon` (`icon`) and `image`, both
-  only `https://`, and `data`; the rest of section 3 is ignored. A close by the
-  user (`notificationclose`) or a tap dismisses at the shown revision.
+  `title`, `body`, `time` (`timestamp`), `largeIcon` (`icon`) and `image`,
+  both only `https://`, and `data`; the rest of section 3 is ignored. Then a
+  number `badge` above 0 is `navigator.setAppBadge(badge)`, and anything else
+  `navigator.clearAppBadge()`, skipped where the browser has no Badging API;
+  its failure (an app not installed) changes nothing. A close by the user
+  (`notificationclose`) or a tap dismisses at the shown revision.
 - On `notificationclick`: `{id, data}`, `data` as a JSON string, is posted to
   the most recently focused window of the origin, which is focused; the plugin
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
-- `stop`: closes every notification and unsubscribes; `forgetDevice` deletes
-  `state`, `memory` and `launchTap`, and the plugin forgets the tap it keeps
-  and one Dart refuses after it, as on Android; otherwise the status becomes
-  `stopped`.
+- `stop`: closes every notification, clears the app badge and unsubscribes;
+  `forgetDevice` deletes `state`, `memory` and `launchTap`, and the plugin
+  forgets the tap it keeps and one Dart refuses after it, as on Android;
+  otherwise the status becomes `stopped`.
 - `requestNotificationPermission` is `Notification.requestPermission()`, and
   `areNotificationsEnabled` is the permission being `granted`. Every other
   call answers `null`, so Dart returns what it does off Android.

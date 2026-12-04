@@ -697,13 +697,16 @@ whatever pages it controls.
 The service worker shows `title`, `body`, `time`, `largeIcon`, `image`,
 `silent` and `data`, skips an entry past `expiresAt`, and keeps the Android
 rules: a notification alerts once per `revision`, and one the user closed or
-tapped stays away until its revision grows. A tap focuses an open window of the
-app, or opens one, and reaches `taps` or `launchTap()` with the same `id` and
-`data` as on Android. This version has no Reply, buttons or "Mark as read" on
-the web, nor `group`, `lockScreen`, `progress`, `ongoing`, channels, the
-"+N more" summary or a badge. `lastSnapshot`, `snapshots`, `lastError`,
-`setFocus` and the battery and settings calls answer as off Android (`null`,
-nothing, `false`).
+tapped stays away until its revision grows. A tap focuses an open window of
+the app, or opens one, and reaches `taps` or `launchTap()` with the same `id`
+and `data` as on Android. The snapshot's `badge` sets the app icon's badge
+through the Badging API, and 0, a `stop` or a rejected device clears it. Only
+an installed web app shows one: Chrome and Edge on desktop, and Safari for a
+web app added to the home screen (iOS 16.4+, macOS). This version has no
+Reply, buttons or "Mark as read" on the web, nor `group`, `lockScreen`,
+`progress`, `ongoing`, channels or the "+N more" summary. `lastSnapshot`,
+`snapshots`, `lastError`, `setFocus` and the battery and settings calls answer
+as off Android (`null`, nothing, `false`).
 
 Limits on the web:
 
