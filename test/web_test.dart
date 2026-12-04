@@ -222,4 +222,11 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     expect(await _call('launchTap'), isNull);
   });
+
+  test('onBackgroundSnapshot is a quiet no-op', () async {
+    // The browser has no callback handles: asking for one throws.
+    await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
+  });
 }
+
+Future<void> _onBackgroundSnapshot(PushSnapshot snapshot) async {}

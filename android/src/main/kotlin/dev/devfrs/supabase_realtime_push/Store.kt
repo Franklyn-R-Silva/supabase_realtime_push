@@ -34,6 +34,8 @@ internal data class Config(
     val keepAliveWhileCharging: Boolean = false,
     /** Send `realtime_push_delivered` for what the shade posts new (contract §7). */
     val deliveryReceipts: Boolean = false,
+    /** Join the topic as a private channel (contract §2); the project must signal it private too. */
+    val privateChannel: Boolean = false,
 )
 
 internal data class Credentials(val topic: String, val secret: String)
@@ -68,6 +70,8 @@ internal class Store(context: Context) {
         private const val LAST_ERROR = "lastError"
         private const val LAST_ERROR_AT = "lastErrorAt"
         private const val REPORTED = "reported"
+        private const val BACKGROUND_DISPATCHER = "backgroundDispatcher"
+        private const val BACKGROUND_HANDLER = "backgroundHandler"
         private val LOCK = Any()
 
         private fun randomToken(): String {
@@ -113,6 +117,7 @@ internal class Store(context: Context) {
                 color = prefs.getString("color", null)?.toIntOrNull(),
                 keepAliveWhileCharging = prefs.getBoolean("keepAliveWhileCharging", false),
                 deliveryReceipts = prefs.getBoolean("deliveryReceipts", false),
+                privateChannel = prefs.getBoolean("privateChannel", false),
             )
         }
         set(value) {
@@ -133,6 +138,7 @@ internal class Store(context: Context) {
                 .putString("color", value?.color?.toString())
                 .putBoolean("keepAliveWhileCharging", value?.keepAliveWhileCharging ?: false)
                 .putBoolean("deliveryReceipts", value?.deliveryReceipts ?: false)
+                .putBoolean("privateChannel", value?.privateChannel ?: false)
                 .commit()
         }
 
@@ -185,6 +191,14 @@ internal class Store(context: Context) {
         set(value) {
             prefs.edit().putString(REPORTED, value).apply()
         }
+
+    /** `onBackgroundSnapshot`'s callback handles, the package's dispatcher and the app's handler, or null for none. */
+    fun backgroundHandles(): Pair<Long, Long>? =
+        if (prefs.contains(BACKGROUND_HANDLER)) prefs.getLong(BACKGROUND_DISPATCHER, 0) to prefs.getLong(BACKGROUND_HANDLER, 0) else null
+
+    fun saveBackgroundHandles(dispatcher: Long, handler: Long) {
+        prefs.edit().putLong(BACKGROUND_DISPATCHER, dispatcher).putLong(BACKGROUND_HANDLER, handler).apply()
+    }
 
     private fun <T> readMap(key: String, value: (JSONObject, String) -> T): Map<String, T> {
         val json = try {

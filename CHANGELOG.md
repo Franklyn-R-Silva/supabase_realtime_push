@@ -2,6 +2,29 @@
 
 ## 0.3.0 - Unreleased
 
+- Private Realtime channels, for projects that turned off public ones: with
+  `start(privateChannel: true)` an Android phone joins its topic as a private
+  channel, and with
+  `update public.realtime_push_config set private_channels = true` the
+  database signals private. The new `realtime_push_listen` policy on
+  `realtime.messages` lets the publishable key receive on device topics and
+  nobody send into them. Off by default; release the app first, then switch
+  the project (README "Private channels"). Run the script again to get it.
+- Android: `SupabaseRealtimePush.onBackgroundSnapshot(handler)` runs a
+  top-level Dart function for each snapshot the service applies while the app
+  has no Flutter screen, so an offline-first app can refresh its local data
+  with the app closed (README "With the app closed"). It runs in a Flutter
+  engine without UI that starts with the first such snapshot and stays while
+  the process lives, and each run keeps the phone awake for 20 seconds at
+  most. Without a handler nothing changes. Ignored on the web.
+- Android: `PushImportance.urgent`, for an urgent dispatch or an on-call
+  alert. Its channel pops up and rings like a `high` one, and its
+  notifications are posted as alarms, which Do Not Disturb lets through by
+  default. When the app declares `USE_FULL_SCREEN_INTENT`, they also open the
+  app on a locked phone; `canUseFullScreenIntent()` and
+  `openFullScreenIntentSettings()` check and ask for it on Android 14+.
+  README "Urgent notifications" says what each Android version allows. A
+  `switch` over `PushImportance` needs the new case.
 - Android: `openAutostartSettings()` opens the phone maker's own autostart
   switch, which Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo
   add on top of the battery exemption, from a short list of known screens. It

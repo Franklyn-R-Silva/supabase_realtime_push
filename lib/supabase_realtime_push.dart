@@ -19,9 +19,11 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show CallbackHandle, PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 
 import 'src/web_stub.dart' if (dart.library.js_interop) 'src/web.dart';
 
@@ -176,6 +178,14 @@ enum PushImportance {
   /// No sound or vibration: the notification only shows in the shade
   /// (`IMPORTANCE_LOW`).
   low,
+
+  /// Like [high], posted as an alarm (`CATEGORY_ALARM`), which Do Not Disturb
+  /// lets through while it allows alarms, as it does by default. When the
+  /// app's manifest declares `android.permission.USE_FULL_SCREEN_INTENT`, it
+  /// also opens the app on a locked phone: see
+  /// [SupabaseRealtimePush.canUseFullScreenIntent]. README "Urgent
+  /// notifications" says what each Android version allows.
+  urgent,
 }
 
 /// A channel in [SupabaseRealtimePush.start]'s `channels` with more than a
@@ -355,8 +365,8 @@ abstract final class SupabaseRealtimePush {
   ///   settings, so they can mute one kind (offers, say) and keep another. A
   ///   snapshot entry with `"channel": "<id>"` posts to that channel; any
   ///   other goes to [channelName]. A value is a name, or a [PushChannel] for
-  ///   a quieter one or one with its own sound or vibration; anything else
-  ///   throws an [ArgumentError].
+  ///   a quieter or urgent one, or one with its own sound or vibration;
+  ///   anything else throws an [ArgumentError].
   /// - [foregroundService]: with `false`, Android never shows the "connected"
   ///   notification. Without the battery exemption the connection is then
   ///   held only while the app is open, and with it closed a periodic check
@@ -372,6 +382,11 @@ abstract final class SupabaseRealtimePush {
   ///   notification it shows, into `realtime_push_deliveries` (README
   ///   "Delivery receipts"). Run `realtime_push.sql` again first. Ignored on
   ///   the web.
+  /// - [privateChannel]: with `true`, the phone joins its topic as a private
+  ///   Realtime channel, for projects that allow only private ones. The
+  ///   project must send private too (README "Private channels"): until both
+  ///   agree, notifications wait for the next periodic check. Ignored on the
+  ///   web.
   /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
   ///   Insecure: anyone on the same network reads the device secret, every
   ///   notification and the topic. Put TLS in front of your gateway instead.
@@ -394,6 +409,7 @@ abstract final class SupabaseRealtimePush {
     bool foregroundService = true,
     bool keepAliveWhileCharging = false,
     bool deliveryReceipts = false,
+    bool privateChannel = false,
     bool allowCleartext = false,
     String? webPushPublicKey,
   }) async {
@@ -519,6 +535,7 @@ abstract final class SupabaseRealtimePush {
       'foregroundService': foregroundService,
       'keepAliveWhileCharging': keepAliveWhileCharging,
       'deliveryReceipts': deliveryReceipts,
+      'privateChannel': privateChannel,
       'allowCleartext': allowCleartext,
       if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
     });
@@ -686,6 +703,26 @@ abstract final class SupabaseRealtimePush {
     await _channel.invokeMethod<void>('openNotificationSettings');
   }
 
+  /// Whether a [PushImportance.urgent] notification can open the app on a
+  /// locked phone: the app's manifest declares
+  /// `android.permission.USE_FULL_SCREEN_INTENT` and, on Android 14+, the
+  /// user or Google Play left it allowed. Never prompts. When false, it still
+  /// pops up and rings. To ask the user, offer [openFullScreenIntentSettings].
+  static Future<bool> canUseFullScreenIntent() async {
+    if (!isSupported) return false;
+    _listen();
+    return await _channel.invokeMethod<bool>('canUseFullScreenIntent') ?? false;
+  }
+
+  /// Opens the page where the user lets the app open full screen (Android
+  /// 14+). Below Android 14, which has no such page, the app's notification
+  /// settings.
+  static Future<void> openFullScreenIntentSettings() async {
+    if (!isSupported) return;
+    _listen();
+    await _channel.invokeMethod<void>('openFullScreenIntentSettings');
+  }
+
   /// The tap that opened the app from a closed state, if any. Read it at
   /// startup; taps while the app runs arrive on [taps]. A tap that arrives
   /// while nothing listens to [taps] waits here instead: read it again when
@@ -725,6 +762,41 @@ abstract final class SupabaseRealtimePush {
     );
   }
 
+  /// Runs [handler] for each snapshot the service applies while the app has no
+  /// Flutter screen: swiped away from recents, say, or not opened since a
+  /// reboot. While it has one, in the background too, the snapshot goes to
+  /// [snapshots] instead: each reaches Dart once.
+  ///
+  /// [handler] must be a top-level or static function marked
+  /// `@pragma('vm:entry-point')`; anything else throws an [ArgumentError]. It
+  /// runs in a Flutter engine without UI, which Android starts for the first
+  /// such snapshot and keeps while the process lives. The service reads the
+  /// next snapshot once it returns, or after 20 seconds, when it also stops
+  /// keeping the phone awake for it. Call this in `main()`; Android keeps the
+  /// latest handler across restarts. README "With the app closed" says what it
+  /// costs. Ignored on the web: a service worker cannot run Dart.
+  static Future<void> onBackgroundSnapshot(
+    Future<void> Function(PushSnapshot snapshot) handler,
+  ) async {
+    if (kIsWeb) return;
+    final callback = PluginUtilities.getCallbackHandle(handler);
+    if (callback == null) {
+      throw ArgumentError.value(
+        handler,
+        'handler',
+        'must be a top-level or static function',
+      );
+    }
+    if (!isSupported) return;
+    _listen();
+    await _channel.invokeMethod<void>('onBackgroundSnapshot', {
+      'dispatcher': PluginUtilities.getCallbackHandle(
+        _backgroundDispatcher,
+      )!.toRawHandle(),
+      'handler': callback.toRawHandle(),
+    });
+  }
+
   // Called first by every method that talks to Android. Until the handler is
   // set, Flutter holds the latest message from Android and hands it to it
   // later: a previous user's snapshot after stop(forgetDevice: true), say.
@@ -744,4 +816,24 @@ abstract final class SupabaseRealtimePush {
       if (tap != null) _taps.add(tap);
     });
   }
+}
+
+// The headless engine's entry point (doc/contract.md §6): runs the app's
+// handler for each snapshot Android hands over.
+@pragma('vm:entry-point')
+void _backgroundDispatcher() {
+  WidgetsFlutterBinding.ensureInitialized();
+  const MethodChannel('supabase_realtime_push/background').setMethodCallHandler(
+    (call) async {
+      final arguments = call.arguments as Map;
+      final handler = PluginUtilities.getCallbackFromHandle(
+        CallbackHandle.fromRawHandle(arguments['handler'] as int),
+      );
+      final snapshot = PushSnapshot._fromPlatform(arguments['snapshot']);
+      // Not a handler when an app update removed it: main() registers again.
+      if (handler is Future<void> Function(PushSnapshot) && snapshot != null) {
+        await handler(snapshot);
+      }
+    },
+  );
 }
