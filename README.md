@@ -1145,6 +1145,9 @@ channels: {
   access (`ACCESS_NOTIFICATION_POLICY`); the package neither declares nor
   asks for it. The user can also let the app through in Do Not Disturb's
   settings.
+- Made `urgent` later, a channel that exists posts alarms from then on but
+  keeps its importance: a `medium` or `low` one still does not pop up. Give
+  it a new id, as for any [channel](#channels-and-pictures) change.
 - It rings on the notification volume: with the phone on silent or vibrate,
   it does not ring like an alarm clock.
 - For full screen, declare

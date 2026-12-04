@@ -8,7 +8,8 @@
   default. When the app declares `USE_FULL_SCREEN_INTENT`, they also open the
   app on a locked phone; `canUseFullScreenIntent()` and
   `openFullScreenIntentSettings()` check and ask for it on Android 14+.
-  README "Urgent notifications" says what each Android version allows.
+  README "Urgent notifications" says what each Android version allows. A
+  `switch` over `PushImportance` needs the new case.
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call
