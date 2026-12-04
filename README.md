@@ -868,6 +868,39 @@ a new language after the first snapshot that follows the change, so its
 notifications change language at the snapshot after that, quietly, at the
 same `revision`. The inbox translates nothing.
 
+The phone reports its time zone too, `info ->> 'timeZone'` (such as
+`America/Recife`; null until it reports, on the web, and for a name this
+database does not know, which the report leaves out), for times written on its
+clock and for quiet hours. This one keeps a user's notifications `silent`
+between the hours they picked, kept in your own tables:
+
+```sql
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable
+set search_path = public, pg_temp as $$
+  select jsonb_build_object('notifications', coalesce(jsonb_agg(jsonb_build_object(
+    'id', 'order:' || o.id,
+    'revision', o.revision,
+    'title', 'Order shipped',
+    'silent', coalesce(case when q.quiet_from <= q.quiet_until
+                            then t.clock >= q.quiet_from and t.clock < q.quiet_until
+                            else t.clock >= q.quiet_from or t.clock < q.quiet_until
+                       end, false)
+  )), '[]'::jsonb))
+  from my_shipped_orders(p_user) o
+  -- The user's quiet hours, such as 22:00 to 07:00: your own data.
+  left join my_quiet_hours(p_user) q on true
+  left join realtime_push_devices d on d.topic = current_setting('realtime_push.device', true)
+  -- The time on the phone's clock; null without a zone, which is never quiet.
+  cross join lateral (select (now() at time zone (d.info ->> 'timeZone'))::time as clock) t;
+$$;
+```
+
+`at time zone (d.info ->> 'timeZone')` writes a time the same way, such as
+`to_char(o.eta at time zone (d.info ->> 'timeZone'), 'HH24:MI')` for "arrives
+at 14:30". A
+notification shown silently does not alert later at the same `revision`.
+
 ## Reply from the notification
 
 Like a chat app: the user answers from the notification shade without opening
@@ -1292,11 +1325,12 @@ select user_id, seen_at, problem, info ->> 'appVersion' as app_version
   subscription ([Web](#web)), until the app's next `start`.
 
 `info` is the phone's latest report (`exempt`, `notifications`,
-`mutedChannels`, `foregroundService`, `sdk`, `appVersion`, and `locale`, its
-language, such as `pt-BR`) and `reported_at` its time. Both stay `null`
-until the phone reports, for example while it runs a version of your app
-from before this feature. `topic` is what `realtime_push_send` takes as
-`p_device`, to reach only that device; the view never shows its secret.
+`mutedChannels`, `foregroundService`, `sdk`, `appVersion`, `locale`, its
+language, such as `pt-BR`, and `timeZone`, such as `America/Recife`) and
+`reported_at` its time. Both stay `null` until the phone reports, for example
+while it runs a version of your app from before this feature. `topic` is what
+`realtime_push_send` takes as `p_device`, to reach only that device; the view
+never shows its secret.
 
 ## Security
 
@@ -1328,12 +1362,13 @@ from before this feature. `topic` is what `realtime_push_send` takes as
   register a device again, though its access token works until it expires.
 - Each phone reports to its own device row whether it is exempt from battery
   optimization, whether its notifications are on, the ids of the app's
-  notification channels the user turned off, `foregroundService`, the
-  Android SDK level, the app's version name and the phone's language
-  (`locale`, such as `pt-BR`) ([Device health](#device-health)). That is all: no notification content,
-  and nothing that identifies the phone or its user beyond the row it
-  already has. Only `service_role` can read it. The database refuses a
-  report with other keys or over 4 KB, and a report signals nothing.
+  notification channels the user turned off, `foregroundService`, the Android
+  SDK level, the app's version name, the phone's language (`locale`, such as
+  `pt-BR`) and its time zone (`timeZone`, such as `America/Recife`) ([Device
+  health](#device-health)). That is all: no notification content, and nothing
+  that identifies the phone or its user beyond the row it already has. Only
+  `service_role` can read it. The database refuses a report with other keys or
+  over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 

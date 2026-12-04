@@ -189,13 +189,15 @@ async function command(message) {
       return null;
     }
     case 'stop':
-      await closeAll();
-      await unsubscribe();
+      // The state first: a push service that errs must not keep the pair, or fail a sign-out.
+      // A subscription left behind wakes a worker that is stopped, which shows nothing.
       if (message.forgetDevice) {
         for (const key of ['state', 'memory', 'launchTap']) await idb('delete', key);
       } else if (state) {
         await idb('put', { ...state, status: 'stopped' }, 'state');
       }
+      await closeAll();
+      await unsubscribe().catch(() => {});
       return null;
     case 'launchTap': {
       const tap = await idb('get', 'launchTap');
@@ -222,7 +224,8 @@ self.addEventListener('message', (event) => {
 self.addEventListener('push', (event) => event.waitUntil(serial(sync)));
 
 self.addEventListener('notificationclose', (event) => {
-  if (event.notification.data) event.waitUntil(dismiss(event.notification.data));
+  // In the queue: a push in flight writes back the whole memory it read, which would undo it.
+  if (event.notification.data) event.waitUntil(serial(() => dismiss(event.notification.data)));
 });
 
 // Hands {id, data} to Dart as Android does: to an open window of the app, or
@@ -232,9 +235,12 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   if (!data) return;
   const tap = { id: data.id, data: JSON.stringify(data.data) };
-  event.waitUntil(
+  // allSettled: a failed dismissal must not end the click, and with it the right to open a window, early.
+  event.waitUntil(Promise.allSettled([
+    // In the queue, as a close, but not before the window: browsers allow focus()
+    // and openWindow() only shortly after the click, and a push can hold the queue for seconds.
+    serial(() => dismiss(data)),
     (async () => {
-      await dismiss(data);
       const [client] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       if (client) {
         client.postMessage({ supabaseRealtimePushTap: tap });
@@ -244,5 +250,5 @@ self.addEventListener('notificationclick', (event) => {
       await idb('put', tap, 'launchTap');
       await self.clients.openWindow((await idb('get', 'state'))?.appUrl ?? '/');
     })(),
-  );
+  ]));
 });
