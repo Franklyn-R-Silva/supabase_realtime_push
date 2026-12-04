@@ -111,6 +111,8 @@ adb shell dumpsys deviceidle unforce >/dev/null
 adb shell dumpsys battery reset
 
 sql "$(<../supabase/realtime_push.sql)"
+# The script keeps it, so a run stopped halfway would leave it on.
+sql "update public.realtime_push_config set private_channels = false"
 sql "delete from auth.users where email = '$email'"
 uid=$(curl -fsS "$API_URL/auth/v1/admin/users" \
   -H "apikey: $SERVICE_ROLE_KEY" -H "Authorization: Bearer $SERVICE_ROLE_KEY" \
@@ -271,5 +273,42 @@ adb shell input keyevent KEYCODE_WAKEUP
 # Unregistered, the service stops itself.
 sql "delete from public.realtime_push_devices where user_id = '$uid'"
 check 'Unregistered: status rejected' 60 status rejected
+
+# Private channels, without the app: private_join.ts joins as the service does
+# with start(privateChannel: true).
+topic=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')
+probe=$(mktemp)
+# Joins topic $1; the probe's output goes to $probe.
+private_join() {
+  docker run --rm -i --network host denoland/deno:2.5.6 deno run --allow-net - "$API_URL" "$PUBLISHABLE_KEY" "$1" \
+    <integration_test/private_join.ts >"$probe" 2>&1
+}
+docker pull -q denoland/deno:2.5.6 >/dev/null
+sql "update public.realtime_push_config set private_channels = true;
+     insert into public.realtime_push_devices (topic, user_id, secret_hash, platform)
+     values ('$topic', '$uid', sha256('e2e'), 'android')"
+private_join "$topic" &
+probe_pid=$!
+if within 90 grep -q '^joined' "$probe"; then
+  sql "select realtime_push_signal(null, array['$topic'])" >/dev/null
+  if wait "$probe_pid"; then
+    row 'Private channel: joined, then the signal' PASS "joined in $took s"
+  else
+    fail 'Private channel: joined, then the signal' "$(tail -n1 "$probe")"
+  fi
+else
+  fail 'Private channel: joined, then the signal' "$(tail -n1 "$probe")"
+  wait "$probe_pid" || true
+fi
+# One character short: the policy does not allow it.
+code=0
+private_join "${topic:0:42}" || code=$?
+if [ "$code" = 2 ]; then
+  row 'Private channel: a topic the policy does not allow is refused' PASS ''
+else
+  fail 'Private channel: a topic the policy does not allow is refused' "$(tail -n1 "$probe")"
+fi
+sql "update public.realtime_push_config set private_channels = false;
+     delete from public.realtime_push_devices where topic = '$topic'"
 
 exit "$failed"

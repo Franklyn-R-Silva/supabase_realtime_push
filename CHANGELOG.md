@@ -2,6 +2,14 @@
 
 ## 0.3.0 - Unreleased
 
+- Private Realtime channels, for projects that turned off public ones: with
+  `start(privateChannel: true)` an Android phone joins its topic as a private
+  channel, and with
+  `update public.realtime_push_config set private_channels = true` the
+  database signals private. The new `realtime_push_listen` policy on
+  `realtime.messages` lets the publishable key receive on device topics and
+  nobody send into them. Off by default; release the app first, then switch
+  the project (README "Private channels"). Run the script again to get it.
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call

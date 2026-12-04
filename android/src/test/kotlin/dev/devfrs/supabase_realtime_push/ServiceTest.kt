@@ -417,6 +417,7 @@ internal class ServiceTest {
                 "color" to 0xFFFF6D00L,
                 "keepAliveWhileCharging" to true,
                 "deliveryReceipts" to true,
+                "privateChannel" to true,
             ),
         )
 
@@ -425,6 +426,7 @@ internal class ServiceTest {
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)
         assertEquals(true, store.config?.keepAliveWhileCharging)
         assertEquals(true, store.config?.deliveryReceipts)
+        assertEquals(true, store.config?.privateChannel)
     }
 
     @Test

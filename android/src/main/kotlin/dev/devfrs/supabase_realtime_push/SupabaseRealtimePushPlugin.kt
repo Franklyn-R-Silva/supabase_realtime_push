@@ -188,6 +188,7 @@ class SupabaseRealtimePushPlugin :
             color = call.argument<Number>("color")?.toInt(),
             keepAliveWhileCharging = call.argument<Boolean>("keepAliveWhileCharging") == true,
             deliveryReceipts = call.argument<Boolean>("deliveryReceipts") == true,
+            privateChannel = call.argument<Boolean>("privateChannel") == true,
         )
         // Without the key in the message: it would reach Dart's logs.
         if (isSecretKey(config.publishableKey)) return bad("publishableKey is a secret or service_role key, which bypasses RLS")

@@ -34,6 +34,8 @@ internal data class Config(
     val keepAliveWhileCharging: Boolean = false,
     /** Send `realtime_push_delivered` for what the shade posts new (contract §7). */
     val deliveryReceipts: Boolean = false,
+    /** Join the topic as a private channel (contract §2); the project must signal it private too. */
+    val privateChannel: Boolean = false,
 )
 
 internal data class Credentials(val topic: String, val secret: String)
@@ -113,6 +115,7 @@ internal class Store(context: Context) {
                 color = prefs.getString("color", null)?.toIntOrNull(),
                 keepAliveWhileCharging = prefs.getBoolean("keepAliveWhileCharging", false),
                 deliveryReceipts = prefs.getBoolean("deliveryReceipts", false),
+                privateChannel = prefs.getBoolean("privateChannel", false),
             )
         }
         set(value) {
@@ -133,6 +136,7 @@ internal class Store(context: Context) {
                 .putString("color", value?.color?.toString())
                 .putBoolean("keepAliveWhileCharging", value?.keepAliveWhileCharging ?: false)
                 .putBoolean("deliveryReceipts", value?.deliveryReceipts ?: false)
+                .putBoolean("privateChannel", value?.privateChannel ?: false)
                 .commit()
         }
 

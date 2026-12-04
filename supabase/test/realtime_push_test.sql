@@ -45,6 +45,20 @@ begin
 end
 $$;
 
+-- What Realtime checks a private join against: it inserts a row for the topic
+-- with each extension, sets realtime.topic and the role, and reads them back.
+create table realtime.messages (
+  id        bigserial primary key,
+  topic     text not null,
+  extension text not null
+);
+alter table realtime.messages enable row level security;
+grant usage on schema realtime to anon, authenticated;
+grant select, insert on realtime.messages to anon, authenticated;
+create function realtime.topic() returns text language sql stable as $$
+  select nullif(current_setting('realtime.topic', true), '')::text
+$$;
+
 -- pg_net: records every post. Renamed away, it stands for a project without it.
 create schema net;
 create table net.posted (
@@ -182,6 +196,10 @@ begin
          'one policy on notifications';
   assert (select count(*) from pg_policies where tablename = 'realtime_push_devices') = 0,
          'no policy on devices';
+  assert (select count(*) from pg_policies where schemaname = 'realtime' and tablename = 'messages') = 1,
+         'one policy on realtime.messages';
+  assert (select array_agg(private_channels) from public.realtime_push_config) = array[false],
+         'one config row, private channels off';
   assert (select relrowsecurity from pg_class where oid = 'public.realtime_push_devices'::regclass),
          'RLS on devices';
   assert (select relrowsecurity from pg_class where oid = 'public.realtime_push_notifications'::regclass),
@@ -204,6 +222,16 @@ begin
                       where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%'
                         and prosecdef and not ('search_path=""' = any (coalesce(proconfig, '{}')))),
          'every security definer function pins an empty search_path';
+end
+$$;
+
+\echo '== running the script again keeps private_channels'
+update public.realtime_push_config set private_channels = true;
+\ir ../realtime_push.sql
+do $$
+begin
+  assert (select array_agg(private_channels) from public.realtime_push_config) = array[true], 'still on, one row';
+  update public.realtime_push_config set private_channels = false;
 end
 $$;
 
@@ -337,6 +365,9 @@ begin
     assert not has_table_privilege('anon', 'public.realtime_push_web_config', priv), 'anon ' || priv || ' on web config';
     assert not has_table_privilege('authenticated', 'public.realtime_push_web_config', priv),
            'authenticated ' || priv || ' on web config';
+    assert not has_table_privilege('anon', 'public.realtime_push_config', priv), 'anon ' || priv || ' on config';
+    assert not has_table_privilege('authenticated', 'public.realtime_push_config', priv),
+           'authenticated ' || priv || ' on config';
     assert not has_table_privilege('anon', 'public.realtime_push_due', priv), 'anon ' || priv || ' on due';
     assert not has_table_privilege('authenticated', 'public.realtime_push_due', priv), 'authenticated ' || priv || ' on due';
     assert not has_table_privilege('anon', 'public.realtime_push_deliveries', priv), 'anon ' || priv || ' on deliveries';
@@ -2503,6 +2534,68 @@ begin
                       where user_id = md5('alice')::uuid and id = 'leave:7' and action = 'decline'
                         and device = test.pad43('alice-phone')),
          'one action handed over, with the device''s user, the notification id and the action, and the device set';
+end
+$$;
+
+-- =============================================================================
+-- Private channels
+-- =============================================================================
+
+-- Whether p_role may join p_topic, checked as Realtime does: a row for the
+-- topic and the extension, read back as that role with realtime.topic set.
+create function test.may_read(p_role text, p_topic text, p_extension text default 'broadcast')
+returns boolean language plpgsql as $$
+declare
+  v_id bigint;
+  v    boolean;
+begin
+  insert into realtime.messages (topic, extension) values (p_topic, p_extension) returning id into v_id;
+  perform test.act_as(p_role);
+  perform set_config('realtime.topic', p_topic, true);
+  v := exists (select 1 from realtime.messages where id = v_id);
+  perform test.act_as('postgres');
+  perform set_config('realtime.topic', '', true);
+  delete from realtime.messages where id = v_id;
+  return v;
+end
+$$;
+
+\echo '== the publishable key may read a private push: channel, and nothing else, and send into none'
+do $$
+declare
+  v_topic text := 'push:' || test.pad43('private-phone');
+begin
+  assert test.may_read('anon', v_topic), 'anon reads a device topic''s broadcasts';
+  assert not test.may_read('anon', v_topic, 'presence'), 'not its presence';
+  assert not test.may_read('authenticated', v_topic), 'only anon';
+  assert not test.may_read('anon', left(v_topic, -1)), 'not a topic one character short';
+  assert not test.may_read('anon', v_topic || 'x'), 'or one too long';
+  assert not test.may_read('anon', 'push:' || rpad('a.b', 43, '_')), 'or with a character outside base64url';
+  assert not test.may_read('anon', 'room:' || test.pad43('private-phone')), 'nor any other topic';
+
+  perform test.act_as('anon');
+  perform set_config('realtime.topic', v_topic, true);
+  perform test.expect_error(
+    format('insert into realtime.messages (topic, extension) values (%L, %L)', v_topic, 'broadcast'), '42501');
+  perform test.act_as('postgres');
+end
+$$;
+
+\echo '== with private_channels on, the signal and a deleted device''s signal are private'
+do $$
+begin
+  update public.realtime_push_config set private_channels = true;
+  insert into public.realtime_push_devices (topic, user_id, secret_hash, platform)
+  values (test.pad43('private-phone'), md5('dave')::uuid, '\x00', 'android');
+  truncate realtime.sent;
+
+  perform public.realtime_push_signal(null, array[test.pad43('private-phone')]);
+  delete from public.realtime_push_devices where topic = test.pad43('private-phone');
+
+  assert (select array_agg((topic, private)::text order by id) from realtime.sent)
+         = array[('push:' || test.pad43('private-phone'), true)::text, ('push:' || test.pad43('private-phone'), true)::text],
+         'both private, to the device''s topic';
+  update public.realtime_push_config set private_channels = false;
 end
 $$;
 

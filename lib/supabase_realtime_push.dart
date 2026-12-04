@@ -372,6 +372,11 @@ abstract final class SupabaseRealtimePush {
   ///   notification it shows, into `realtime_push_deliveries` (README
   ///   "Delivery receipts"). Run `realtime_push.sql` again first. Ignored on
   ///   the web.
+  /// - [privateChannel]: with `true`, the phone joins its topic as a private
+  ///   Realtime channel, for projects that allow only private ones. The
+  ///   project must send private too (README "Private channels"): until both
+  ///   agree, notifications wait for the next periodic check. Ignored on the
+  ///   web.
   /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
   ///   Insecure: anyone on the same network reads the device secret, every
   ///   notification and the topic. Put TLS in front of your gateway instead.
@@ -394,6 +399,7 @@ abstract final class SupabaseRealtimePush {
     bool foregroundService = true,
     bool keepAliveWhileCharging = false,
     bool deliveryReceipts = false,
+    bool privateChannel = false,
     bool allowCleartext = false,
     String? webPushPublicKey,
   }) async {
@@ -519,6 +525,7 @@ abstract final class SupabaseRealtimePush {
       'foregroundService': foregroundService,
       'keepAliveWhileCharging': keepAliveWhileCharging,
       'deliveryReceipts': deliveryReceipts,
+      'privateChannel': privateChannel,
       'allowCleartext': allowCleartext,
       if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
     });
