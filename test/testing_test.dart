@@ -5,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_realtime_push/supabase_realtime_push.dart';
 import 'package:supabase_realtime_push/testing.dart';
 
+@pragma('vm:entry-point')
+Future<void> _onBackgroundSnapshot(PushSnapshot snapshot) async {}
+
 void main() {
   late FakeSupabaseRealtimePush push;
 
@@ -206,6 +209,10 @@ void main() {
       expect(await SupabaseRealtimePush.lastSnapshot(), isNull);
       await push.emitSnapshot(const PushSnapshot(badge: 2));
       expect((await SupabaseRealtimePush.lastSnapshot())?.badge, 2);
+    },
+    'onBackgroundSnapshot': () async {
+      await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
+      expect(push.calls.single.method, 'onBackgroundSnapshot');
     },
   };
 

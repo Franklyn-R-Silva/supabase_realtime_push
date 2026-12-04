@@ -97,6 +97,7 @@ class SupabaseRealtimePushPlugin :
 
     private fun attach(binding: ActivityPluginBinding) {
         this.binding = binding
+        BackgroundSnapshot.activities += this
         binding.addOnNewIntentListener(this)
         binding.addRequestPermissionsResultListener(this)
         binding.addOnSaveStateListener(this)
@@ -107,6 +108,7 @@ class SupabaseRealtimePushPlugin :
         binding?.removeRequestPermissionsResultListener(this)
         binding?.removeOnSaveStateListener(this)
         binding = null
+        BackgroundSnapshot.activities -= this
         answerPermission(false)
     }
 
@@ -165,6 +167,11 @@ class SupabaseRealtimePushPlugin :
                     launchTap = null
                 }
                 "lastSnapshot" -> result.success(LastSnapshot.get())
+                "onBackgroundSnapshot" -> {
+                    // Dart's ints arrive as Integer or Long, by size.
+                    Store(context).saveBackgroundHandles(call.argument<Number>("dispatcher")!!.toLong(), call.argument<Number>("handler")!!.toLong())
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {

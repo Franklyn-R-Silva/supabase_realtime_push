@@ -1,10 +1,17 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' show CallbackHandle, PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_realtime_push/supabase_realtime_push.dart';
+
+final _inBackground = <PushSnapshot>[];
+
+@pragma('vm:entry-point')
+Future<void> _onBackgroundSnapshot(PushSnapshot snapshot) async =>
+    _inBackground.add(snapshot);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -675,6 +682,66 @@ void main() {
     });
   });
 
+  group('onBackgroundSnapshot', () {
+    test(
+      'sends the callback handles of the dispatcher and the handler',
+      () async {
+        await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
+
+        final [call] = calls;
+        expect(call.method, 'onBackgroundSnapshot');
+        expect(
+          (call.arguments as Map)['handler'],
+          PluginUtilities.getCallbackHandle(
+            _onBackgroundSnapshot,
+          )!.toRawHandle(),
+        );
+        expect((call.arguments as Map)['dispatcher'], isA<int>());
+      },
+    );
+
+    test('a closure throws, and nothing is sent', () async {
+      await expectLater(
+        SupabaseRealtimePush.onBackgroundSnapshot((_) async {}),
+        throwsArgumentError,
+      );
+      expect(calls, isEmpty);
+    });
+
+    test('the dispatcher runs the handler with each snapshot', () async {
+      await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
+      final arguments = calls.single.arguments as Map;
+      const background = MethodChannel('supabase_realtime_push/background');
+      addTearDown(() => background.setMethodCallHandler(null));
+      _inBackground.clear();
+
+      // What the headless engine runs, then what Android sends it.
+      final dispatcher = PluginUtilities.getCallbackFromHandle(
+        CallbackHandle.fromRawHandle(arguments['dispatcher'] as int),
+      );
+      (dispatcher! as void Function())();
+      await messenger.handlePlatformMessage(
+        background.name,
+        background.codec.encodeMethodCall(
+          MethodCall('snapshot', {
+            'handler': arguments['handler'],
+            'snapshot': {
+              'badge': 2,
+              'notifications': [
+                {'id': 'a', 'revision': 1, 'title': 'Hi', 'data': '{"k":1}'},
+              ],
+            },
+          }),
+        ),
+        null,
+      );
+
+      final [snapshot] = _inBackground;
+      expect(snapshot.badge, 2);
+      expect(snapshot.notifications.single.data, {'k': 1});
+    });
+  });
+
   test('off Android everything but device is a quiet no-op', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
 
@@ -697,6 +764,7 @@ void main() {
     await SupabaseRealtimePush.openFullScreenIntentSettings();
     expect(await SupabaseRealtimePush.launchTap(), isNull);
     expect(await SupabaseRealtimePush.lastSnapshot(), isNull);
+    await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
     expect(calls, isEmpty);
   });
 }

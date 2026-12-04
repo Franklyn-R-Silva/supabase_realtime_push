@@ -299,7 +299,8 @@ notification shown.
 
 ## 5. The Android service
 
-- Runs in the app process, without the Flutter engine.
+- Runs in the app process, without the Flutter engine. A headless engine
+  runs beside it only for `onBackgroundSnapshot` (section 6).
 - **Battery-optimization exempt** (the app asked and the user allowed it): a
   plain background service, no notification of its own. Android lets an exempt
   app start and keep a background service.
@@ -378,6 +379,7 @@ MethodChannel `supabase_realtime_push`.
 | `openFullScreenIntentSettings` | — | `null`. Opens `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT` for the app on Android 14+; below, what `openNotificationSettings` opens |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 | `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
+| `onBackgroundSnapshot` | `{dispatcher, handler}`: `PluginUtilities.getCallbackHandle` of the package's dispatcher and of the app's top-level handler, as ints | `null`. Kept in `SharedPreferences` until the next call. Dart sends nothing on the web, and throws `ArgumentError` for a handler with no callback handle (a closure, an instance method) |
 
 Dart sets its handler on the app's first call to the package, or first use of
 `taps` or `snapshots`. Until then Flutter holds the latest message from Android
@@ -396,6 +398,20 @@ attached Flutter engine. None while no engine is attached, for a snapshot that
 failed, or once `stop` set the status. One that reaches Dart while nothing
 listens to `snapshots` is dropped. The service runs in the app's process: no
 second Realtime connection.
+
+Android → the app's background handler, on MethodChannel
+`supabase_realtime_push/background`: `snapshot` with `{handler, snapshot}`
+(the app's callback handle, and the map `lastSnapshot` returns) after each
+snapshot the service applies, while a handler is registered and no plugin
+instance is attached to an activity: the app has no Flutter screen, so
+`snapshots` cannot get it. The first one starts
+a headless `FlutterEngine`, which runs the dispatcher with
+`executeDartCallback` and stays for the life of the process; plugins attach to
+it as to any engine. Flutter holds a message that arrives before the
+dispatcher sets its handler. The thread that read the snapshot waits, under a
+wake lock, until Dart answers or 20 s pass, so a handler that hangs delays the
+next read by 20 s at most. An error answer is logged without its message. No
+engine starts while no handler is registered.
 
 `data` crosses the channel as a JSON string and is decoded in Dart.
 

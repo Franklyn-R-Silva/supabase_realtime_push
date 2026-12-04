@@ -107,6 +107,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
 - [Live status](#live-status)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
+- [With the app closed](#with-the-app-closed)
 - [In your tests](#in-your-tests)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
 - [Device health](#device-health)
@@ -130,7 +131,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
    one pair per device. The database keeps only the secret's hash.
 2. A native Android service keeps one WebSocket to Realtime, listening on that
    device's topic. It runs without the Flutter engine, so it uses a few MB of
-   memory.
+   memory, unless you [run Dart with the app closed](#with-the-app-closed).
 3. When something changes, the database sends an empty `changed` signal to the
    topic. No content ever travels over the socket.
 4. The service asks a SQL function for the **snapshot** (every notification
@@ -1294,6 +1295,53 @@ if (last != null) setState(() => unread = last.badge);
   after `stop()`, after the database rejects the device, and in a new process
   until the first snapshot. On the web, a `stop()` in any tab clears it in
   all of them, and a new tab has none until the next push.
+
+## With the app closed
+
+`snapshots` needs the app's Flutter engine. To run Dart for a snapshot that
+arrives with the app closed, to refresh a local copy of your data say,
+register a handler in `main()`:
+
+```dart
+@pragma('vm:entry-point')
+Future<void> onBackgroundSnapshot(PushSnapshot snapshot) async {
+  // No UI here, and nothing main() set up.
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SupabaseRealtimePush.onBackgroundSnapshot(onBackgroundSnapshot);
+  runApp(const MyApp());
+}
+```
+
+- It runs for each snapshot the service applies while the app has no Flutter
+  screen: swiped away from recents, or not opened since a reboot. While it
+  has one, even in the background, the snapshot goes to `snapshots` instead,
+  so listen there too: each snapshot reaches Dart once.
+- Each snapshot the service applies, changed or not: every signal, every
+  reconnect, and the periodic check, about every 5 minutes with the screen
+  off. Compare with what you kept and return early when nothing is new.
+- A top-level or static function marked `@pragma('vm:entry-point')`, or a
+  release build drops it; anything else throws an `ArgumentError`. Android
+  keeps the latest one across restarts.
+- Memory: the first such snapshot starts a second Flutter engine, without
+  UI, in the app's process, which takes a second or so and tens of MB on top
+  of the service's few. It stays while the process lives, so the next run
+  starts at once. Without a handler, no engine ever starts.
+- Battery: each run keeps the phone awake until the handler returns, 20
+  seconds at most, and the service reads the next snapshot only after that.
+  With the screen off the periodic check runs it about every 5 minutes,
+  something new or not, so its run time adds to each check. Keep it to a
+  query or two.
+- It has no UI and no `BuildContext`, and cannot count on a signed-in Supabase
+  client: nothing `main()` set up runs there, and the user may have signed
+  out. Starting one there that restores the app's session makes two engines
+  refresh the same token, which can sign the user out: Supabase Auth revokes
+  the session when a used refresh token comes back.
+- A handler that throws is logged under `SupabaseRealtimePush`, without its
+  message, and the next snapshot runs it again.
+- Ignored on the web: a service worker cannot run Dart.
 
 ## In your tests
 

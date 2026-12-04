@@ -2,6 +2,13 @@
 
 ## 0.3.0 - Unreleased
 
+- Android: `SupabaseRealtimePush.onBackgroundSnapshot(handler)` runs a
+  top-level Dart function for each snapshot the service applies while the app
+  has no Flutter screen, so an offline-first app can refresh its local data
+  with the app closed (README "With the app closed"). It runs in a Flutter
+  engine without UI that starts with the first such snapshot and stays while
+  the process lives, and each run keeps the phone awake for 20 seconds at
+  most. Without a handler nothing changes. Ignored on the web.
 - Android: `PushImportance.urgent`, for an urgent dispatch or an on-call
   alert. Its channel pops up and rings like a `high` one, and its
   notifications are posted as alarms, which Do Not Disturb lets through by
