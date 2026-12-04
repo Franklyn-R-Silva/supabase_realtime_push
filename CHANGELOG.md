@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- A live status (`ongoing` with `progress`) asks to be an Android Live Update,
+  at the top of the lock screen and as a status bar chip, on Android 16 QPR2
+  (API 36.1) and later, when the app declares
+  `android.permission.POST_PROMOTED_NOTIFICATIONS` (README "Live status") and
+  the user allows it. Without that, nothing changes.
 - Web: a notification closed or clicked while `stop(forgetDevice: true)`
   runs no longer leaves its dismissal or its tap for the next user of that
   browser. Before, the next user's entry with the same id stayed hidden, and

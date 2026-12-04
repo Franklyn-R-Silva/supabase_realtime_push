@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
@@ -15,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.PendingIntentCompat
@@ -85,6 +87,11 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_SIGNATURE = "dev.devfrs.supabase_realtime_push.SIGNATURE"
 
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
+
+        // shortcut: the values of Manifest.permission.POST_PROMOTED_NOTIFICATIONS and Notification.EXTRA_REQUEST_PROMOTED_ONGOING,
+        // public API 36.1 that compileSdk 36 lacks; switch to the constants when compileSdk reaches 36.1.
+        private const val POST_PROMOTED_NOTIFICATIONS = "android.permission.POST_PROMOTED_NOTIFICATIONS"
+        const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
         /** What a file in `res/raw` can be named, without its extension. */
         private val RAW_NAME = Regex("[a-z0-9_]+")
@@ -456,6 +463,13 @@ internal open class Shade(private val context: Context) {
         post.badge?.let { builder.setNumber(it) }
         // Set on a conversation too, though Android draws no bar in its template.
         n.progress?.let { builder.setProgress(it.max, it.value, it.indeterminate) }
+        // A live status asks to be a Live Update (top of the lock screen, a status bar chip) when the app may post
+        // one; Android before 16 QPR2 ignores the request. A conversation never asks: its style cannot be promoted.
+        if (n.ongoing && n.progress != null && n.sender == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            context.checkSelfPermission(POST_PROMOTED_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED && canPromote()
+        ) {
+            builder.addExtras(Bundle().apply { putBoolean(EXTRA_REQUEST_PROMOTED_ONGOING, true) })
+        }
         // Android 8+. Built just before posting, on the server's clock; 0 would mean no timeout at all.
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
         // Android shows 3 actions. In this order, past 3: Mark as read is left out first, then the last buttons.
@@ -517,6 +531,10 @@ internal open class Shade(private val context: Context) {
         }
         builder.setShortcutInfo(shortcut)
     }
+
+    /** The user lets the app post Live Updates. Open for tests: Robolectric does not fake it. */
+    @RequiresApi(Build.VERSION_CODES.BAKLAVA)
+    protected open fun canPromote(): Boolean = manager.canPostPromotedNotifications()
 
     /**
      * Opens the launch activity; with [n], as a tap the plugin hands to Dart. No intent data:
