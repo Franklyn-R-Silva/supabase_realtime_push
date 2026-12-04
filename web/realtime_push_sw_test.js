@@ -66,6 +66,13 @@ function running() {
     publishableKey: "k",
     snapshotFunction: "realtime_push_snapshot",
   });
+  // Reported already, so only the snapshot reads go out.
+  db.set("reported", JSON.stringify(info(true)));
+}
+
+// What the worker reports in this runtime.
+function info(notifications) {
+  return { notifications, locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 
 Deno.test("a push read before stop(forgetDevice: true) shows and keeps nothing after it", async () => {
@@ -135,6 +142,111 @@ Deno.test("the snapshot's badge sets the app badge, and nothing failing there fa
   }
   delete navigator.setAppBadge;
   delete navigator.clearAppBadge;
+});
+
+Deno.test("the browser reports its language, time zone and permission when they change, and a refusal at start", async () => {
+  let reports;
+  let answer;
+  globalThis.fetch = (url, init) => {
+    if (!url.endsWith("/realtime_push_report")) return Promise.resolve(Response.json({ notifications: [] }));
+    reports.push(JSON.parse(init.body));
+    return Promise.resolve(new Response("true", { status: answer }));
+  };
+  const pushes = async (count, status) => {
+    reports = [];
+    answer = status;
+    for (let i = 0; i < count; i++) await push();
+    return reports;
+  };
+
+  running();
+  db.delete("reported");
+  const sent = await pushes(2, 200);
+  check(sent.length === 1, `reported once, got ${sent.length}`);
+  check(JSON.stringify(sent[0]) === JSON.stringify({ p_topic: "t", p_secret: "s", p_info: info(true) }), JSON.stringify(sent[0]));
+
+  // 503 may work later: again after the next snapshot. 404 (an older script) counts as sent.
+  db.delete("reported");
+  check((await pushes(2, 503)).length === 2, "503: tried again");
+  db.delete("reported");
+  check((await pushes(2, 404)).length === 1, "404: not again");
+
+  // A refused permission: reported, the call fails, and nothing starts.
+  running();
+  db.set("state", { topic: "t", secret: "s", status: "stopped" });
+  reports = [];
+  answer = 200;
+  let reply;
+  await dispatch("message", {
+    data: { method: "start", notifications: false, supabaseUrl: "https://ref.supabase.co/", publishableKey: "k", snapshotFunction: "f" },
+    ports: [{ postMessage: (message) => (reply = message) }],
+  });
+  check(reply?.error === "notification permission not granted", JSON.stringify(reply));
+  check(JSON.stringify(reports.map((r) => r.p_info)) === JSON.stringify([info(false)]), JSON.stringify(reports));
+  check(db.get("state").status === "stopped", "still stopped");
+});
+
+Deno.test("a push tries a read that may work again up to 3 more times, while it has time", async () => {
+  const { setTimeout: wait, Date: { now } } = globalThis;
+  // The 1 to 3 s between reads, at once.
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  let reads;
+  const failing = (answer) => () => {
+    reads++;
+    return answer === "offline" ? Promise.reject(new TypeError("offline")) : Promise.resolve(new Response(null, { status: answer }));
+  };
+  try {
+    for (const [answer, expected] of [[503, 4], [408, 4], [429, 4], ["offline", 4], [404, 1], [401, 1]]) {
+      running();
+      reads = 0;
+      globalThis.fetch = failing(answer);
+      await push();
+      check(reads === expected, `${answer}: ${expected} reads, got ${reads}`);
+    }
+
+    running();
+    reads = 0;
+    globalThis.fetch = () =>
+      Promise.resolve(++reads < 3 ? new Response(null, { status: 503 }) : Response.json({ notifications: [{ id: "a", revision: 1, title: "late" }] }));
+    await push();
+    check(reads === 3 && shown.has("a"), `the third read shows it, got ${reads} reads and ${[...shown.keys()]}`);
+
+    // A read that takes 9 s leaves no time for another.
+    running();
+    reads = 0;
+    let clock = now();
+    Date.now = () => clock;
+    globalThis.fetch = () => {
+      clock += 9000;
+      return failing(503)();
+    };
+    await push();
+    check(reads === 1, `one read, got ${reads}`);
+  } finally {
+    globalThis.setTimeout = wait;
+    Date.now = now;
+  }
+});
+
+Deno.test("a stop between a push's reads ends them, and nothing is read or kept after it", async () => {
+  const { setTimeout: wait } = globalThis;
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  try {
+    running();
+    let reads = 0;
+    let stopped;
+    globalThis.fetch = () => {
+      // The user signs out while the first read is in flight.
+      if (++reads === 1) stopped = call({ method: "stop", forgetDevice: true });
+      return Promise.resolve(new Response(null, { status: 503 }));
+    };
+    await push();
+    await stopped;
+    check(reads === 1, `no read after the stop, got ${reads}`);
+    check(db.size === 0, `nothing kept after it, got ${[...db.keys()]}`);
+  } finally {
+    globalThis.setTimeout = wait;
+  }
 });
 
 Deno.test("stop(forgetDevice: true) forgets the pair even when the push service errs", async () => {
