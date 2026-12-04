@@ -2,6 +2,12 @@
 
 ## 0.3.0 - Unreleased
 
+- `realtime_push_signal_due()` starts where its last run stopped, kept in a
+  new one-row table, `realtime_push_due`, instead of looking back a fixed
+  minute. A scheduled row that fell due between two runs more than a minute
+  apart (a late or skipped run, or a few ms of jitter) was never signalled,
+  and a browser, which has no periodic check, did not show it until its next
+  push. Run the script again to get it.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves
   the older content in the shade until the revision changes: the next

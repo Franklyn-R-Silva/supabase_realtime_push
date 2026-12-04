@@ -193,6 +193,7 @@ It creates, in `public`:
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
 | `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
+| `realtime_push_due` | `realtime_push_signal_due()` | Where its last run stopped, so the next one starts there |
 | `realtime_push_web_gone(p_endpoints)` | the Edge Function (`service_role`) | Clears subscriptions the push service says are gone |
 
 The phone calls its functions through the Data API with
@@ -394,10 +395,10 @@ older notification of the same key stays as it is, and marking read leaves it
 alone; then it shows with that time. A notification sent with the same key
 in the meantime replaces it for good: it never shows, and the badge does not
 count it. To wake the phones at that time, run
-`realtime_push_signal_due()` every minute with `pg_cron`; without it, or for
-a minute it misses, the reminder shows at the phone's next periodic check
-(about every 5 minutes, longer in Doze); a browser has none and shows it at
-its next push:
+`realtime_push_signal_due()` every minute with `pg_cron`. A late or skipped
+run is made up by the next one. Without the job, the reminder shows at the
+phone's next periodic check (about every 5 minutes, longer in Doze); a
+browser has none and shows it at its next push:
 
 ```sql
 select realtime_push_send('9f3c…'::uuid, 'appointment:7', 'Dentist at 9:00', 'In one hour',
@@ -551,8 +552,8 @@ connection open longer, and every signal still leaves at the one commit.
 Users with more than one phone (up to 10) take more of the limit.
 
 Chunks with a `p_send_at` are signalled when they become due, not as each
-call returns: `realtime_push_signal_due()` signals every user due in the
-last minute at one commit. So give each chunk a later `p_send_at`, at least
+call returns: `realtime_push_signal_due()` signals every user due since its
+last run at one commit. So give each chunk a later `p_send_at`, at least
 a minute apart.
 
 When the user opens it in the app, clear it everywhere:
