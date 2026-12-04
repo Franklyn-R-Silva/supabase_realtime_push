@@ -7,6 +7,11 @@
   (API 36.1) and later, when the app declares
   `android.permission.POST_PROMOTED_NOTIFICATIONS` (README "Live status") and
   the user allows it. Without that, nothing changes.
+- Web: a push tries a snapshot read that failed with a network error, HTTP
+  5xx, 408 or 429 up to 3 more times, 1 to 3 s apart, within about 10 s,
+  instead of leaving the browser out of date until the next push. `start`
+  no longer fails when its own read hits a network error, as it already did
+  not on an HTTP error, and as on Android.
 - `start(color:)`: an accent color for every notification the package posts,
   its summaries and the "connected" one included, as FCM's
   `default_notification_color`. Android's default grey without it.

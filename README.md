@@ -722,8 +722,10 @@ Limits on the web:
   that origin, like a session token in `localStorage`.
 - A notification already shown when it expires stays until the next push:
   there is no timer to remove it.
-- The browser reads the snapshot only on a push or at `start`: a read that
-  fails is not retried, and the shade stays as it was until the next push.
+- The browser reads the snapshot only on a push or at `start`. A push tries
+  a read that failed with a network error, HTTP 5xx, 408 or 429 up to 3 more
+  times, 1 to 3 s apart, for about 10 s; after that, or after any other
+  failure, the shade stays as it was until the next push.
 - Only the push services of Chrome, Firefox, Safari and Edge are taken
   (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `web.push.apple.com`, `*.notify.windows.com`): the function posts to the
