@@ -341,6 +341,31 @@ internal class ShadeTest {
     }
 
     @Test
+    fun nothingANotificationSaysIsSavedOnDisk() {
+        // SharedPreferences, which Auto Backup copies.
+        Shade(context).apply(n("a").copy(body = "a private message", data = """{"k":"private value"}""", reply = true))
+
+        val saved = context.getSharedPreferences("dev.devfrs.supabase_realtime_push", Context.MODE_PRIVATE).all.values.joinToString()
+        assertFalse("private" in saved, saved)
+        assertFalse("title a" in saved, saved)
+    }
+
+    @Test
+    fun theFirstSnapshotAfterTheUpgradeRepostsQuietlyAndKeepsWhatWasSwiped() {
+        val shade = Shade(context)
+        shade.apply(n("a"), n("b"))
+        shade.dismissed("b", 1)
+        // As 0.2.0 saved it: the entry's JSON text, which no hash matches.
+        store.saveMemory(store.memory().copy(posted = mapOf("a" to """[1,"title a",null,false]""")))
+
+        shade.apply(n("a"), n("b"))
+
+        assertEquals(setOf("a"), shown().keys)
+        assertTrue((shown().getValue("a").flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+        assertEquals(64, store.memory().posted.getValue("a").length)
+    }
+
+    @Test
     fun aSwipedNotificationStaysAwayUntilItsRevisionGrows() {
         val shade = Shade(context)
         shade.apply(n("a"))

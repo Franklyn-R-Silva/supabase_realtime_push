@@ -1,5 +1,6 @@
 package dev.devfrs.supabase_realtime_push
 
+import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 
 internal data class Post(val notification: SnapshotNotification, val alert: Boolean, val badge: Int?)
@@ -7,10 +8,14 @@ internal data class Post(val notification: SnapshotNotification, val alert: Bool
 /** What one snapshot does to the shade, and what to remember afterwards. */
 internal data class Plan(val cancel: Set<String>, val post: List<Post>, val memory: Memory)
 
-/** Everything a posted notification shows or carries; equal signatures need no repost. */
+/**
+ * Everything a posted notification shows or carries; equal signatures need no repost. Hashed: it is saved in
+ * SharedPreferences, which Auto Backup copies, and must not hold what the notification says.
+ */
 internal fun signature(post: Post): String = post.notification.run {
     // progress as text: Android's JSONArray turns an object it does not know into null, the JVM tests' into its fields.
     JSONArray(listOf(revision, title, body, silent, data, post.badge, reply, channel, largeIcon, time, markRead, lockScreen, publicTitle, expiresAt, image, group, progress?.toString(), ongoing, actionsJson(actions), sender, conversationTitle)).toString()
+        .encodeUtf8().sha256().hex()
 }
 
 /**

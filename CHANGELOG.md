@@ -2,6 +2,12 @@
 
 ## 0.3.0 - Unreleased
 
+- Android no longer saves what its notifications say. The shade remembered
+  each shown notification's full content (title, body, `data`, picture URLs)
+  in `SharedPreferences`, which Auto Backup copies; it now keeps a SHA-256 of
+  it. A rejected device also forgets that memory now, as `stop` does. After
+  the update, the first snapshot reposts each shown notification once,
+  quietly.
 - On the web, a notification the user closes or clicks while a push is still
   showing others stays away. Before, the push's memory write could undo the
   dismissal, and it came back on the next push; or the dismissal undid what
