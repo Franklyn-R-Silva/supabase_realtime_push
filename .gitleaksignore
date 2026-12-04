@@ -4,6 +4,7 @@
 # A cache key (avd-34-default-x86_64) read as a generic API key, checked by hand on 2026-12-01.
 # The key is now built from env.API_LEVEL; this only covers the PR commit that had it as a literal.
 18b35ee192acfe6ba63d3424c424caaeb04c756d:.github/workflows/e2e.yaml:generic-api-key:76
-# "KEY=<publishable key> HANDSHAKE_429=1" in a README command read as a generic API key, checked by hand on 2026-12-04.
-# The flag now has its own line; this only covers the PR commit that had both on one.
+# A flag right after the key placeholder in a README command, read as a generic API key, checked by hand on 2026-12-04.
+# The flag now has its own line; these cover the PR commits that had it, and the one that quoted it here.
 f7d9a1956888b11d6512016d479765d7080ebda4:tool/loadtest/README.md:generic-api-key:157
+f991e0d4beae7d9ff7624970223906040b5d6daa:.gitleaksignore:generic-api-key:7
