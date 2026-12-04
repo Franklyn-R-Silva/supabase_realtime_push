@@ -131,6 +131,7 @@ void main() {
         'foregroundService': true,
         'keepAliveWhileCharging': false,
         'deliveryReceipts': false,
+        'privateChannel': false,
         'allowCleartext': false,
       });
     });
@@ -169,6 +170,15 @@ void main() {
         deliveryReceipts: true,
       );
       expect((calls.single.arguments as Map)['deliveryReceipts'], true);
+    });
+
+    test('sends privateChannel', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        privateChannel: true,
+      );
+      expect((calls.single.arguments as Map)['privateChannel'], true);
     });
 
     test('sends the extra channels and rejects empty ids or names', () async {

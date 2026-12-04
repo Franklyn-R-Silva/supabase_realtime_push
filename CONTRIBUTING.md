@@ -85,6 +85,13 @@ Then the test ends; flutter test force stops the app and, with
   is not measured; it needs a phone;
 - deleting the device row: status `rejected`.
 
+Last, without the app, with `private_channels` on:
+[`private_join.ts`](example/integration_test/private_join.ts), in Deno's
+Docker image, joins a device's topic as a private channel, as
+`start(privateChannel: true)` does, and gets `realtime_push_signal`'s signal;
+a topic one character short, which the `realtime_push_listen` policy does not
+allow, is refused.
+
 Those are emulator numbers, not a phone's. `image` is not covered: the emulator
 would have to trust an https server's certificate. The table in
 [Before a release](#before-a-release) is still for real phones.

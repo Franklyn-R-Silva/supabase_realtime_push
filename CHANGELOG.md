@@ -2,6 +2,14 @@
 
 ## 0.3.0 - Unreleased
 
+- Private Realtime channels, for projects that turned off public ones: with
+  `start(privateChannel: true)` an Android phone joins its topic as a private
+  channel, and with
+  `update public.realtime_push_config set private_channels = true` the
+  database signals private. The new `realtime_push_listen` policy on
+  `realtime.messages` lets the publishable key receive on device topics and
+  nobody send into them. Off by default; release the app first, then switch
+  the project (README "Private channels"). Run the script again to get it.
 - Android: `SupabaseRealtimePush.onBackgroundSnapshot(handler)` runs a
   top-level Dart function for each snapshot the service applies while the app
   has no Flutter screen, so an offline-first app can refresh its local data

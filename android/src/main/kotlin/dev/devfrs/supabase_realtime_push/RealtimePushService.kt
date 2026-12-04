@@ -321,7 +321,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         // No request can carry the URL or key 0.1.0 saved unchecked (port 70000, a BOM before the key): the read
         // answers rejected and stops the service, where the socket would only fail and back off.
         if (runCatching { rpcRequest(c, c.snapshotFunction, JSONObject()) }.isFailure) return requestSnapshot()
-        socket.connect(Phoenix.websocketUrl(c.supabaseUrl, c.publishableKey), Phoenix.channelTopic(creds.topic), c.publishableKey)
+        socket.connect(Phoenix.websocketUrl(c.supabaseUrl, c.publishableKey), Phoenix.channelTopic(creds.topic), c.publishableKey, c.privateChannel)
     }
 
     private fun reconnectNow() {

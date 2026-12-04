@@ -111,6 +111,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
 - [In your tests](#in-your-tests)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
 - [Device health](#device-health)
+- [Private channels](#private-channels)
 - [Security](#security)
 - [Limits](#limits)
 - [Feedback and contributing](#feedback-and-contributing)
@@ -198,6 +199,7 @@ It creates, in `public`:
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
 | `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
+| `realtime_push_config` | you | Project-wide settings: `private_channels` ([Private channels](#private-channels)) |
 | `realtime_push_due` | `realtime_push_signal_due()` | Where its last run stopped, so the next one starts there |
 | `realtime_push_web_gone(p_endpoints)` | the Edge Function (`service_role`) | Clears subscriptions the push service says are gone |
 
@@ -1574,10 +1576,54 @@ select cron.schedule('realtime-push-deliveries', '0 4 * * *', $$
 $$);
 ```
 
+## Private channels
+
+Supabase lets a project turn off public Realtime channels. Such a project
+needs private ones on both sides: the phone joins its topic as a private
+channel, and the database sends on private channels.
+
+```dart
+await SupabaseRealtimePush.start(
+  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
+  publishableKey: '<publishable key>',
+  privateChannel: true,
+);
+```
+
+```sql
+update public.realtime_push_config set private_channels = true;
+```
+
+The credential stays the same: the publishable key and the topic.
+`realtime_push.sql` adds a policy on `realtime.messages`,
+`realtime_push_listen`, that lets the `anon` role receive on any device topic
+(`push:` and 43 characters) and gives no one the right to send into one, so
+only your database can signal a phone. The setting is one for the whole
+project, off by default, and running the script again keeps it. Android only:
+a browser is woken by Web Push, not Realtime.
+
+The two must agree: a phone that joins private gets no signal sent public,
+and the reverse. It still shows notifications, but only when it reads the
+snapshot on its own: when it reconnects, and at the periodic check, every 5
+minutes or more. So, for an app already in use:
+
+1. Run `realtime_push.sql` again.
+2. Release the app version that starts with `privateChannel: true`.
+3. Switch the setting once most phones run that version
+   (`info ->> 'appVersion'` in [Device health](#device-health)). Until then
+   the phones already updated wait for their periodic check, and after it
+   those not updated yet. Switching first would make every phone wait until
+   it updates.
+4. Only then turn off public channels, if that is why you switched: a phone
+   still on an old version is then refused and relies on its periodic check
+   alone.
+
 ## Security
 
-- The topic is public and the signal carries nothing: knowing a topic tells
-  you only that *something* changed for that device.
+- Knowing a topic lets you listen on it, on a public or a private channel,
+  and the signal carries nothing: it tells you only that *something* changed
+  for that device. On a private channel, no client can send into the topic
+  either.
 - Content needs the secret, which is 256 random bits; the database stores only
   its sha256.
 - The service never uses the user's session. Sharing the app's refresh token
@@ -1662,8 +1708,8 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   Not verified: which version Supabase Cloud runs (the limits page still says
   connections are disconnected), and how many signals in one commit set the
   limit off: nobody has measured it yet.
-- The topic must be public: projects that disabled public Realtime channels
-  cannot use this package.
+- Projects that disabled public Realtime channels need
+  [private channels](#private-channels) on in the app and in the database.
 
 ---
 

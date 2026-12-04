@@ -28,6 +28,14 @@ internal class PhoenixTest {
     }
 
     @Test
+    fun joinAsksForAPrivateChannelWhenTold() {
+        val config = JSONObject(Phoenix.join("realtime:push:abc", "1", "sb_publishable_abc123", privateChannel = true))
+            .getJSONObject("payload").getJSONObject("config")
+
+        assertTrue(config.getBoolean("private"))
+    }
+
+    @Test
     fun joinLeavesAccessTokenOutForAPublishableKey() {
         val payload = JSONObject(Phoenix.join("realtime:push:abc", "1", "sb_publishable_abc123")).getJSONObject("payload")
 

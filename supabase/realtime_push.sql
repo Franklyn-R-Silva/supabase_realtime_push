@@ -9,9 +9,10 @@
 -- would be two owners of one token, and GoTrue's refresh-token rotation revokes
 -- the whole family when a used token comes back: the user would be signed out
 -- for no visible reason. So each device makes its own pair. The topic names a
--- public Realtime channel that only ever carries an empty "changed" signal;
--- the content comes from realtime_push_snapshot over HTTPS and needs the
--- secret, of which this database keeps only the sha256.
+-- Realtime channel, public unless realtime_push_config says private, that
+-- only ever carries an empty "changed" signal; the content comes from
+-- realtime_push_snapshot over HTTPS and needs the secret, of which this
+-- database keeps only the sha256.
 --
 -- Why a snapshot, not events: sockets drop. If notifications rode on events,
 -- the one that fell in the gap would never be shown. Every signal and every
@@ -86,7 +87,7 @@
 --     by the realtime-push-web Edge Function. Deploy it, then insert its URL
 --     and secret into realtime_push_web_config (README "Web").
 --
--- Contract: doc/contract.md, sections 1, 3, 7, 9, 10 and 11.
+-- Contract: doc/contract.md, sections 1, 2, 3, 7, 9, 10 and 11.
 
 -- =============================================================================
 -- Devices
@@ -946,6 +947,28 @@ create table if not exists public.realtime_push_web_config (
 alter table public.realtime_push_web_config enable row level security;
 revoke all on table public.realtime_push_web_config from public, anon, authenticated;
 
+-- Project-wide settings, one row, kept when this file runs again.
+-- private_channels: signal Android devices on private Realtime channels, for
+-- an app that starts with privateChannel: true (README "Private channels"):
+--   update public.realtime_push_config set private_channels = true;
+create table if not exists public.realtime_push_config (
+  id               boolean primary key default true check (id),
+  private_channels boolean not null default false
+);
+insert into public.realtime_push_config default values on conflict do nothing;
+
+-- No policies on purpose: read only by the functions below.
+alter table public.realtime_push_config enable row level security;
+revoke all on table public.realtime_push_config from public, anon, authenticated;
+
+-- Lets a device join its private channel with the publishable key: the topic
+-- stays its credential, as on a public channel. No insert policy, so no client
+-- can send into these topics; realtime.send below needs none.
+drop policy if exists realtime_push_listen on realtime.messages;
+create policy realtime_push_listen on realtime.messages
+  for select to anon
+  using (extension = 'broadcast' and (select realtime.topic()) ~ '^push:[A-Za-z0-9_-]{43}$');
+
 -- Wakes web devices: hands their endpoints to the Edge Function through
 -- pg_net, which sends after commit, in the background. Never raises: without
 -- pg_net or a config, web devices are skipped with a warning.
@@ -1003,7 +1026,8 @@ begin
        and d.subscription is not null));
   -- Its own block: a failure must not undo the web push pg_net queued above.
   begin
-    perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
+    perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic,
+                          coalesce((select c.private_channels from public.realtime_push_config c), false))
        from public.realtime_push_devices d
       where (d.user_id = any (p_users) or d.topic = any (p_devices))
         and d.platform <> 'web'
@@ -1167,7 +1191,8 @@ begin
     select d.subscription ->> 'endpoint' from deleted d where d.platform = 'web' and d.subscription is not null));
   -- Its own block: a failure must not undo the web push pg_net queued above.
   begin
-    perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic, false)
+    perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic,
+                          coalesce((select c.private_channels from public.realtime_push_config c), false))
        from deleted d
       where d.platform <> 'web'
         and d.seen_at > now() - interval '60 days';
