@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- `doc/fleets.md` says what a device management (MDM) tool can do: the
+  battery exemption (Samsung Knox, Zebra; Android Enterprise has none), the
+  notification permission, and the Supabase URL and key as managed
+  configurations. From each vendor's docs, not yet checked on a real MDM.
+  Linked from README "Who it is for" and "Battery".
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call
