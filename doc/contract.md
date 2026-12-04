@@ -609,8 +609,9 @@ never changes the shade or `lastError`.
 
 ## 8. Self-hosted Realtime
 
-Every device holds one connection while its screen is on, or while another app
-keeps its processor awake (§5: once the processor sleeps the socket drops and
+Every device holds one connection while its screen is on, while another app
+keeps its processor awake, or while it is plugged in with
+`keepAliveWhileCharging` (§5: once the processor sleeps the socket drops and
 the service waits for the screen to reconnect), and an open app's own Supabase
 client holds another. Realtime refuses new connections past the tenant's
 `max_concurrent_users` with `429 Too many connected users`. After three
