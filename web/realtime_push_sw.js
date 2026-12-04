@@ -61,9 +61,21 @@ async function unsubscribe() {
   await (await self.registration.pushManager.getSubscription())?.unsubscribe();
 }
 
+// Every window of the app: its pages are outside the worker's scope.
+const windows = () => self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+
+// To the plugin in each window (lib/src/web.dart): the applied snapshot, or null once it is gone.
+async function post(snapshot) {
+  for (const client of await windows()) client.postMessage({ supabaseRealtimePushSnapshot: snapshot });
+}
+
+// What lastError() returns, worded as on Android: never a key, the secret or what a notification says.
+const failed = (reason) => idb('put', { reason, at: Date.now() }, 'lastError');
+
 async function closeAll() {
   for (const n of await self.registration.getNotifications()) n.close();
   await setBadge(0);
+  await post(null);
 }
 
 // The installed app's icon badge (Badging API), where the browser has one. It never fails the apply.
@@ -85,8 +97,18 @@ function prune(revisions, listed) {
 async function sync() {
   const state = await idb('get', 'state');
   if (state?.status !== 'running') return;
-  const response = await rpc(state, state.snapshotFunction, {}).catch(() => null);
-  if (!response?.ok) return !response || response.status >= 500 || response.status === 408 || response.status === 429;
+  const response = await rpc(state, state.snapshotFunction, {}).catch((error) => error);
+  if (!(response instanceof Response)) {
+    // TypeError offline, TimeoutError past the 10 s.
+    await failed(`snapshot failed: ${response.name}`);
+    return true;
+  }
+  if (!response.ok) {
+    // PostgREST's error code, as Android adds it.
+    const code = /"code"\s*:\s*"([A-Z0-9]{5,8})"/.exec(await response.text().catch(() => ''))?.[1];
+    await failed(`snapshot failed: HTTP ${response.status}${code ? ` (${code})` : ''}`);
+    return response.status >= 500 || response.status === 408 || response.status === 429;
+  }
   const snapshot = await response.json();
   if (snapshot === null) {
     // Not registered: clear, and stop until the next start.
@@ -108,6 +130,9 @@ async function sync() {
     entries.push(e);
   }
 
+  // setFocus: the entry the user looks at in a focused window stays out, as on Android.
+  const focus = await idb('get', 'focus');
+  const looked = (await windows()).some((w) => w.focused && w.id === focus?.client) ? focus.id : undefined;
   const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
   const shown = await self.registration.getNotifications();
   for (const n of shown) if (!listed.has(n.tag)) n.close();
@@ -118,6 +143,12 @@ async function sync() {
     // Swiped or tapped at this revision, or expired (on this browser's clock): left out.
     if (e.id in memory.dismissed || (typeof e.expiresAt === 'number' && e.expiresAt <= Date.now())) {
       old?.close();
+      continue;
+    }
+    if (e.id === looked) {
+      old?.close();
+      // Seen on screen: it comes back without ringing once the window loses focus.
+      memory.alerted[e.id] = Math.max(e.revision, memory.alerted[e.id] ?? e.revision);
       continue;
     }
     const key = JSON.stringify(e);
@@ -138,7 +169,20 @@ async function sync() {
   prune(memory.alerted, listed);
   prune(memory.dismissed, listed);
   await idb('put', memory, 'memory');
-  await setBadge(typeof snapshot.badge === 'number' ? snapshot.badge : 0);
+  const badge = typeof snapshot.badge === 'number' ? Math.max(0, Math.trunc(snapshot.badge)) : null;
+  await setBadge(badge ?? 0);
+  await idb('delete', 'lastError');
+  // In memory only on the page, as on Android: it is what the notifications say.
+  await post({
+    badge,
+    notifications: entries.map((e) => ({
+      id: e.id,
+      revision: e.revision,
+      title: e.title,
+      body: typeof e.body === 'string' ? e.body : null,
+      data: JSON.stringify(e.data ?? {}),
+    })),
+  });
   // Woken by a push, so granted, unless the user blocked it since and the browser kept the subscription.
   await report(state, (self.Notification?.permission ?? 'granted') === 'granted').catch(() => {});
 }
@@ -163,7 +207,7 @@ async function dismiss({ id, revision }) {
 }
 
 // The page's calls (lib/src/web.dart); the reply goes back on the port.
-async function command(message) {
+async function command(message, source) {
   const state = await idb('get', 'state');
   switch (message.method) {
     case 'device':
@@ -206,7 +250,11 @@ async function command(message) {
         subscription = await self.registration.pushManager.subscribe(options);
       }
       const response = await rpc(next, 'realtime_push_subscribe', { p_subscription: subscription.toJSON() });
-      if (!response.ok) throw new Error(`subscribe failed: HTTP ${response.status}`);
+      if (!response.ok) {
+        const reason = `subscribe failed: HTTP ${response.status}`;
+        await failed(reason);
+        throw new Error(reason);
+      }
       // As a join does on Android: whatever was missed shows now, and an unknown device is rejected.
       await sync();
       return null;
@@ -215,7 +263,7 @@ async function command(message) {
       // The state first: a push service that errs must not keep the pair, or fail a sign-out.
       // A subscription left behind wakes a worker that is stopped, which shows nothing.
       if (message.forgetDevice) {
-        for (const key of ['state', 'memory', 'launchTap', 'reported']) await idb('delete', key);
+        for (const key of ['state', 'memory', 'launchTap', 'reported', 'lastError', 'focus']) await idb('delete', key);
       } else if (state) {
         await idb('put', { ...state, status: 'stopped' }, 'state');
       }
@@ -227,6 +275,18 @@ async function command(message) {
       await idb('delete', 'launchTap');
       return tap ?? null;
     }
+    case 'lastError':
+      return (await idb('get', 'lastError')) ?? null;
+    case 'setFocus':
+      // After stop(forgetDevice: true), as dismiss(): the id is the previous user's.
+      if (message.id == null || !state) {
+        await idb('delete', 'focus');
+        return null;
+      }
+      // The last call wins, as Android's one focus; it counts only while that window is focused.
+      await idb('put', { client: source?.id, id: message.id }, 'focus');
+      if (source?.focused) for (const n of await self.registration.getNotifications()) if (n.tag === message.id) n.close();
+      return null;
   }
   return null;
 }
@@ -237,7 +297,7 @@ self.addEventListener('message', (event) => {
   const [port] = event.ports;
   if (!port) return;
   event.waitUntil(
-    serial(() => command(event.data)).then(
+    serial(() => command(event.data, event.source)).then(
       (value) => port.postMessage({ value }),
       (error) => port.postMessage({ error: String(error?.message ?? error) }),
     ),
@@ -276,7 +336,7 @@ self.addEventListener('notificationclick', (event) => {
     // and openWindow() only shortly after the click, and a push can hold the queue for seconds.
     serial(() => dismiss(data)),
     (async () => {
-      const [client] = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      const [client] = await windows();
       if (client) {
         client.postMessage({ supabaseRealtimePushTap: tap });
         await client.focus().catch(() => {});
