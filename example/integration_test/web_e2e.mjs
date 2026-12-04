@@ -3,9 +3,7 @@
 // database and the test user here (CONTRIBUTING). Each check is a row of the
 // job summary and of the output: PASS with how long it took, or FAIL.
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { appendFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 
 const { DB_URL, E2E_UID: uid, E2E_PAGE, GITHUB_STEP_SUMMARY: summary } = process.env;
@@ -36,14 +34,11 @@ async function check(name, seconds, test) {
 }
 
 // Google Chrome, which has the keys of Google's push service that Chromium
-// builds lack, with a profile of its own: Chrome has no push in the incognito
-// kind of context that a plain launch makes.
-const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'web-e2e-')), {
-  channel: 'chrome',
-  // Granted, not prompted: the test cannot click the browser's prompt.
-  permissions: ['notifications'],
-});
-const page = context.pages()[0] ?? (await context.newPage());
+// builds lack.
+const browser = await chromium.launch({ channel: 'chrome' });
+// Granted, not prompted: the test cannot click the browser's prompt.
+const context = await browser.newContext({ permissions: ['notifications'] });
+const page = await context.newPage();
 page.on('console', (message) => console.log(`page: ${message.text()}`));
 
 // The tags (snapshot ids) of the notifications the browser shows for the page's origin.
@@ -77,6 +72,6 @@ try {
     }
   }
 } finally {
-  await context.close();
+  await browser.close();
 }
 process.exit(failed ? 1 : 0);
