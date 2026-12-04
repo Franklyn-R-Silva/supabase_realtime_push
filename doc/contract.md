@@ -343,6 +343,13 @@ notification shown.
   reconnecting would cost a handshake, a join and a snapshot every minute all
   night. The watchdog reads the snapshot instead, and turning the screen on
   reconnects.
+- Plugged in, with `keepAliveWhileCharging` and `foregroundService`: a partial
+  wake lock keeps the CPU awake, so the service behaves as with the screen on
+  (reconnects, follows network changes, the watch checks the socket). Plugged
+  means `EXTRA_PLUGGED` of the sticky `ACTION_BATTERY_CHANGED` at each start
+  command, then `ACTION_POWER_CONNECTED` and `ACTION_POWER_DISCONNECTED`,
+  received in code. The lock is released on unplug and when the service is
+  destroyed.
 - With the screen on, a new default network (Wi-Fi coming back, a switch to
   mobile data) reconnects at once instead of waiting for the backoff, or, if
   the socket still looks open, checks it with a heartbeat: it may be left on
@@ -355,7 +362,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, color?, channels, channelImportance, channelSound, channelVibration, foregroundService, deliveryReceipts, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `color`: an ARGB int, `setColor` on every notification the service posts (entries and their lock screen versions, group summaries, "+N more" and "connected"), Android's default (`COLOR_DEFAULT`) when null; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `deliveryReceipts`: `true` sends `realtime_push_delivered`, section 7; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, color?, channels, channelImportance, channelSound, channelVibration, foregroundService, keepAliveWhileCharging, deliveryReceipts, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `color`: an ARGB int, `setColor` on every notification the service posts (entries and their lock screen versions, group summaries, "+N more" and "connected"), Android's default (`COLOR_DEFAULT`) when null; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `keepAliveWhileCharging`: `true` keeps the socket while plugged in, section 5; `deliveryReceipts`: `true` sends `realtime_push_delivered`, section 7; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `lastError` | — | `{reason, at}` or `null`. The latest failure as the service logs it, `at` in milliseconds since the epoch: a snapshot that failed (`snapshot failed: HTTP 404 (PGRST202)`), a socket dropped before it joined (`socket failed HTTP 429: …`, `join refused (error)`, `join unanswered`), or the foreground refused (`foreground not allowed from the background: …`). A drop after a join is not one. `null` again after the next snapshot that works, the watch's included. Only these short reasons: never a key, the secret or notification content |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
@@ -396,13 +403,15 @@ There is no socket: a browser's push service wakes a service worker,
 `web/realtime_push_sw.js`, shipped as a web-only package asset and registered
 from `assets/packages/supabase_realtime_push/web/realtime_push_sw.js` (its
 scope is that folder; push needs none wider). The plugin hands `device`,
-`status`, `start`, `stop` and `launchTap` to the worker with `postMessage` and
+`status`, `start`, `stop`, `launchTap`, `lastError` and `setFocus` to the
+worker with `postMessage` and
 a `MessageChannel`, and the worker answers `{value}` or `{error}` (a
 `PlatformException` with code `<method>_failed`). The worker keeps everything
 in IndexedDB (`supabase_realtime_push`, store `kv`): `state` (topic, secret,
 status, `supabaseUrl`, `publishableKey`, `snapshotFunction`, `appUrl`, the
 page's `document.baseURI`), `memory` (alerted and dismissed revisions),
-`launchTap` and `reported` (the last report sent, section 7).
+`launchTap`, `reported` (the last report sent, section 7), `lastError`
+(`{reason, at}`) and `focus` (`{client, id}`).
 
 - `device`: the pair, created as in section 1 with `crypto.getRandomValues`.
   `registerParams` says `p_platform: "web"`.
@@ -442,14 +451,40 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   a rejection (`NotAllowedError` without the notification permission)
   changes nothing. A close by the user
   (`notificationclose`) or a tap dismisses at the shown revision.
+- After each snapshot applied, the worker deletes `lastError` and posts
+  `{supabaseRealtimePushSnapshot: {badge, notifications}}` to every window of
+  the origin (`clients.matchAll` with `includeUncontrolled`): the map
+  `lastSnapshot` returns, of the entries kept above, `badge` a number cut to
+  an integer of at least 0 or `null`, `body` a string or `null`, `data` a JSON
+  string. The plugin keeps the last one in memory for `lastSnapshot` and sends
+  it to Dart as `snapshot`. Closing them all (`stop`, a `null` snapshot) posts
+  `null` instead, which clears `lastSnapshot` in every tab and goes to Dart
+  as `snapshot` too, which ignores it: until Dart listens, Flutter holds the
+  channel's last message, and it must not stay the previous user's snapshot.
+  The plugin's own `stop` clears it too. A new tab has none until the next
+  snapshot.
+- A failed read stores `lastError`: `snapshot failed: HTTP <status>`, with
+  PostgREST's `code` in brackets as on Android, or `snapshot failed: <name>`
+  of the error (`TypeError` for a network error, `TimeoutError`). A
+  subscription `realtime_push_subscribe` refuses at `start` stores
+  `subscribe failed: HTTP <status>`, the call's error too. `lastError` answers
+  it, or `null`.
+- `setFocus`: `{id}` stores `focus` with the calling window's `Client.id`, and
+  closes that notification at once if the window is focused; the last call
+  from any window wins. `null`, or a call with no `state`, deletes it. While
+  the window with that `client` is focused (`WindowClient.focused`), the
+  entry with that `id` is closed and skipped, and its revision remembered as
+  alerted (section 4). Unlike Android it is in IndexedDB, since the browser
+  stops the worker between pushes; a closed window never matches again.
 - On `notificationclick`: `{id, data}`, `data` as a JSON string, is posted to
   the most recently focused window of the origin, which is focused; the plugin
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
-- `stop`: `forgetDevice` deletes `state`, `memory` and `launchTap`, and the
-  plugin forgets the tap it keeps and one Dart refuses after it, as on
-  Android; otherwise the status becomes `stopped`. Then it closes every
+- `stop`: `forgetDevice` deletes `state`, `memory`, `launchTap`, `reported`,
+  `lastError` and `focus`, and the plugin forgets the tap it keeps and one
+  Dart refuses after it, as on Android; otherwise the status becomes
+  `stopped`. Then it closes every
   notification, clears the app badge and unsubscribes. A push service that
   errs while unsubscribing does not fail the stop: a worker without a running
   `state` shows nothing when woken. A close or tap the browser hands over
@@ -619,8 +654,9 @@ browser.
 
 ## 8. Self-hosted Realtime
 
-Every device holds one connection while its screen is on, or while another app
-keeps its processor awake (§5: once the processor sleeps the socket drops and
+Every device holds one connection while its screen is on, while another app
+keeps its processor awake, or while it is plugged in with
+`keepAliveWhileCharging` (§5: once the processor sleeps the socket drops and
 the service waits for the screen to reconnect), and an open app's own Supabase
 client holds another. Realtime refuses new connections past the tenant's
 `max_concurrent_users` with `429 Too many connected users`. After three

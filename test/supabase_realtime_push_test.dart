@@ -122,6 +122,7 @@ void main() {
         'channelSound': <String, String>{},
         'channelVibration': <String, List<int>>{},
         'foregroundService': true,
+        'keepAliveWhileCharging': false,
         'deliveryReceipts': false,
         'allowCleartext': false,
       });
@@ -143,6 +144,15 @@ void main() {
         foregroundService: false,
       );
       expect((calls.single.arguments as Map)['foregroundService'], false);
+    });
+
+    test('sends keepAliveWhileCharging', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        keepAliveWhileCharging: true,
+      );
+      expect((calls.single.arguments as Map)['keepAliveWhileCharging'], true);
     });
 
     test('sends deliveryReceipts', () async {

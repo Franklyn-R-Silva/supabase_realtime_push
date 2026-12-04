@@ -206,7 +206,8 @@ Every device keeps one Realtime connection open while its screen is on (with
 the screen off the processor sleeps and the connection drops within a minute;
 the service reconnects when the screen turns on), and an open app's own
 Supabase client holds another. So the peak is the phones whose screen is on,
-or whose processor another app keeps awake (music, navigation), at the same
+or whose processor another app keeps awake (music, navigation), or that are
+plugged in with [`keepAliveWhileCharging`](#plugged-in), at the same
 time, not every phone: size the limit for your busiest hour, with room to
 spare. Self-hosted Realtime accepts **200** concurrent
 connections per tenant by default and refuses the rest with `429 Too many
@@ -710,9 +711,16 @@ an installed web app shows one: Chrome and Edge on Windows, macOS and
 ChromeOS (not Linux), and Safari for a web app added to the home screen (iOS
 16.4+) or the Dock (macOS 14+). This version has no
 Reply, buttons or "Mark as read" on the web, nor `group`, `lockScreen`,
-`progress`, `ongoing`, channels or the "+N more" summary. `lastSnapshot`,
-`snapshots`, `lastError`, `setFocus` and the battery and settings calls answer
-as off Android (`null`, nothing, `false`).
+`progress`, `ongoing`, channels or the "+N more" summary. The battery and
+settings calls answer as off Android (`false`, nothing).
+
+`snapshots` and `lastSnapshot()` get each snapshot the worker applies while a
+tab of the app is open ([In the app](#in-the-app)). `lastError()` says why the
+last read or `start`'s subscription failed, until a read works:
+`snapshot failed: HTTP 404 (PGRST202)`, `snapshot failed: TypeError`
+(offline) or `subscribe failed: HTTP 400`, say. `stop(forgetDevice: true)`
+deletes it. `setFocus` keeps that notification out while the tab that set it
+is focused ([The screen the user is looking at](#the-screen-the-user-is-looking-at)).
 
 Limits on the web:
 
@@ -1189,6 +1197,9 @@ await SupabaseRealtimePush.setFocus(null);
   the snapshot still lists that notification (the user left without reading),
   it comes back with the next snapshot, without ringing for what they saw.
 - The focus lives in memory: it is gone when the process dies.
+- On the web it counts while the tab that set it is focused, and the last
+  call from any tab wins. The worker keeps it in IndexedDB, since the browser
+  stops it between pushes; `stop(forgetDevice: true)` deletes it.
 
 ## In the app
 
@@ -1209,11 +1220,13 @@ if (last != null) setState(() => unread = last.badge);
   its `notifications` (`id`, `revision`, `title`, `body`, `data`), only what
   the snapshot lists (the inbox's newest 20). It says "something changed, here
   is the count"; an inbox screen still reads its own table.
-- Snapshots arrive while the app's Flutter engine runs. One that fails to load
+- Snapshots arrive while the app's Flutter engine runs; on the web, to every
+  open tab of the app, on each push and at `start`. One that fails to load
   sends nothing.
 - The last one lives in memory, never on disk. `lastSnapshot()` is `null`
   after `stop()`, after the database rejects the device, and in a new process
-  until the first snapshot.
+  until the first snapshot. On the web, a `stop()` in any tab clears it in
+  all of them, and a new tab has none until the next push.
 
 ## In your tests
 
@@ -1264,6 +1277,17 @@ notification while it does: the low-priority "connected" one
 | **Not exempt, `foregroundService: false`** | never | every 5 minutes or more | the same, stretched to an hour or more for an app seldom opened |
 
 With the app open, notifications arrive in a second or two in every mode.
+
+### Plugged in
+
+`start(keepAliveWhileCharging: true)` keeps the connection open with the
+screen off while the phone is plugged in, so notifications arrive in a second
+or two then too: for phones that sit in a cradle or on a charger between
+shifts. The service holds a wake lock from the moment the phone is plugged in
+until it is unplugged or the service stops. Doze never starts while the phone
+charges. It needs `foregroundService` (the default) and is ignored without
+it. Off by default. Every phone plugged in then holds a Realtime connection:
+count them in the [connection limit](#self-hosted-supabase-raise-the-realtime-connection-limit-first).
 
 ### Ask for the exemption when notifications are turned on
 
@@ -1461,10 +1485,13 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   so the service wakes every five minutes instead (up to about fifteen in
   deep Doze, Android's idle mode for a phone left still) and
   fetches the snapshot; turning the screen on reconnects at once. FCM does not
-  have this limit, because Google holds that connection for every app.
+  have this limit, because Google holds that connection for every app. A
+  phone that is plugged in can keep the connection with
+  [`keepAliveWhileCharging`](#plugged-in).
 - Android, and the web through Web Push ([Web](#web)); no iOS app or desktop.
-- One Realtime connection per Android device while its screen is on (see the
-  self-hosted limit above).
+- One Realtime connection per Android device while its screen is on, or
+  while it is plugged in with `keepAliveWhileCharging` (see the self-hosted
+  limit above).
 - Supabase Cloud closes public Realtime connections after 24 hours; the service
   reconnects at once.
 - **Realtime messages per second.** A notification is one Realtime message to
@@ -1537,6 +1564,7 @@ there is one; never the error's message.
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
 | `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
+| `snapshot failed: TypeError` or `TimeoutError` | Web: the browser could not reach Supabase, or the read took over 10 s |
 | `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
 | Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 

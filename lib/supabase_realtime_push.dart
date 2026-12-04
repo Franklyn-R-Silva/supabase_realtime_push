@@ -107,17 +107,18 @@ class PushSnapshot {
   /// (the inbox's newest 20), not the whole inbox.
   final List<PushNotification> notifications;
 
-  // The service builds the map (contract §6), so its types hold.
+  // The service builds the map (contract §6), so its types hold. A number
+  // from the web's worker is a double under dart2wasm.
   static PushSnapshot? _fromPlatform(Object? raw) {
     if (raw is! Map) return null;
     return PushSnapshot(
-      badge: raw['badge'] as int?,
+      badge: (raw['badge'] as num?)?.toInt(),
       notifications: [
         for (final n in raw['notifications'] as List<Object?>)
           if (n is Map)
             PushNotification(
               id: n['id'] as String,
-              revision: n['revision'] as int,
+              revision: (n['revision'] as num).toInt(),
               title: n['title'] as String,
               body: n['body'] as String?,
               data: _decodeData(n['data']),
@@ -362,6 +363,11 @@ abstract final class SupabaseRealtimePush {
   ///   reads the snapshot every 5 minutes or more: Android stretches it to an
   ///   hour or longer in Doze and for an app seldom opened. With the
   ///   exemption nothing changes: there is no notification either way.
+  /// - [keepAliveWhileCharging]: while the phone is plugged in, a wake lock
+  ///   keeps the connection open with the screen off, so a notification
+  ///   arrives in a second or two instead of at the next periodic check. For
+  ///   phones that sit in a cradle or on a charger. Ignored with
+  ///   [foregroundService] `false`, and on the web.
   /// - [deliveryReceipts]: with `true`, the phone tells your database each
   ///   notification it shows, into `realtime_push_deliveries` (README
   ///   "Delivery receipts"). Run `realtime_push.sql` again first. Ignored on
@@ -386,6 +392,7 @@ abstract final class SupabaseRealtimePush {
     // String or PushChannel: a second parameter would split one channel in two.
     Map<String, Object> channels = const {},
     bool foregroundService = true,
+    bool keepAliveWhileCharging = false,
     bool deliveryReceipts = false,
     bool allowCleartext = false,
     String? webPushPublicKey,
@@ -510,6 +517,7 @@ abstract final class SupabaseRealtimePush {
       'channelSound': sound,
       'channelVibration': vibration,
       'foregroundService': foregroundService,
+      'keepAliveWhileCharging': keepAliveWhileCharging,
       'deliveryReceipts': deliveryReceipts,
       'allowCleartext': allowCleartext,
       if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
@@ -568,17 +576,19 @@ abstract final class SupabaseRealtimePush {
   /// `realtime_push.sql` not run), a connection refused before it joined
   /// (the Realtime connection limit, public channels turned off), or Android
   /// refusing the foreground. Show it on a support screen, say. Kept across
-  /// [stop] and [start] until the next snapshot that works.
+  /// [stop] and [start] until the next snapshot that works; on the web,
+  /// `stop(forgetDevice: true)` deletes it with the pair.
   static Future<PushError?> lastError() async {
     if (!isSupported) return null;
     _listen();
     final raw = await _channel.invokeMapMethod<String, Object?>('lastError');
     final reason = raw?['reason'];
     final at = raw?['at'];
-    if (reason is! String || at is! int) return null;
+    // A double from the web's worker under dart2wasm.
+    if (reason is! String || at is! num) return null;
     return PushError(
       reason: reason,
-      at: DateTime.fromMillisecondsSinceEpoch(at),
+      at: DateTime.fromMillisecondsSinceEpoch(at.toInt()),
     );
   }
 
@@ -589,7 +599,8 @@ abstract final class SupabaseRealtimePush {
   /// not ring for new revisions, since the user already sees them. Pass `null`
   /// when that screen closes. When the app goes to the background the focus
   /// stops counting by itself, and a notification the snapshot still lists
-  /// comes back, quietly, with the next snapshot.
+  /// comes back, quietly, with the next snapshot. On the web it counts while
+  /// the tab that set it is focused.
   static Future<void> setFocus(String? id) async {
     if (!isSupported) return;
     _listen();

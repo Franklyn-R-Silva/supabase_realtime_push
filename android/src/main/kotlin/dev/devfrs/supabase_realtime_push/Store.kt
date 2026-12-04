@@ -30,6 +30,8 @@ internal data class Config(
     val foregroundService: Boolean = true,
     /** The accent color (ARGB) of every notification the package posts; null keeps Android's. */
     val color: Int? = null,
+    /** With [foregroundService]: while plugged in, a wake lock keeps the socket open with the screen off. */
+    val keepAliveWhileCharging: Boolean = false,
     /** Send `realtime_push_delivered` for what the shade posts new (contract §7). */
     val deliveryReceipts: Boolean = false,
 )
@@ -109,6 +111,7 @@ internal class Store(context: Context) {
                 },
                 foregroundService = prefs.getBoolean("foregroundService", true),
                 color = prefs.getString("color", null)?.toIntOrNull(),
+                keepAliveWhileCharging = prefs.getBoolean("keepAliveWhileCharging", false),
                 deliveryReceipts = prefs.getBoolean("deliveryReceipts", false),
             )
         }
@@ -128,6 +131,7 @@ internal class Store(context: Context) {
                 .putString("channelVibration", value?.channelVibration?.let { JSONObject(it).toString() })
                 .putBoolean("foregroundService", value?.foregroundService ?: true)
                 .putString("color", value?.color?.toString())
+                .putBoolean("keepAliveWhileCharging", value?.keepAliveWhileCharging ?: false)
                 .putBoolean("deliveryReceipts", value?.deliveryReceipts ?: false)
                 .commit()
         }

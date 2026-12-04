@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.HandlerThread
 import android.os.Looper
@@ -27,6 +28,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowPowerManager
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Duration
@@ -413,6 +415,7 @@ internal class ServiceTest {
                 "channelVibration" to mapOf("tasks" to listOf(0, 400, 5_000_000_000L)),
                 // An opaque color, past Int.MAX_VALUE: a Long.
                 "color" to 0xFFFF6D00L,
+                "keepAliveWhileCharging" to true,
                 "deliveryReceipts" to true,
             ),
         )
@@ -420,6 +423,7 @@ internal class ServiceTest {
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)
+        assertEquals(true, store.config?.keepAliveWhileCharging)
         assertEquals(true, store.config?.deliveryReceipts)
     }
 
@@ -661,5 +665,73 @@ internal class ServiceTest {
         assertEquals(1, connectivity.networkCallbacks.size)
         controller.destroy()
         assertTrue(connectivity.networkCallbacks.isEmpty())
+    }
+
+    /** The battery's sticky broadcast, which the service reads at each start: [plug] 0 is on battery. */
+    private fun plugged(plug: Int) =
+        context.sendStickyBroadcast(Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, plug))
+
+    /** Starts the service with the screen off and runs [block] with its looper and its charging wake lock, then destroys it. */
+    private fun screenOff(block: (RealtimePushService, ShadowLooper, PowerManager.WakeLock) -> Unit) {
+        shadowOf(context.getSystemService(PowerManager::class.java)).setIsInteractive(false)
+        val threads = { Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push" }.toSet() }
+        val before = threads()
+        val controller = Robolectric.buildService(RealtimePushService::class.java, Intent()).create()
+        val thread = (threads() - before).single() as HandlerThread
+        // The last one onCreate makes.
+        val charging = ShadowPowerManager.getLatestWakeLock()
+        try {
+            controller.startCommand(0, 1)
+            shadowOf(thread.looper).idle()
+            block(controller.get(), shadowOf(thread.looper), charging)
+        } finally {
+            controller.destroy()
+        }
+        thread.join(5_000)
+        assertFalse(charging.isHeld, "released on stop")
+    }
+
+    private fun power(action: String, looper: ShadowLooper) {
+        context.sendBroadcast(Intent(action))
+        shadowOf(Looper.getMainLooper()).idle()
+        looper.idle()
+    }
+
+    private fun lastDrop() = ShadowLog.getLogsForTag(TAG).last { it.msg.startsWith("reconnecting in ") || it.msg.startsWith("screen off") }.msg
+
+    @Test
+    fun pluggedInWithKeepAliveWhileChargingTheSocketOutlivesTheScreen() {
+        running(foregroundService = true)
+        store.config = store.config!!.copy(keepAliveWhileCharging = true)
+        plugged(BatteryManager.BATTERY_PLUGGED_AC)
+
+        screenOff { service, looper, charging ->
+            assertTrue(charging.isHeld)
+            service.onDropped("socket closed (1000)", joinedForMs = 5_000L)
+            assertTrue(lastDrop().startsWith("reconnecting in "))
+
+            plugged(0)
+            power(Intent.ACTION_POWER_DISCONNECTED, looper)
+            assertFalse(charging.isHeld)
+            service.onDropped("socket closed (1000)", joinedForMs = 5_000L)
+            assertTrue(lastDrop().startsWith("screen off"))
+
+            power(Intent.ACTION_POWER_CONNECTED, looper)
+            assertTrue(charging.isHeld)
+        }
+    }
+
+    @Test
+    fun pluggedInWithoutKeepAliveWhileChargingOrTheForegroundServiceItStillSleeps() {
+        plugged(BatteryManager.BATTERY_PLUGGED_USB)
+        for ((keepAlive, foregroundService) in listOf(false to true, true to false)) {
+            running(foregroundService)
+            store.config = store.config!!.copy(keepAliveWhileCharging = keepAlive)
+
+            screenOff { _, looper, charging ->
+                power(Intent.ACTION_POWER_CONNECTED, looper)
+                assertFalse(charging.isHeld)
+            }
+        }
     }
 }
