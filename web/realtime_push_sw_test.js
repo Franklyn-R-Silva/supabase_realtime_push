@@ -232,3 +232,24 @@ Deno.test("a click whose dismissal fails still opens the app while the click las
   delete globalThis.clients;
   check(opened, "the app opened before the click ended");
 });
+
+// A close or click the browser hands the worker once stop(forgetDevice: true) has
+// forgotten the pair: the user acted on a notification while stop ran.
+Deno.test("a close or click after stop(forgetDevice: true) leaves nothing for the next user", async () => {
+  running();
+  globalThis.fetch = () => Promise.resolve(Response.json({ notifications: [{ id: "a", revision: 1, title: "A" }] }));
+  await push();
+  const a = shown.get("a");
+  globalThis.clients = { matchAll: () => Promise.resolve([]), openWindow: () => Promise.resolve(null) };
+
+  await call({ method: "stop", forgetDevice: true });
+  await dispatch("notificationclose", { notification: a });
+  await dispatch("notificationclick", { notification: a });
+  delete globalThis.clients;
+
+  // A dismissed "a" at revision 1 would hide the next user's "a" at revision 1.
+  check(!db.has("memory"), `no memory after the forget, got ${JSON.stringify(db.get("memory"))}`);
+  let tap;
+  await dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: (m) => (tap = m) }] });
+  check(tap?.value === null, `the next user's launchTap is null, got ${JSON.stringify(tap)}`);
+});

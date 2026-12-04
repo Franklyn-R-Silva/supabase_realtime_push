@@ -141,6 +141,8 @@ async function sync() {
 
 // A swipe or a tap hides the notification until its revision grows (doc/contract.md §4).
 async function dismiss({ id, revision }) {
+  // After stop(forgetDevice: true): the memory to come is the next user's.
+  if (!(await idb('get', 'state'))) return;
   const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
   memory.dismissed[id] = revision;
   await idb('put', memory, 'memory');
@@ -247,8 +249,12 @@ self.addEventListener('notificationclick', (event) => {
         await client.focus().catch(() => {});
         return;
       }
-      await idb('put', tap, 'launchTap');
+      // In the queue too, so it never lands after a forget, yet before the opened window's own launchTap().
+      const stored = serial(async () => {
+        if (await idb('get', 'state')) await idb('put', tap, 'launchTap');
+      });
       await self.clients.openWindow((await idb('get', 'state'))?.appUrl ?? '/');
+      await stored;
     })(),
   ]));
 });

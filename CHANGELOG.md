@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: a notification closed or clicked while `stop(forgetDevice: true)`
+  runs no longer leaves its dismissal or its tap for the next user of that
+  browser. Before, the next user's entry with the same id stayed hidden, and
+  their `launchTap()` returned the previous user's tap.
 - Web: `stop` changes the state first and no longer fails when the browser's
   push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
   threw and kept the device pair, so the README's sign-out never reached
