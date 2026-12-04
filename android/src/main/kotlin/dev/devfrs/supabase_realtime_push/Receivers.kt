@@ -113,7 +113,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
                 if (sent) {
                     shade.dismissed(n.id, n.revision)
                 } else {
-                    shade.replyFailed(n, text, config)
+                    shade.replyFailed(n, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE))
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "reply not handled: ${e.javaClass.simpleName}")

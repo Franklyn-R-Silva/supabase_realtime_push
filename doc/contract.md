@@ -628,8 +628,9 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   One that expired while the reply was in flight is removed, not reposted.
   Its `largeIcon` and `image` pictures, `progress` and `ongoing` stay too.
   This stays until the snapshot changes or removes that notification, or it
-  expires; a newer revision a snapshot posted while the reply was in flight
-  comes back with the next snapshot. Android
+  expires; a change a snapshot made while the reply was in flight, a newer
+  revision or a quiet update of the same one, comes back with the next
+  snapshot. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
   send it twice.
