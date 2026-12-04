@@ -483,6 +483,8 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every action (error `0A000`): the inbox offers no buttons, and a snapshot of yours that offers them before you replace this shows "Not sent" |
 | `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info`, without a `timeZone` that is not a name in `pg_timezone_names`, and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object, or is over 4 KB, is error `22023`, whatever the pair; a key not below is left out, and the rest stored. Signals nothing |
 | `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at`, `problem` and `topic` (what `p_device` takes; never the secret). `problem` is `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
+| `realtime_push_deliveries` | admins, `service_role` (RLS on, no policies, revoked from `anon` and `authenticated`) | One row per delivery receipt: `topic` (references `realtime_push_devices.topic` on delete cascade), `user_id`, `id`, `revision` and `delivered_at` (the database's `now()` at the insert). Nothing trims it but the cascade |
+| `realtime_push_delivered(p_topic, p_secret, p_items jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, inserts one `realtime_push_deliveries` row per item of `p_items`, `[{"id": "...", "revision": 1017}]`, and returns `true`, or `null` for a wrong pair. `p_items` that is not an array, has more than 50 items or is over 64 KB is error `22023`, whatever the pair; an item without an `id` or a whole-number `revision` fails the call and stores none. Signals nothing |
 | `realtime_push_signal(p_users uuid[], p_devices text[] default null)` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every Android device of those users, and to those of the `p_devices` topics, seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all those web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell since its last run (in the last minute on its first run), or for a row with a `device`, to that device only. So a late or skipped run is made up by the next one; a row whose transaction commits after its `send_at`, once a run has covered that time, is not. The script does not need `pg_cron`: without the job, those rows show at the phone's next periodic check (section 5), and in a browser at its next push |
 | `realtime_push_due` | `realtime_push_signal_due` only (RLS on, no policies, revoked from `anon` and `authenticated`) | One row: `signalled_until`, where the last run of `realtime_push_signal_due` stopped |
@@ -599,6 +601,19 @@ watchdog. A network error, HTTP 5xx, 408 or 429 tries
 again after the next snapshot. Any other HTTP answer counts as sent: a failure
 is logged once and tried again only when something changes or `start` runs. It
 never changes the shade or `lastError`.
+
+After applying a snapshot, the Android service sends one delivery receipt for
+the entries it posted at a revision new to the phone, alerting or silent:
+those whose `revision` is above the one it remembers as alerted for that id
+(section 4). Not a quiet update of the same revision, a repost after a reboot
+or a cleared shade, an entry the app shows on screen instead (section 4), nor
+a post Android refused. `POST <supabaseUrl>/rest/v1/rpc/realtime_push_delivered`,
+the snapshot's headers, body
+`{"p_topic": "...", "p_secret": "...", "p_items": [{"id": "...", "revision": 1017}]}`,
+one per snapshot that posted something, with the snapshot's 10 s timeout.
+Never retried: a failure is only logged, and a lost receipt is a missing row.
+It is sent whatever the user's notification settings, which device health
+reports. The browser sends none.
 
 ## 8. Self-hosted Realtime
 

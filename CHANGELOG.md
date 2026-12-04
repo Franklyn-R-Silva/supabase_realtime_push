@@ -2,6 +2,13 @@
 
 ## 0.3.0 - Unreleased
 
+- Delivery receipts: each time an Android phone posts a notification at a
+  revision new to it, it calls the new `realtime_push_delivered`, which adds a
+  row (device, user, id, revision, time) to the new
+  `realtime_push_deliveries` table, so you can tell which phone showed what,
+  and when (README "Delivery receipts"). Rows go with their device; trim the
+  rest on a schedule. Run the script again to get it: before that, the phone's
+  call fails and is only logged.
 - A live status (`ongoing` with `progress`) asks to be an Android Live Update,
   at the top of the lock screen and as a status bar chip, on Android 16 QPR2
   (API 36.1) and later, when the app declares

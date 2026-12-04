@@ -78,6 +78,9 @@
 --   - Which phones will miss notifications, and why (as service_role, or in
 --     the SQL editor):
 --       select * from public.realtime_push_device_health where problem is not null;
+--   - Which Android phone showed a notification, and when (as service_role):
+--       select * from public.realtime_push_deliveries where id = 'chat:42';
+--     Trim old rows with the delete in README "Delivery receipts".
 --   - Web: a browser holds no socket, so its signal is an empty Web Push sent
 --     by the realtime-push-web Edge Function. Deploy it, then insert its URL
 --     and secret into realtime_push_web_config (README "Web").
@@ -864,6 +867,67 @@ revoke all on table public.realtime_push_device_health from public, anon, authen
 grant select on table public.realtime_push_device_health to service_role;
 
 -- =============================================================================
+-- Delivery receipts
+-- =============================================================================
+
+-- A row each time an Android phone posted a revision new to it: which device
+-- showed which notification, and when. Its own table, not a column of the
+-- inbox: an update there signals every device of the user. A row goes with its
+-- device; nothing else trims it (README "Delivery receipts").
+create table if not exists public.realtime_push_deliveries (
+  topic        text not null references public.realtime_push_devices (topic) on delete cascade,
+  user_id      uuid not null,
+  id           text not null,
+  revision     bigint not null,
+  delivered_at timestamptz not null default now()
+);
+
+-- Deleting a device deletes its rows by this column.
+create index if not exists realtime_push_deliveries_topic
+  on public.realtime_push_deliveries (topic);
+
+-- No policies on purpose: only the function below writes it.
+alter table public.realtime_push_deliveries enable row level security;
+revoke all on table public.realtime_push_deliveries from public, anon, authenticated;
+
+-- Called by the device without a session, like the report: true once stored,
+-- null for a wrong pair. p_items comes from the phone, so anything but an
+-- array of at most 50 items, at most 64 KB, is error 22023; an item without an
+-- id or a whole-number revision fails the call. It inserts and signals nothing.
+create or replace function public.realtime_push_delivered(p_topic text, p_secret text, p_items jsonb)
+returns boolean
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_user uuid;
+begin
+  if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) > 50
+     or octet_length(p_items::text) > 65536 then
+    raise exception 'realtime_push_delivered: items must be an array of at most 50, at most 64 KB'
+      using errcode = '22023';
+  end if;
+
+  select d.user_id
+    into v_user
+    from public.realtime_push_devices d
+   where d.topic = p_topic
+     and d.secret_hash = sha256(convert_to(p_secret, 'UTF8'));
+
+  if v_user is null then
+    return null;
+  end if;
+
+  insert into public.realtime_push_deliveries (topic, user_id, id, revision)
+  select p_topic, v_user, i ->> 'id', (i ->> 'revision')::bigint
+    from jsonb_array_elements(p_items) i;
+  return true;
+end;
+$$;
+
+-- =============================================================================
 -- The "changed" signal
 -- =============================================================================
 
@@ -1290,6 +1354,7 @@ revoke all on function public.realtime_push_read(text, text, text) from public, 
 revoke all on function public.realtime_push_action_for(uuid, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_action(text, text, text, text) from public, anon, authenticated;
 revoke all on function public.realtime_push_report(text, text, jsonb) from public, anon, authenticated;
+revoke all on function public.realtime_push_delivered(text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal(uuid[], text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_wake_web(text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_web_gone(text[]) from public, anon, authenticated;
@@ -1308,6 +1373,7 @@ grant execute on function public.realtime_push_reply(text, text, text, text) to 
 grant execute on function public.realtime_push_read(text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_action(text, text, text, text) to anon, authenticated;
 grant execute on function public.realtime_push_report(text, text, jsonb) to anon, authenticated;
+grant execute on function public.realtime_push_delivered(text, text, jsonb) to anon, authenticated;
 grant execute on function public.realtime_push_subscribe(text, text, jsonb) to anon, authenticated;
 grant execute on function public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text) to service_role;
 grant execute on function public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text) to service_role;

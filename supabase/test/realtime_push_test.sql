@@ -170,8 +170,8 @@ select d.user_id, d.seen_at, d.info, d.reported_at, null::text as problem from p
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 24,
-         'twenty-four functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 25,
+         'twenty-five functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -295,6 +295,7 @@ begin
         ('public.realtime_push_read(text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_action(text, text, text, text)', array['anon', 'authenticated']),
         ('public.realtime_push_report(text, text, jsonb)', array['anon', 'authenticated']),
+        ('public.realtime_push_delivered(text, text, jsonb)', array['anon', 'authenticated']),
         ('public.realtime_push_subscribe(text, text, jsonb)', array['anon', 'authenticated']),
         ('public.realtime_push_wake_web(text[])', array[]::text[]),
         ('public.realtime_push_web_gone(text[])', array[]::text[]),
@@ -338,6 +339,9 @@ begin
            'authenticated ' || priv || ' on web config';
     assert not has_table_privilege('anon', 'public.realtime_push_due', priv), 'anon ' || priv || ' on due';
     assert not has_table_privilege('authenticated', 'public.realtime_push_due', priv), 'authenticated ' || priv || ' on due';
+    assert not has_table_privilege('anon', 'public.realtime_push_deliveries', priv), 'anon ' || priv || ' on deliveries';
+    assert not has_table_privilege('authenticated', 'public.realtime_push_deliveries', priv),
+           'authenticated ' || priv || ' on deliveries';
     assert not has_table_privilege('anon', 'public.realtime_push_devices', priv), 'anon ' || priv || ' on devices';
     assert not has_table_privilege('authenticated', 'public.realtime_push_devices', priv),
            'authenticated ' || priv || ' on devices';
@@ -374,6 +378,7 @@ begin
   perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
   perform public.realtime_push_action(test.pad43('x'), test.pad43('y'), 'k', 'a');
   perform public.realtime_push_report(test.pad43('x'), test.pad43('y'), '{}');
+  perform public.realtime_push_delivered(test.pad43('x'), test.pad43('y'), '[]');
 
   perform test.act_as('authenticated', md5('alice')::uuid);
   perform test.expect_error($q$select public.realtime_push_send(md5('alice')::uuid, 'k', 't')$q$, '42501');
@@ -396,6 +401,7 @@ begin
   perform public.realtime_push_read(test.pad43('x'), test.pad43('y'), 'k');
   perform public.realtime_push_action(test.pad43('x'), test.pad43('y'), 'k', 'a');
   perform public.realtime_push_report(test.pad43('x'), test.pad43('y'), '{}');
+  perform public.realtime_push_delivered(test.pad43('x'), test.pad43('y'), '[]');
 
   perform test.act_as('service_role');
   perform public.realtime_push_signal(null);
@@ -1614,6 +1620,42 @@ begin
   perform test.act_as('postgres');
   assert (select info from public.realtime_push_devices where topic = test.pad43('alice-phone')) = v_info,
          'they are left out, and the rest is stored';
+end
+$$;
+
+\echo '== a delivery receipt needs the right pair, takes at most 50 items, stores a row each, and signals nothing'
+do $$
+declare
+  v_items jsonb := '[{"id": "a", "revision": 7}, {"id": "b", "revision": 1017}]';
+begin
+  truncate realtime.sent;
+  perform test.act_as('anon');
+  assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-1'), v_items) is null,
+         'replaced secret';
+  assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('bob-secret'), v_items) is null,
+         'another device''s secret';
+  assert public.realtime_push_delivered(test.pad43('nobody'), test.pad43('alice-secret-2'), v_items) is null,
+         'unknown topic';
+  perform test.expect_error(
+    $q$select public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '{}')$q$, '22023');
+  perform test.expect_error(
+    $q$select public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-2'),
+         (select jsonb_agg(jsonb_build_object('id', 'k' || n, 'revision', n)) from generate_series(1, 51) n))$q$, '22023');
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_deliveries), 'a refused receipt stores nothing';
+
+  perform test.act_as('anon');
+  assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-2'), v_items) is true,
+         'the right pair answers true';
+  perform test.act_as('postgres');
+  assert (select array_agg(id || '@' || revision order by id) from public.realtime_push_deliveries
+           where topic = test.pad43('alice-phone') and user_id = md5('alice')::uuid and delivered_at = now())
+         = array['a@7', 'b@1017'], 'a row per item, with its device, its user and the time';
+  assert (select count(*) from public.realtime_push_deliveries) = 2, 'and no other';
+  assert (select count(*) from realtime.sent) = 0, 'and nobody is signalled';
+  assert (select confdeltype from pg_constraint
+           where conrelid = 'public.realtime_push_deliveries'::regclass and contype = 'f') = 'c',
+         'the rows go with their device';
 end
 $$;
 

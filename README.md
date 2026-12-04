@@ -1367,6 +1367,37 @@ newer version of the package, are left out and the rest is stored: run the
 script again to get them. The 0.2.0 script refuses the whole report instead
 (error `22023`).
 
+### Delivery receipts
+
+Did the driver's phone show it? Each time an Android phone posts a
+notification at a revision new to it, alerting or silent, it tells the
+database, and `realtime_push_deliveries` gets a row: `topic` (the device),
+`user_id`, the snapshot entry's `id` and `revision` (for the inbox, the key and
+the row's id) and `delivered_at`, the database's time. Like the view, only
+`service_role` and the SQL editor can read it:
+
+```sql
+select topic, revision, delivered_at
+  from realtime_push_deliveries
+ where user_id = '<user id>' and id = 'route:7'
+ order by delivered_at;
+```
+
+A quiet update, a repost after a reboot and an entry the app shows on screen
+instead add no row. A receipt is sent once and never again: no row means "not
+known", not "not shown". It says the phone posted the notification, whatever
+the user's settings: `problem` above says whether its notifications are off.
+Browsers send none. Run the script again to get the table.
+
+Rows go with their device; nothing else trims them. Keep what you need on a
+schedule:
+
+```sql
+select cron.schedule('realtime-push-deliveries', '0 4 * * *', $$
+  delete from public.realtime_push_deliveries where delivered_at < now() - interval '30 days'
+$$);
+```
+
 ## Security
 
 - The topic is public and the signal carries nothing: knowing a topic tells
