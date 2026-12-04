@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- `realtime_push_report` keeps the keys it knows and leaves out the others,
+  instead of refusing the whole report. A newer version of the package that
+  sends a new key then still updates device health against this script.
+  Scripts before this one still refuse it: run the script again to get it.
 - Web: the `realtime-push-web` Edge Function gives up on a push service that
   has not answered in 10 s. Before, one stalled connection held the whole
   call until Supabase killed the function, and the subscriptions the other

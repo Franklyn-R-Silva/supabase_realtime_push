@@ -1546,7 +1546,7 @@ $$;
 -- Device health
 -- =============================================================================
 
-\echo '== a report needs the right pair, takes only a small object of the known keys, and signals nothing'
+\echo '== a report needs the right pair, takes only a small object, keeps its known keys, and signals nothing'
 do $$
 declare
   v_info jsonb := '{"exempt": true, "notifications": true, "mutedChannels": [], "foregroundService": true,
@@ -1567,9 +1567,6 @@ begin
 
   perform test.act_as('anon');
   perform test.expect_error(
-    $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '{"name": "x"}')$q$,
-    '22023');
-  perform test.expect_error(
     $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), '[]')$q$, '22023');
   perform test.expect_error(
     $q$select public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), null)$q$, '22023');
@@ -1578,7 +1575,7 @@ begin
                                           jsonb_build_object('appVersion', repeat('x', 4096)))$q$, '22023');
   perform test.act_as('postgres');
   assert not exists (select 1 from public.realtime_push_devices where info is not null),
-         'nor does one with other keys, or too large';
+         'nor does one that is not an object, or too large';
 
   perform test.act_as('anon');
   assert public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'), v_info) is true,
@@ -1588,6 +1585,14 @@ begin
            where topic = test.pad43('alice-phone')), 'the info is stored with its time';
   assert (select count(*) from public.realtime_push_devices where info is not null) = 1, 'on that device only';
   assert (select count(*) from realtime.sent) = 0, 'and nobody is signalled';
+
+  perform test.act_as('anon');
+  assert public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'),
+                                     v_info || '{"name": "x", "battery": 80}') is true,
+         'keys this script does not know yet are no refusal';
+  perform test.act_as('postgres');
+  assert (select info from public.realtime_push_devices where topic = test.pad43('alice-phone')) = v_info,
+         'they are left out, and the rest is stored';
 end
 $$;
 
