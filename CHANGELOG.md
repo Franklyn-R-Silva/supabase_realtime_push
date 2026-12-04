@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: `actions` buttons and "Mark as read" work from the notification, as
+  on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
+  Safari), as many as `Notification.maxActions` allows. A button whose call
+  fails shows the notification again with "Not sent". Before, the web showed
+  neither. No Reply on the web.
 - Delivery receipts: with `start(deliveryReceipts: true)`, each time an
   Android phone posts a notification at a revision new to it, it calls the new
   `realtime_push_delivered`, which adds a row (device, user, id, revision,

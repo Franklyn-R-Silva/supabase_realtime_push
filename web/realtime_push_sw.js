@@ -85,6 +85,46 @@ async function setBadge(count) {
   } catch {}
 }
 
+// The plugin's Android strings, in the browser's language.
+const WORDS = {
+  en: { read: 'Mark as read', unsent: 'Not sent' },
+  pt: { read: 'Marcar como lida', unsent: 'Não enviada' },
+  es: { read: 'Marcar como leída', unsent: 'No enviada' },
+  fr: { read: 'Marquer comme lu', unsent: 'Non envoyée' },
+  de: { read: 'Als gelesen markieren', unsent: 'Nicht gesendet' },
+  it: { read: 'Segna come letto', unsent: 'Non inviata' },
+};
+const words = () => WORDS[navigator.language?.split('-')[0]] ?? WORDS.en;
+
+// Android's buttons without Reply (doc/contract.md §11): the snapshot's in order, skipping one without a
+// non-empty id and title or with a repeated id, 3 at most, then "Mark as read". Past the browser's
+// maxActions (none where it shows no buttons), "Mark as read" goes first, then the last buttons.
+function buttons(e) {
+  const list = [];
+  for (const a of Array.isArray(e.actions) ? e.actions : []) {
+    if (typeof a?.id !== 'string' || !a.id || typeof a.title !== 'string' || !a.title) continue;
+    if (!list.some((b) => b.action === `action:${a.id}`)) list.push({ action: `action:${a.id}`, title: a.title });
+  }
+  if (e.markRead === true) list.splice(3, Infinity, { action: 'read', title: words().read });
+  return list.slice(0, Math.min(3, self.Notification?.maxActions ?? 0));
+}
+
+// Entry e in the browser's notifications, tag = id; a note ("Not sent") goes above its body.
+function show(e, alert, note) {
+  const https = (url) => (typeof url === 'string' && url.startsWith('https://') ? url : undefined);
+  return self.registration.showNotification(e.title, {
+    tag: e.id,
+    body: [note, typeof e.body === 'string' ? e.body : ''].filter(Boolean).join('\n'),
+    timestamp: typeof e.time === 'number' ? e.time : undefined,
+    icon: https(e.largeIcon),
+    image: https(e.image),
+    silent: !alert,
+    renotify: alert,
+    actions: buttons(e),
+    data: { id: e.id, revision: e.revision, data: e.data ?? {}, key: JSON.stringify(e) },
+  });
+}
+
 // Keeps the listed ids and the 200 others with the highest revisions (doc/contract.md §4).
 function prune(revisions, listed) {
   const others = Object.keys(revisions).filter((id) => !listed.has(id));
@@ -136,7 +176,6 @@ async function sync() {
   const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
   const shown = await self.registration.getNotifications();
   for (const n of shown) if (!listed.has(n.tag)) n.close();
-  const https = (url) => (typeof url === 'string' && url.startsWith('https://') ? url : undefined);
   for (const e of entries) {
     const old = shown.find((n) => n.tag === e.id);
     if (e.revision > (memory.dismissed[e.id] ?? -Infinity)) delete memory.dismissed[e.id];
@@ -151,20 +190,10 @@ async function sync() {
       memory.alerted[e.id] = Math.max(e.revision, memory.alerted[e.id] ?? e.revision);
       continue;
     }
-    const key = JSON.stringify(e);
-    if (old?.data?.key === key) continue;
+    if (old?.data?.key === JSON.stringify(e)) continue;
     const alert = !e.silent && e.revision > (memory.alerted[e.id] ?? -Infinity);
     memory.alerted[e.id] = Math.max(e.revision, memory.alerted[e.id] ?? e.revision);
-    await self.registration.showNotification(e.title, {
-      tag: e.id,
-      body: typeof e.body === 'string' ? e.body : '',
-      timestamp: typeof e.time === 'number' ? e.time : undefined,
-      icon: https(e.largeIcon),
-      image: https(e.image),
-      silent: !alert,
-      renotify: alert,
-      data: { id: e.id, revision: e.revision, data: e.data ?? {}, key },
-    });
+    await show(e, alert);
   }
   prune(memory.alerted, listed);
   prune(memory.dismissed, listed);
@@ -204,6 +233,36 @@ async function dismiss({ id, revision }) {
   const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
   memory.dismissed[id] = revision;
   await idb('put', memory, 'memory');
+}
+
+// "Mark as read" or one of the snapshot's buttons (doc/contract.md §10, §11), without opening the app.
+// Dismissed at once, as a tap: a push the call itself causes must not bring it back while it is in flight.
+async function act(data, action) {
+  await serial(() => dismiss(data));
+  const state = await idb('get', 'state');
+  // Missing only after stop(forgetDevice: true): no device left to send it for.
+  if (!state) return;
+  const response = await (action === 'read'
+    ? rpc(state, 'realtime_push_read', { p_id: data.id })
+    : rpc(state, 'realtime_push_action', { p_id: data.id, p_action: action.slice('action:'.length) })
+  ).catch(() => null);
+  // A failed read stays dismissed, as a swipe. A button counts as sent only on true, as on Android.
+  if (action === 'read' || (response?.ok && (await response.text().catch(() => '')).trim() === 'true')) return;
+  await serial(() => notSent(JSON.parse(data.key), state.topic));
+}
+
+// A button whose call failed: back, alerting, with "Not sent" and its buttons to try again, until the
+// snapshot changes or removes it. Not after a stop, which cleared the notifications, nor once expired,
+// nor for the pair a sign-out forgot meanwhile: the next user's start must not get the previous user's.
+async function notSent(e, topic) {
+  const state = await idb('get', 'state');
+  if (state?.status !== 'running' || state.topic !== topic) return;
+  if (typeof e.expiresAt === 'number' && e.expiresAt <= Date.now()) return;
+  const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
+  // Undoes the click's dismissal, or the same snapshot would close it again.
+  if (memory.dismissed[e.id] === e.revision) delete memory.dismissed[e.id];
+  await idb('put', memory, 'memory');
+  await show(e, true, words().unsent);
 }
 
 // The page's calls (lib/src/web.dart); the reply goes back on the port.
@@ -329,6 +388,7 @@ self.addEventListener('notificationclick', (event) => {
   const { data } = event.notification;
   event.notification.close();
   if (!data) return;
+  if (event.action) return event.waitUntil(act(data, event.action));
   const tap = { id: data.id, data: JSON.stringify(data.data) };
   // allSettled: a failed dismissal must not end the click, and with it the right to open a window, early.
   event.waitUntil(Promise.allSettled([

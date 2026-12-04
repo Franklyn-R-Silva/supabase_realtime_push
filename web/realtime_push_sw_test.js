@@ -486,3 +486,138 @@ Deno.test("setFocus keeps that entry out while the tab that set it is focused, a
   await focus("chat");
   check(db.size === 0, `nothing kept after the forget, got ${[...db.keys()]}`);
 });
+
+// The browser's language (WorkerNavigator.language) and how many buttons it shows (Notification.maxActions).
+function browser(language, maxActions) {
+  Object.defineProperty(navigator, "language", { value: language, configurable: true });
+  globalThis.Notification = maxActions === undefined ? undefined : { maxActions };
+}
+
+Deno.test("buttons and Mark as read keep Android's rules, cut to what the browser shows", async () => {
+  const snapshot = {
+    notifications: [
+      {
+        id: "a",
+        revision: 1,
+        title: "A",
+        markRead: true,
+        actions: [
+          { id: "approve", title: "Approve" },
+          { id: "", title: "no id" },
+          { id: "x" },
+          "junk",
+          { id: "approve", title: "a repeated id" },
+          { id: "decline", title: "Decline" },
+          { id: "later", title: "Later" },
+          { id: "never", title: "Never" },
+        ],
+      },
+      { id: "b", revision: 1, title: "B", markRead: true, actions: [{ id: "ok", title: "OK" }] },
+      { id: "c", revision: 1, title: "C", markRead: "yes" },
+    ],
+  };
+  const titles = (id) => shown.get(id).actions.map((a) => a.title).join();
+  try {
+    for (const [language, max, a, b] of [
+      ["en-US", 2, "Approve,Decline", "OK,Mark as read"],
+      // 3 at most, as on Android: Mark as read goes first, then the last buttons.
+      ["pt-BR", 4, "Approve,Decline,Later", "OK,Marcar como lida"],
+      // No buttons where the browser shows none (Safari, Firefox before 152).
+      ["en-US", undefined, "", ""],
+    ]) {
+      running();
+      browser(language, max);
+      globalThis.fetch = () => Promise.resolve(Response.json(snapshot));
+      await push();
+      check(titles("a") === a, `${max}: ${titles("a")}`);
+      check(titles("b") === b, `${max}: ${titles("b")}`);
+      check(titles("c") === "", `markRead must be true: ${titles("c")}`);
+    }
+  } finally {
+    delete navigator.language;
+    delete globalThis.Notification;
+  }
+});
+
+Deno.test("a button calls realtime_push_action without opening the app, and anything but true says Not sent", async () => {
+  const entry = { id: "leave:7", revision: 3, title: "Ana asks for Friday off", body: "Friday", actions: [{ id: "approve", title: "Approve" }] };
+  let opened = false;
+  clients.openWindow = () => Promise.resolve(void (opened = true));
+  browser("en-US", 2);
+  try {
+    for (const answer of ["true", "null", 400, "offline", "stop", "switch"]) {
+      running();
+      const window = tab("w");
+      let sent;
+      let reply;
+      globalThis.fetch = (url, init) => {
+        if (!url.endsWith("/realtime_push_action")) return Promise.resolve(Response.json({ notifications: [entry] }));
+        sent = JSON.parse(init.body);
+        return new Promise((resolve) => (reply = resolve));
+      };
+      await push();
+      const n = shown.get("leave:7");
+      const clicked = dispatch("notificationclick", { notification: n, action: n.actions[0].action });
+      await until(() => reply);
+      // The user signs out while the call is in flight.
+      if (answer === "stop") await call({ method: "stop" });
+      // Or signs out, and the next user signs in and starts, with a pair of their own.
+      if (answer === "switch") {
+        const state = db.get("state");
+        await call({ method: "stop", forgetDevice: true });
+        db.set("state", { ...state, topic: "u", secret: "v" });
+      }
+      reply(
+        answer === "offline"
+          ? Promise.reject(new TypeError("offline"))
+          : new Response(typeof answer === "number" ? "{}" : answer === "stop" || answer === "switch" ? "null" : answer, { status: typeof answer === "number" ? answer : 200 }),
+      );
+      await clicked;
+
+      check(JSON.stringify(sent) === '{"p_topic":"t","p_secret":"s","p_id":"leave:7","p_action":"approve"}', JSON.stringify(sent));
+      check(!opened && !window.posted.some((m) => m.supabaseRealtimePushTap), `${answer}: the app is not opened`);
+      if (answer === "true" || answer === "stop" || answer === "switch") {
+        check(!shown.has("leave:7"), `${answer}: removed`);
+        if (answer === "true") await push();
+        check(!shown.has("leave:7"), `${answer}: and it stays away`);
+        continue;
+      }
+      const again = shown.get("leave:7");
+      check(again?.body === "Not sent\nFriday" && again.silent === false, `${answer}: ${JSON.stringify(again)}`);
+      check(again.actions[0].title === "Approve", `${answer}: with its button to try again`);
+      await push();
+      check(shown.get("leave:7")?.body === "Not sent\nFriday", `${answer}: until the snapshot changes it`);
+    }
+  } finally {
+    delete clients.openWindow;
+    delete navigator.language;
+    delete globalThis.Notification;
+  }
+});
+
+Deno.test("Mark as read calls realtime_push_read, and stays dismissed even when that fails", async () => {
+  browser("en-US", 2);
+  try {
+    for (const status of [200, 500]) {
+      running();
+      let sent;
+      globalThis.fetch = (url, init) => {
+        if (!url.endsWith("/realtime_push_read")) {
+          return Promise.resolve(Response.json({ notifications: [{ id: "a", revision: 1, title: "A", markRead: true }] }));
+        }
+        sent = JSON.parse(init.body);
+        return Promise.resolve(new Response(status === 200 ? "true" : "{}", { status }));
+      };
+      await push();
+      const n = shown.get("a");
+      await dispatch("notificationclick", { notification: n, action: n.actions[0].action });
+
+      check(JSON.stringify(sent) === '{"p_topic":"t","p_secret":"s","p_id":"a"}', JSON.stringify(sent));
+      await push();
+      check(!shown.has("a"), `${status}: dismissed, as a swipe`);
+    }
+  } finally {
+    delete navigator.language;
+    delete globalThis.Notification;
+  }
+});
