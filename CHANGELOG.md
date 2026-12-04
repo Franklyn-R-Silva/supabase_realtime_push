@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 - Unreleased
+
+- On the web, calls made together before the service worker is active (the
+  first visit, or after the site's data was cleared) all return. Before, only
+  the last one did and the others waited forever, so an app that awaited one
+  at startup, as the example's `initState` does, stopped there.
+
 ## 0.2.0 - 2026-12-02
 
 ### Breaking changes
