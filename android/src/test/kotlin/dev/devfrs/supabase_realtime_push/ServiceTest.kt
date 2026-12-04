@@ -31,6 +31,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Duration
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -323,13 +324,14 @@ internal class ServiceTest {
         assertEquals(1, reports.size)
         val info = reports[0]
         // appVersion is left out when the package has no versionName, as in these tests.
-        assertTrue(info.keys().asSequence().all { it in setOf("exempt", "notifications", "mutedChannels", "foregroundService", "sdk", "appVersion", "locale") })
+        assertTrue(info.keys().asSequence().all { it in setOf("exempt", "notifications", "mutedChannels", "foregroundService", "sdk", "appVersion", "locale", "timeZone") })
         assertFalse(info.getBoolean("exempt"))
         assertTrue(info.getBoolean("notifications"))
         assertEquals("""["promotions"]""", info.getJSONArray("mutedChannels").toString())
         assertFalse(info.getBoolean("foregroundService"))
         assertEquals(Build.VERSION.SDK_INT, info.getInt("sdk"))
         assertEquals(Locale.getDefault().toLanguageTag(), info.getString("locale"))
+        assertEquals(TimeZone.getDefault().id, info.getString("timeZone"))
 
         exempt()
         RealtimePushService.readWithoutService(context, reporting(reports))
@@ -354,6 +356,19 @@ internal class ServiceTest {
         }
         assertEquals(4, reports.size)
         assertEquals("pt-BR", reports[3].getString("locale"))
+
+        // The phone travels to another time zone, and nothing else changes: sent after the next snapshot.
+        RealtimePushService.readWithoutService(context, reporting(reports))
+        val zone = TimeZone.getDefault()
+        val other = if (zone.id == "Asia/Tokyo") "America/Recife" else "Asia/Tokyo"
+        try {
+            TimeZone.setDefault(TimeZone.getTimeZone(other))
+            RealtimePushService.readWithoutService(context, reporting(reports))
+        } finally {
+            TimeZone.setDefault(zone)
+        }
+        assertEquals(6, reports.size)
+        assertEquals(other, reports[5].getString("timeZone"))
     }
 
     @Test

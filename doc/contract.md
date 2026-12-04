@@ -463,7 +463,7 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due and that the device lists (`device` null or `realtime_push.device`), and another device's rows older than the newest of those with a null `device`, which replaced them there, which signals the devices that list them |
 | `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, then checks that `realtime_push_snapshot_for(user)` has an entry `p_id` whose `actions` lists `p_action` (error `22023` otherwise), hands them to `realtime_push_action_for(user, p_id, p_action)` and returns `true`, or `null` for a wrong pair |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every action (error `0A000`): the inbox offers no buttons, and a snapshot of yours that offers them before you replace this shows "Not sent" |
-| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
+| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info`, without a `timeZone` that is not a name in `pg_timezone_names`, and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
 | `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at`, `problem` and `topic` (what `p_device` takes; never the secret). `problem` is `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
 | `realtime_push_signal(p_users uuid[], p_devices text[] default null)` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every Android device of those users, and to those of the `p_devices` topics, seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all those web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute, or for a row with a `device`, to that device only. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
@@ -504,12 +504,12 @@ every device.
 Every function a device calls with its pair (`realtime_push_snapshot`,
 `realtime_push_reply`, `realtime_push_read`, `realtime_push_action`) first
 runs `set_config('realtime_push.device', p_topic, true)`: until the
-transaction ends, `current_setting('realtime_push.device', true)` is the
-topic of the device asking, and its row in `realtime_push_devices` has what
-it reported, such as `info ->> 'locale'`. A `realtime_push_snapshot_for` of
-yours may read it; one that does not works as before. `anon` and
-`authenticated` cannot call the `*_for` functions, so no client can set it
-for them. `realtime_push_check` does not set it: run
+transaction ends, `current_setting('realtime_push.device', true)` is the topic
+of the device asking, and its row in `realtime_push_devices` has what it
+reported, such as `info ->> 'locale'` or `info ->> 'timeZone'`. A
+`realtime_push_snapshot_for` of yours may read it; one that does not works as
+before. `anon` and `authenticated` cannot call the `*_for` functions, so no
+client can set it for them. `realtime_push_check` does not set it: run
 `select set_config('realtime_push.device', '<topic>', true)` in the same
 transaction first to check one device's snapshot.
 
@@ -537,9 +537,9 @@ call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
 
-The device's report, `p_info`, holds settings, versions and the language
-only, never notification content or anything that names the phone or its
-user:
+The device's report, `p_info`, holds settings, versions, the language and the
+time zone only, never notification content or anything that names the phone or
+its user:
 
 ```json
 {
@@ -549,7 +549,8 @@ user:
   "foregroundService": true,
   "sdk": 35,
   "appVersion": "1.4.0",
-  "locale": "pt-BR"
+  "locale": "pt-BR",
+  "timeZone": "America/Recife"
 }
 ```
 
@@ -558,8 +559,9 @@ user:
 the ids of the app's channels set to `IMPORTANCE_NONE` (all of them, the
 app's own included; empty before Android 8), `foregroundService` the `start`
 option, `sdk` `Build.VERSION.SDK_INT`, `appVersion` the package's
-`versionName` (left out when it has none) and `locale`
-`Locale.getDefault().toLanguageTag()`. The web sends no report. `POST
+`versionName` (left out when it has none), `locale`
+`Locale.getDefault().toLanguageTag()` and `timeZone` `TimeZone.getDefault().id`
+(an IANA name). The web sends no report. `POST
 <supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
 `{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
 10 s timeout. The service checks it after every snapshot it applies, the
