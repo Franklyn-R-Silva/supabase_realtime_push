@@ -34,11 +34,15 @@ async function check(name, seconds, test) {
 }
 
 // Google Chrome, which has the keys of Google's push service that Chromium
-// builds lack.
-const browser = await chromium.launch({ channel: 'chrome' });
-// Granted, not prompted: the test cannot click the browser's prompt.
-const context = await browser.newContext({ permissions: ['notifications'] });
-const page = await context.newPage();
+// builds lack, with a profile of its own (a temporary one): in the incognito
+// kind of context that newContext() makes, subscribing fails with
+// "Registration failed - permission denied".
+const context = await chromium.launchPersistentContext('', {
+  channel: 'chrome',
+  // Granted, not prompted: the test cannot click the browser's prompt.
+  permissions: ['notifications'],
+});
+const page = context.pages()[0] ?? (await context.newPage());
 page.on('console', (message) => console.log(`page: ${message.text()}`));
 
 // The tags (snapshot ids) of the notifications the browser shows for the page's origin.
@@ -72,6 +76,6 @@ try {
     }
   }
 } finally {
-  await browser.close();
+  await context.close();
 }
 process.exit(failed ? 1 : 0);
