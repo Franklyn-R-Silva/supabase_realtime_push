@@ -425,7 +425,8 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   both only `https://`, and `data`; the rest of section 3 is ignored. Then a
   number `badge` above 0 is `navigator.setAppBadge(badge)`, and anything else
   `navigator.clearAppBadge()`, skipped where the browser has no Badging API;
-  its failure (an app not installed) changes nothing. A close by the user
+  a rejection (`NotAllowedError` without the notification permission)
+  changes nothing. A close by the user
   (`notificationclose`) or a tap dismisses at the shown revision.
 - On `notificationclick`: `{id, data}`, `data` as a JSON string, is posted to
   the most recently focused window of the origin, which is focused; the plugin

@@ -124,8 +124,8 @@ Deno.test("the snapshot's badge sets the app badge, and nothing failing there fa
   await call({ method: "stop" });
   check(badge === "cleared", `stop clears it, got ${badge}`);
 
-  // Not installed, or no Badging API at all.
-  for (const setAppBadge of [() => Promise.reject(new Error("not installed")), undefined]) {
+  // Refused (no notification permission), or no Badging API at all.
+  for (const setAppBadge of [() => Promise.reject(new Error("NotAllowedError")), undefined]) {
     running();
     navigator.setAppBadge = setAppBadge;
     globalThis.fetch = snapshot({ badge: 2, notifications: [{ id: "a", revision: 1, title: "shown" }] });
