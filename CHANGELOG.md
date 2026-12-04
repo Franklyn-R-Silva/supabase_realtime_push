@@ -2,6 +2,13 @@
 
 ## 0.3.0 - Unreleased
 
+- Android: `SupabaseRealtimePush.onBackgroundSnapshot(handler)` runs a
+  top-level Dart function for each snapshot the service applies while the app
+  has no Flutter screen, so an offline-first app can refresh its local data
+  with the app closed (README "With the app closed"). It runs in a Flutter
+  engine without UI that starts with the first such snapshot and stays while
+  the process lives, and each run keeps the phone awake for 20 seconds at
+  most. Without a handler nothing changes. Ignored on the web.
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call

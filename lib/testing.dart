@@ -213,6 +213,7 @@ class FakeSupabaseRealtimePush {
         final snapshot = lastSnapshot;
         return snapshot == null ? null : _snapshotMap(snapshot);
       case 'setFocus' ||
+          'onBackgroundSnapshot' ||
           'requestIgnoreBatteryOptimizations' ||
           'openConnectedNotificationSettings' ||
           'openNotificationSettings':

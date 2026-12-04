@@ -19,9 +19,11 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show CallbackHandle, PluginUtilities;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 
 import 'src/web_stub.dart' if (dart.library.js_interop) 'src/web.dart';
 
@@ -711,6 +713,41 @@ abstract final class SupabaseRealtimePush {
     );
   }
 
+  /// Runs [handler] for each snapshot the service applies while the app has no
+  /// Flutter screen: swiped away from recents, say, or not opened since a
+  /// reboot. While it has one, in the background too, the snapshot goes to
+  /// [snapshots] instead: each reaches Dart once.
+  ///
+  /// [handler] must be a top-level or static function marked
+  /// `@pragma('vm:entry-point')`; anything else throws an [ArgumentError]. It
+  /// runs in a Flutter engine without UI, which Android starts for the first
+  /// such snapshot and keeps while the process lives. The service reads the
+  /// next snapshot once it returns, or after 20 seconds, when it also stops
+  /// keeping the phone awake for it. Call this in `main()`; Android keeps the
+  /// latest handler across restarts. README "With the app closed" says what it
+  /// costs. Ignored on the web: a service worker cannot run Dart.
+  static Future<void> onBackgroundSnapshot(
+    Future<void> Function(PushSnapshot snapshot) handler,
+  ) async {
+    if (kIsWeb) return;
+    final callback = PluginUtilities.getCallbackHandle(handler);
+    if (callback == null) {
+      throw ArgumentError.value(
+        handler,
+        'handler',
+        'must be a top-level or static function',
+      );
+    }
+    if (!isSupported) return;
+    _listen();
+    await _channel.invokeMethod<void>('onBackgroundSnapshot', {
+      'dispatcher': PluginUtilities.getCallbackHandle(
+        _backgroundDispatcher,
+      )!.toRawHandle(),
+      'handler': callback.toRawHandle(),
+    });
+  }
+
   // Called first by every method that talks to Android. Until the handler is
   // set, Flutter holds the latest message from Android and hands it to it
   // later: a previous user's snapshot after stop(forgetDevice: true), say.
@@ -730,4 +767,24 @@ abstract final class SupabaseRealtimePush {
       if (tap != null) _taps.add(tap);
     });
   }
+}
+
+// The headless engine's entry point (doc/contract.md §6): runs the app's
+// handler for each snapshot Android hands over.
+@pragma('vm:entry-point')
+void _backgroundDispatcher() {
+  WidgetsFlutterBinding.ensureInitialized();
+  const MethodChannel('supabase_realtime_push/background').setMethodCallHandler(
+    (call) async {
+      final arguments = call.arguments as Map;
+      final handler = PluginUtilities.getCallbackFromHandle(
+        CallbackHandle.fromRawHandle(arguments['handler'] as int),
+      );
+      final snapshot = PushSnapshot._fromPlatform(arguments['snapshot']);
+      // Not a handler when an app update removed it: main() registers again.
+      if (handler is Future<void> Function(PushSnapshot) && snapshot != null) {
+        await handler(snapshot);
+      }
+    },
+  );
 }

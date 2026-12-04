@@ -468,11 +468,13 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             // An https icon never redirects to http.
             LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize, shade.shownImages())
             val delivered = shade.apply(result.snapshot, config)
-            LastSnapshot.applied(result.snapshot, store)
+            val applied = LastSnapshot.applied(result.snapshot, store)
             store.clearError()
             // After the shade, and only for a pair the server just accepted.
             sendReceipts(http, config, credentials, delivered)
             reportIfChanged(context, http, config, credentials, store)
+            // Last: it may wait for the app's handler.
+            applied?.let { BackgroundSnapshot.run(context, it) }
         }
         is SnapshotResult.Rejected -> {
             // A stop() while this was in flight wins, and has cleared everything: rejected, the app would start it again.

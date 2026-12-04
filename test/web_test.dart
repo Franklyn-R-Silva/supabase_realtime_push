@@ -121,4 +121,11 @@ void main() {
       allOf(containsPair('method', 'setFocus'), containsPair('id', 'chat:7')),
     );
   });
+
+  test('onBackgroundSnapshot is a quiet no-op', () async {
+    // The browser has no callback handles: asking for one throws.
+    await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
+  });
 }
+
+Future<void> _onBackgroundSnapshot(PushSnapshot snapshot) async {}
