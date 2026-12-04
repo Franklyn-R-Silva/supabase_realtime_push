@@ -222,6 +222,61 @@ internal class ShadeTest {
         assertTrue((moved.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
     }
 
+    /** A shade whose user lets the app post Live Updates, or not. */
+    private fun promoting(allowed: Boolean) = object : Shade(context) {
+        override fun canPromote() = allowed
+    }
+
+    private val live = n("order").copy(progress = Progress(3, 5), ongoing = true)
+
+    private fun declarePromotion() = shadowOf(RuntimeEnvironment.getApplication()).grantPermissions("android.permission.POST_PROMOTED_NOTIFICATIONS")
+
+    private fun Notification.requestsPromotion() = extras.getBoolean(Shade.EXTRA_REQUEST_PROMOTED_ONGOING)
+
+    @Test
+    @org.robolectric.annotation.Config(sdk = [36])
+    fun onAndroid16ALiveStatusTheAppMayPromoteAsksToBeALiveUpdate() {
+        declarePromotion()
+        promoting(true).apply(
+            live,
+            n("upload").copy(progress = Progress(0, 0, indeterminate = true), ongoing = true),
+            // Not ongoing, without a bar, or a conversation: no request.
+            n("done").copy(progress = Progress(5, 5)),
+            n("waiting").copy(ongoing = true),
+            n("chat").copy(progress = Progress(3, 5), ongoing = true, sender = "Ana"),
+        )
+
+        val shown = shown()
+        assertEquals(listOf("order", "upload"), shown.filterValues { it.requestsPromotion() }.keys.sorted())
+        // The bar stays the classic one.
+        val order = shown.getValue("order")
+        assertEquals(3, order.extras.getInt(Notification.EXTRA_PROGRESS))
+        assertEquals(5, order.extras.getInt(Notification.EXTRA_PROGRESS_MAX))
+    }
+
+    @Test
+    @org.robolectric.annotation.Config(sdk = [36])
+    fun onAndroid16NoRequestWithoutThePermissionOrWhenTheUserTurnedItOff() {
+        // This test app does not declare POST_PROMOTED_NOTIFICATIONS.
+        promoting(true).apply(live)
+        assertFalse(shown().getValue("order").requestsPromotion())
+
+        declarePromotion()
+        val off = promoting(false)
+        off.clear()
+        store.clearMemory()
+        off.apply(live)
+        assertFalse(shown().getValue("order").requestsPromotion())
+    }
+
+    @Test
+    fun belowAndroid16ALiveStatusNeverAsks() {
+        declarePromotion()
+        promoting(true).apply(live)
+
+        assertFalse(shown().getValue("order").requestsPromotion())
+    }
+
     @Test
     fun aHiddenOrRedactedNotificationKeepsItsContentOffTheLockScreen() {
         Shade(context).apply(

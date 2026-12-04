@@ -1142,6 +1142,23 @@ create trigger order_signal after insert or update of status on public.orders
 - The function returns all of a user's notifications: with chats too, list
   both.
 
+### As an Android 16 Live Update
+
+Android 16 QPR2 (API 36.1) and later can show a live status as a Live Update:
+at the top of the lock screen and the shade, and as a chip in the status bar.
+An entry with `ongoing` and `progress`, not a conversation, asks for it when
+your app declares the permission in `android/app/src/main/AndroidManifest.xml`:
+
+```xml
+<uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+```
+
+The package does not declare it for you. The user can turn Live Updates off
+for your app, and then the device does not ask; Android decides the rest, and
+some phone makers show them differently or not at all. Earlier versions show
+the notification as before. The bar stays the classic one, without the
+segments, points or icons of Android 16's `ProgressStyle`.
+
 ## The screen the user is looking at
 
 A notification for the chat that is already open on screen only gets in the

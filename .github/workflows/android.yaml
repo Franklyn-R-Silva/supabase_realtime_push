@@ -79,9 +79,12 @@ jobs:
         working-directory: example
         run: flutter build apk --debug
 
+      # JDK 21: Robolectric runs SDK 36, which the Live Update tests need, only on Java 21+.
+      # The runner's default is 17; the image ships 21 too. Read in the shell: the `env`
+      # expression context has only variables the workflow sets, not the image's.
       - name: Kotlin unit tests
         working-directory: example/android
-        run: ./gradlew :supabase_realtime_push:testDebugUnitTest --no-daemon
+        run: JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew :supabase_realtime_push:testDebugUnitTest --no-daemon
 
       # Catches calls to APIs newer than minSdk 24 without a version check.
       - name: Android lint

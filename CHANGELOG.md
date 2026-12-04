@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- A live status (`ongoing` with `progress`) asks to be an Android Live Update,
+  at the top of the lock screen and as a status bar chip, on Android 16 QPR2
+  (API 36.1) and later, when the app declares
+  `android.permission.POST_PROMOTED_NOTIFICATIONS` (README "Live status") and
+  the user allows it. Without that, nothing changes.
 - Web: `stop` changes the state first and no longer fails when the browser's
   push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
   threw and kept the device pair, so the README's sign-out never reached
