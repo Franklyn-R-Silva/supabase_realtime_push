@@ -136,3 +136,45 @@ Deno.test("the snapshot's badge sets the app badge, and nothing failing there fa
   delete navigator.setAppBadge;
   delete navigator.clearAppBadge;
 });
+
+Deno.test("a push tries a read that may work again up to 3 more times, while it has time", async () => {
+  const { setTimeout: wait, Date: { now } } = globalThis;
+  // The 1 to 3 s between reads, at once.
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  let reads;
+  const failing = (answer) => () => {
+    reads++;
+    return answer === "offline" ? Promise.reject(new TypeError("offline")) : Promise.resolve(new Response(null, { status: answer }));
+  };
+  try {
+    for (const [answer, expected] of [[503, 4], [408, 4], [429, 4], ["offline", 4], [404, 1], [401, 1]]) {
+      running();
+      reads = 0;
+      globalThis.fetch = failing(answer);
+      await push();
+      check(reads === expected, `${answer}: ${expected} reads, got ${reads}`);
+    }
+
+    running();
+    reads = 0;
+    globalThis.fetch = () =>
+      Promise.resolve(++reads < 3 ? new Response(null, { status: 503 }) : Response.json({ notifications: [{ id: "a", revision: 1, title: "late" }] }));
+    await push();
+    check(reads === 3 && shown.has("a"), `the third read shows it, got ${reads} reads and ${[...shown.keys()]}`);
+
+    // A read that takes 9 s leaves no time for another.
+    running();
+    reads = 0;
+    let clock = now();
+    Date.now = () => clock;
+    globalThis.fetch = () => {
+      clock += 9000;
+      return failing(503)();
+    };
+    await push();
+    check(reads === 1, `one read, got ${reads}`);
+  } finally {
+    globalThis.setTimeout = wait;
+    Date.now = now;
+  }
+});

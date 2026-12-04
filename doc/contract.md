@@ -411,8 +411,12 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
 - The worker handles pushes and the page's calls one at a time, in order, so
   no snapshot lands after a `stop` sent later, nor after a newer one; each
   request to the database gives up after 10 s.
-- On `push`, and after `start`: `POST` the snapshot as in section 3. An HTTP
-  error leaves the notifications as they are; `null` closes them all,
+- On `push`, and after `start`: `POST` the snapshot as in section 3. A
+  failed read leaves the notifications as they are. On `push` one that failed
+  with a network error, the timeout, HTTP 5xx, 408 or 429 is read again, up
+  to 3 times, each after 1 to 3 s at random and only while it starts within
+  10 s of the push, all inside the push's `waitUntil`; each read queues on
+  its own, so a page's call can run between them. `null` closes them all,
   unsubscribes, clears the app badge and sets `rejected`. Otherwise section 4
   with these differences: notifications are the worker registration's own
   (`getNotifications()`), tag = `id`; an entry without a non-empty string
