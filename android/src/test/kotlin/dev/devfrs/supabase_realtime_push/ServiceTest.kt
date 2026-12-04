@@ -416,6 +416,7 @@ internal class ServiceTest {
                 // An opaque color, past Int.MAX_VALUE: a Long.
                 "color" to 0xFFFF6D00L,
                 "keepAliveWhileCharging" to true,
+                "deliveryReceipts" to true,
             ),
         )
 
@@ -423,6 +424,7 @@ internal class ServiceTest {
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)
         assertEquals(true, store.config?.keepAliveWhileCharging)
+        assertEquals(true, store.config?.deliveryReceipts)
     }
 
     @Test
@@ -449,6 +451,52 @@ internal class ServiceTest {
         repeat(2) { RealtimePushService.readWithoutService(context, reporting(reports)) }
 
         assertEquals(2, reports.size)
+    }
+
+    /** Answers the snapshot with [snapshot] and anything else `true`, keeping each receipt's items as `id@revision`. */
+    private fun receipts(snapshot: String, sent: MutableList<List<String>>) = OkHttpClient.Builder().addInterceptor { chain ->
+        val request = chain.request()
+        val receipt = request.url.encodedPath.endsWith("/$DELIVERED_FUNCTION")
+        if (receipt) {
+            val body = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            assertEquals(store.credentials()?.topic, body.getString("p_topic"))
+            val items = body.getJSONArray("p_items")
+            sent += List(items.length()) { items.getJSONObject(it).let { item -> "${item.getString("id")}@${item.getLong("revision")}" } }
+        }
+        val answer = if (request.url.encodedPath.endsWith("/snap")) snapshot else "true"
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("").body(answer.toResponseBody()).build()
+    }.build()
+
+    @Test
+    fun aReceiptListsWhatThePhonePostedAtARevisionNewToIt() {
+        running(foregroundService = false)
+        store.config = store.config!!.copy(deliveryReceipts = true)
+        val sent = mutableListOf<List<String>>()
+        val read = { snapshot: String -> RealtimePushService.readWithoutService(context, receipts(snapshot, sent)) }
+
+        // Alerting or silent, both new to the phone.
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi"},{"id":"b","revision":1,"title":"Hey","silent":true}]}""")
+        // Nothing posted: no request.
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi"},{"id":"b","revision":1,"title":"Hey","silent":true}]}""")
+        // A quiet update of a, a new revision of b.
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi!"},{"id":"b","revision":2,"title":"Hey"}]}""")
+        // A reboot cleared the shade: both are posted again, quietly.
+        manager.cancelAll()
+        read("""{"notifications":[{"id":"a","revision":1,"title":"Hi!"},{"id":"b","revision":2,"title":"Hey"}]}""")
+
+        assertEquals(listOf(listOf("a@1", "b@1"), listOf("b@2")), sent)
+        assertEquals(listOf("a", "b"), manager.activeNotifications.map { it.tag }.sorted())
+    }
+
+    @Test
+    fun withoutDeliveryReceiptsNoReceiptIsSent() {
+        running(foregroundService = false)
+        val sent = mutableListOf<List<String>>()
+
+        RealtimePushService.readWithoutService(context, receipts("""{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}""", sent))
+
+        assertEquals(listOf("a"), manager.activeNotifications.map { it.tag })
+        assertEquals(emptyList<List<String>>(), sent)
     }
 
     @Test

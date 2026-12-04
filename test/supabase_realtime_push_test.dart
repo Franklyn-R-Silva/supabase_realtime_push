@@ -123,6 +123,7 @@ void main() {
         'channelVibration': <String, List<int>>{},
         'foregroundService': true,
         'keepAliveWhileCharging': false,
+        'deliveryReceipts': false,
         'allowCleartext': false,
       });
     });
@@ -152,6 +153,15 @@ void main() {
         keepAliveWhileCharging: true,
       );
       expect((calls.single.arguments as Map)['keepAliveWhileCharging'], true);
+    });
+
+    test('sends deliveryReceipts', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        deliveryReceipts: true,
+      );
+      expect((calls.single.arguments as Map)['deliveryReceipts'], true);
     });
 
     test('sends the extra channels and rejects empty ids or names', () async {

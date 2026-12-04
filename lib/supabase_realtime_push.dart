@@ -368,6 +368,10 @@ abstract final class SupabaseRealtimePush {
   ///   arrives in a second or two instead of at the next periodic check. For
   ///   phones that sit in a cradle or on a charger. Ignored with
   ///   [foregroundService] `false`, and on the web.
+  /// - [deliveryReceipts]: with `true`, the phone tells your database each
+  ///   notification it shows, into `realtime_push_deliveries` (README
+  ///   "Delivery receipts"). Run `realtime_push.sql` again first. Ignored on
+  ///   the web.
   /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
   ///   Insecure: anyone on the same network reads the device secret, every
   ///   notification and the topic. Put TLS in front of your gateway instead.
@@ -389,6 +393,7 @@ abstract final class SupabaseRealtimePush {
     Map<String, Object> channels = const {},
     bool foregroundService = true,
     bool keepAliveWhileCharging = false,
+    bool deliveryReceipts = false,
     bool allowCleartext = false,
     String? webPushPublicKey,
   }) async {
@@ -513,6 +518,7 @@ abstract final class SupabaseRealtimePush {
       'channelVibration': vibration,
       'foregroundService': foregroundService,
       'keepAliveWhileCharging': keepAliveWhileCharging,
+      'deliveryReceipts': deliveryReceipts,
       'allowCleartext': allowCleartext,
       if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
     });

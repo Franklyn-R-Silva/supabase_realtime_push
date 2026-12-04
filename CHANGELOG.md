@@ -2,6 +2,13 @@
 
 ## 0.3.0 - Unreleased
 
+- Delivery receipts: with `start(deliveryReceipts: true)`, each time an
+  Android phone posts a notification at a revision new to it, it calls the new
+  `realtime_push_delivered`, which adds a row (device, user, id, revision,
+  time) to the new `realtime_push_deliveries` table, so you can tell which
+  phone showed what, and when (README "Delivery receipts"). Off by default.
+  Rows go with their device; trim the rest on a schedule. Run the script again
+  to get it, before turning it on.
 - Android: `start(keepAliveWhileCharging: true)` keeps the connection open
   with the screen off while the phone is plugged in, under a wake lock, so a
   notification arrives in a second or two instead of at the next periodic
