@@ -248,13 +248,15 @@ async function act(data, action) {
   ).catch(() => null);
   // A failed read stays dismissed, as a swipe. A button counts as sent only on true, as on Android.
   if (action === 'read' || (response?.ok && (await response.text().catch(() => '')).trim() === 'true')) return;
-  await serial(() => notSent(JSON.parse(data.key)));
+  await serial(() => notSent(JSON.parse(data.key), state.topic));
 }
 
 // A button whose call failed: back, alerting, with "Not sent" and its buttons to try again, until the
-// snapshot changes or removes it. Not after a stop, which cleared the notifications, nor once expired.
-async function notSent(e) {
-  if ((await idb('get', 'state'))?.status !== 'running') return;
+// snapshot changes or removes it. Not after a stop, which cleared the notifications, nor once expired,
+// nor for the pair a sign-out forgot meanwhile: the next user's start must not get the previous user's.
+async function notSent(e, topic) {
+  const state = await idb('get', 'state');
+  if (state?.status !== 'running' || state.topic !== topic) return;
   if (typeof e.expiresAt === 'number' && e.expiresAt <= Date.now()) return;
   const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
   // Undoes the click's dismissal, or the same snapshot would close it again.

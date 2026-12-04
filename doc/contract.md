@@ -490,7 +490,8 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   error, the timeout, `null`) undoes that dismissal and shows the entry
   again, alerting, with its buttons and "Not sent" as the first line of its
   body, until a snapshot changes or removes it; not once the status is no
-  longer `running`, nor past `expiresAt`.
+  longer `running` or `state` has another topic (a sign-out and the next
+  user's `start` while the call was in flight), nor past `expiresAt`.
 - `stop`: `forgetDevice` deletes `state`, `memory`, `launchTap`, `reported`,
   `lastError` and `focus`, and the plugin forgets the tap it keeps and one
   Dart refuses after it, as on Android; otherwise the status becomes

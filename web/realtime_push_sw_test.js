@@ -545,7 +545,7 @@ Deno.test("a button calls realtime_push_action without opening the app, and anyt
   clients.openWindow = () => Promise.resolve(void (opened = true));
   browser("en-US", 2);
   try {
-    for (const answer of ["true", "null", 400, "offline", "stop"]) {
+    for (const answer of ["true", "null", 400, "offline", "stop", "switch"]) {
       running();
       const window = tab("w");
       let sent;
@@ -561,16 +561,22 @@ Deno.test("a button calls realtime_push_action without opening the app, and anyt
       await until(() => reply);
       // The user signs out while the call is in flight.
       if (answer === "stop") await call({ method: "stop" });
+      // Or signs out, and the next user signs in and starts, with a pair of their own.
+      if (answer === "switch") {
+        const state = db.get("state");
+        await call({ method: "stop", forgetDevice: true });
+        db.set("state", { ...state, topic: "u", secret: "v" });
+      }
       reply(
         answer === "offline"
           ? Promise.reject(new TypeError("offline"))
-          : new Response(typeof answer === "number" ? "{}" : answer === "stop" ? "null" : answer, { status: typeof answer === "number" ? answer : 200 }),
+          : new Response(typeof answer === "number" ? "{}" : answer === "stop" || answer === "switch" ? "null" : answer, { status: typeof answer === "number" ? answer : 200 }),
       );
       await clicked;
 
       check(JSON.stringify(sent) === '{"p_topic":"t","p_secret":"s","p_id":"leave:7","p_action":"approve"}', JSON.stringify(sent));
       check(!opened && !window.posted.some((m) => m.supabaseRealtimePushTap), `${answer}: the app is not opened`);
-      if (answer === "true" || answer === "stop") {
+      if (answer === "true" || answer === "stop" || answer === "switch") {
         check(!shown.has("leave:7"), `${answer}: removed`);
         if (answer === "true") await push();
         check(!shown.has("leave:7"), `${answer}: and it stays away`);
