@@ -8,6 +8,15 @@
   it. A rejected device also forgets that memory now, as `stop` does. After
   the update, the first snapshot reposts each shown notification once,
   quietly.
+- Web: `stop` changes the state first and no longer fails when the browser's
+  push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
+  threw and kept the device pair, so the README's sign-out never reached
+  `signOut()` and the next user of that browser got the same pair.
+- Web: the `realtime-push-web` Edge Function gives up on a push service that
+  has not answered in 10 s. Before, one stalled connection held the whole
+  call until Supabase killed the function, and the subscriptions the other
+  push services reported gone in that call were never cleared. Deploy the
+  function again to get it.
 - On the web, a notification the user closes or clicks while a push is still
   showing others stays away. Before, the push's memory write could undo the
   dismissal, and it came back on the next push; or the dismissal undid what

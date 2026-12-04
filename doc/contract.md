@@ -439,10 +439,12 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
-- `stop`: closes every notification, clears the app badge and unsubscribes;
-  `forgetDevice` deletes `state`, `memory` and `launchTap`, and the plugin
-  forgets the tap it keeps and one Dart refuses after it, as on Android;
-  otherwise the status becomes `stopped`.
+- `stop`: `forgetDevice` deletes `state`, `memory` and `launchTap`, and the
+  plugin forgets the tap it keeps and one Dart refuses after it, as on
+  Android; otherwise the status becomes `stopped`. Then it closes every
+  notification, clears the app badge and unsubscribes. A push service that
+  errs while unsubscribing does not fail the stop: a worker without a running
+  `state` shows nothing when woken.
 - `requestNotificationPermission` is `Notification.requestPermission()`, and
   `areNotificationsEnabled` is the permission being `granted`. Every other
   call answers `null`, so Dart returns what it does off Android.
@@ -536,7 +538,8 @@ its `REALTIME_PUSH_SECRET` gets 403 and sends nothing; a body without an
 with `TTL: 2419200`, `Topic: changed`, `Urgency: high` and
 `Authorization: vapid t=<JWT>, k=<VAPID_PUBLIC_KEY>` (RFC 8292: ES256, `aud`
 the endpoint's origin, `exp` 12 hours ahead, `sub` `VAPID_SUBJECT`), signed
-with Web Crypto, all at once. The endpoints answered 404 or 410 go, in one
+with Web Crypto, all at once. A push service that has not answered in 10 s
+is given up on, as a failed push. The endpoints answered 404 or 410 go, in one
 call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `apikey` (and as the bearer when it is a JWT). It answers 204.
 
