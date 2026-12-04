@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 - Unreleased
+
+- The phone's time zone: the device health report carries `timeZone`
+  (`TimeZone.getDefault().id`, such as `America/Recife`), sent again after the
+  first snapshot that follows a change, so your `realtime_push_snapshot_for`
+  can write times on the phone's clock or keep quiet hours (README, "Your own
+  data instead of the inbox"). The web sends no report. Run the script again
+  to get it: until then the database refuses the whole report.
+
 ## 0.2.0 - 2026-12-02
 
 ### Breaking changes

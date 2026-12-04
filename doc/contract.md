@@ -500,12 +500,12 @@ every device.
 Every function a device calls with its pair (`realtime_push_snapshot`,
 `realtime_push_reply`, `realtime_push_read`, `realtime_push_action`) first
 runs `set_config('realtime_push.device', p_topic, true)`: until the
-transaction ends, `current_setting('realtime_push.device', true)` is the
-topic of the device asking, and its row in `realtime_push_devices` has what
-it reported, such as `info ->> 'locale'`. A `realtime_push_snapshot_for` of
-yours may read it; one that does not works as before. `anon` and
-`authenticated` cannot call the `*_for` functions, so no client can set it
-for them. `realtime_push_check` does not set it: run
+transaction ends, `current_setting('realtime_push.device', true)` is the topic
+of the device asking, and its row in `realtime_push_devices` has what it
+reported, such as `info ->> 'locale'` or `info ->> 'timeZone'`. A
+`realtime_push_snapshot_for` of yours may read it; one that does not works as
+before. `anon` and `authenticated` cannot call the `*_for` functions, so no
+client can set it for them. `realtime_push_check` does not set it: run
 `select set_config('realtime_push.device', '<topic>', true)` in the same
 transaction first to check one device's snapshot.
 
@@ -533,9 +533,9 @@ call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
 
-The device's report, `p_info`, holds settings, versions and the language
-only, never notification content or anything that names the phone or its
-user:
+The device's report, `p_info`, holds settings, versions, the language and the
+time zone only, never notification content or anything that names the phone or
+its user:
 
 ```json
 {
@@ -545,7 +545,8 @@ user:
   "foregroundService": true,
   "sdk": 35,
   "appVersion": "1.4.0",
-  "locale": "pt-BR"
+  "locale": "pt-BR",
+  "timeZone": "America/Recife"
 }
 ```
 
@@ -554,8 +555,9 @@ user:
 the ids of the app's channels set to `IMPORTANCE_NONE` (all of them, the
 app's own included; empty before Android 8), `foregroundService` the `start`
 option, `sdk` `Build.VERSION.SDK_INT`, `appVersion` the package's
-`versionName` (left out when it has none) and `locale`
-`Locale.getDefault().toLanguageTag()`. The web sends no report. `POST
+`versionName` (left out when it has none), `locale`
+`Locale.getDefault().toLanguageTag()` and `timeZone` `TimeZone.getDefault().id`
+(an IANA name). The web sends no report. `POST
 <supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
 `{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
 10 s timeout. The service checks it after every snapshot it applies, the
