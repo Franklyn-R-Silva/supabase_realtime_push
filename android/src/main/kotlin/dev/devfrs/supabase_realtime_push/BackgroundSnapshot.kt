@@ -84,15 +84,19 @@ internal object BackgroundSnapshot {
 
     /** A headless engine running the package's dispatcher, or null when Flutter no longer knows its handle. */
     private fun start(context: Context, dispatcher: Long): MethodChannel? {
-        // The first engine in the process loads Flutter and starts the Dart VM. The app's plugins attach to it too.
-        val engine = FlutterEngine(context)
+        // The lookup needs Flutter loaded; looked up before the engine so a missing handle never builds one per read.
+        FlutterInjector.instance().flutterLoader().run {
+            startInitialization(context)
+            ensureInitializationComplete(context, null)
+        }
         val callback = FlutterCallbackInformation.lookupCallbackInformation(dispatcher)
         if (callback == null) {
             // Not in Flutter's callback cache (a restored backup, say): the app's next onBackgroundSnapshot puts it back.
             Log.w(TAG, "background snapshot dispatcher not found")
-            engine.destroy()
             return null
         }
+        // The first engine in the process starts the Dart VM. The app's plugins attach to it too.
+        val engine = FlutterEngine(context)
         engine.dartExecutor.executeDartCallback(
             DartExecutor.DartCallback(context.assets, FlutterInjector.instance().flutterLoader().findAppBundlePath(), callback),
         )
