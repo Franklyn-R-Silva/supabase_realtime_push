@@ -49,3 +49,6 @@ app.*.map.json
 
 # Local Supabase URL and key (see .env.example)
 .env
+
+# Playwright, for integration_test/web_e2e.sh
+node_modules/
