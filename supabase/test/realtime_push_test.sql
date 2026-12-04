@@ -1571,7 +1571,7 @@ $$;
 do $$
 declare
   v_info jsonb := '{"exempt": true, "notifications": true, "mutedChannels": [], "foregroundService": true,
-                    "sdk": 35, "appVersion": "1.4.0"}';
+                    "sdk": 35, "appVersion": "1.4.0", "locale": "pt-BR", "timeZone": "America/Recife"}';
 begin
   truncate realtime.sent;
   perform test.act_as('anon');
@@ -1625,7 +1625,7 @@ begin
     v_ok || '{"exempt": false, "notifications": false, "mutedChannels": ["supabase_realtime_push_messages.chat"]}');
   -- Odd values from a phone flag nothing, and must not make the view fail.
   perform public.realtime_push_report(test.pad43('bob-phone'), test.pad43('bob-secret'),
-    '{"exempt": "no", "notifications": 0, "mutedChannels": 7}');
+    '{"exempt": "no", "notifications": 0, "mutedChannels": 7, "timeZone": 7}');
   perform test.act_as('postgres');
   update public.realtime_push_devices set seen_at = now() where topic <> test.pad43('alice-tablet');
   update public.realtime_push_devices set seen_at = now() - interval '3 days' where topic = test.pad43('alice-tablet');
@@ -2177,6 +2177,72 @@ begin
          = '{"notifications": [{"id": "order:42", "revision": 7, "title": "Pedido enviado"}]}',
          'in Portuguese, once the phone reports it';
   perform test.act_as('postgres');
+end
+$$;
+
+\echo '== the README''s quiet hours keep notifications silent on the phone''s clock'
+-- The app's quiet hours, from test.quiet_from and test.quiet_until.
+create function public.my_quiet_hours(p_user uuid) returns table (quiet_from time, quiet_until time)
+language sql stable as $$
+  select current_setting('test.quiet_from')::time, current_setting('test.quiet_until')::time
+$$;
+
+-- Verbatim from README.md, "Your own data instead of the inbox": keep the two in sync.
+create or replace function public.realtime_push_snapshot_for(p_user uuid)
+returns jsonb language sql stable
+set search_path = public, pg_temp as $$
+  select jsonb_build_object('notifications', coalesce(jsonb_agg(jsonb_build_object(
+    'id', 'order:' || o.id,
+    'revision', o.revision,
+    'title', 'Order shipped',
+    'silent', coalesce(case when q.quiet_from <= q.quiet_until
+                            then t.clock >= q.quiet_from and t.clock < q.quiet_until
+                            else t.clock >= q.quiet_from or t.clock < q.quiet_until
+                       end, false)
+  )), '[]'::jsonb))
+  from my_shipped_orders(p_user) o
+  -- The user's quiet hours, such as 22:00 to 07:00: your own data.
+  left join my_quiet_hours(p_user) q on true
+  left join realtime_push_devices d on d.topic = current_setting('realtime_push.device', true)
+  -- The time on the phone's clock; null without a zone, which is never quiet.
+  cross join lateral (select (now() at time zone (d.info ->> 'timeZone'))::time as clock) t;
+$$;
+
+-- Fails unless alice's phone, reporting p_zone, reads silent = p_silent.
+create function test.expect_silent(p_zone jsonb, p_silent boolean) returns void language plpgsql as $$
+declare
+  v_got jsonb;
+begin
+  perform test.act_as('anon');
+  perform public.realtime_push_report(test.pad43('alice-phone'), test.pad43('alice-secret-2'),
+                                      jsonb_build_object('timeZone', p_zone));
+  v_got := public.realtime_push_snapshot(test.pad43('alice-phone'), test.pad43('alice-secret-2')) #> '{notifications,0,silent}';
+  perform test.act_as('postgres');
+  if v_got is distinct from to_jsonb(p_silent) then
+    raise exception 'timeZone %: expected silent %, got %', p_zone, p_silent, v_got;
+  end if;
+end
+$$;
+
+do $$
+declare
+  v_recife time := (now() at time zone 'America/Recife')::time;
+begin
+  -- An hour either side of now in Recife, across midnight or not; Tokyo is 12 hours away.
+  perform set_config('test.quiet_from', (v_recife - interval '1 hour')::text, true);
+  perform set_config('test.quiet_until', (v_recife + interval '1 hour')::text, true);
+  perform test.expect_silent('"America/Recife"', true);
+  perform test.expect_silent('"Asia/Tokyo"', false);
+  -- One this database does not know, or none: never quiet, and the snapshot still answers.
+  perform test.expect_silent('"Mars/Olympus"', false);
+  perform test.expect_silent('7', false);
+  perform test.expect_silent('null', false);
+
+  -- Quiet hours that end before they start, such as 22:00 to 07:00, span midnight.
+  perform set_config('test.quiet_from', (v_recife + interval '1 hour')::text, true);
+  perform set_config('test.quiet_until', (v_recife - interval '1 hour')::text, true);
+  perform test.expect_silent('"America/Recife"', false);
+  perform test.expect_silent('"Asia/Tokyo"', true);
 end
 $$;
 

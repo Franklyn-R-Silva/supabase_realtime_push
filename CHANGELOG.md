@@ -8,6 +8,16 @@
   apart (a late or skipped run, or a few ms of jitter) was never signalled,
   and a browser, which has no periodic check, did not show it until its next
   push. Run the script again to get it.
+- The phone's time zone: the device health report carries `timeZone`
+  (`TimeZone.getDefault().id`, such as `America/Recife`; left out when the
+  database does not know the name), sent again after the first snapshot that
+  follows a change, so your `realtime_push_snapshot_for` can write times on
+  the phone's clock or keep quiet hours (README, "Your own data instead of
+  the inbox"). The web sends no report. Run the script again to get it.
+- Run the script again when you upgrade the package: the 0.2.0 script refuses
+  a report with `timeZone` (error `22023`), so `realtime_push_device_health`
+  gets no report from an upgraded Android app until you do. The app reports
+  again at its next `start`.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves
   the older content in the shade until the revision changes: the next

@@ -59,7 +59,7 @@
 --     with any user id. Running this file again revokes them. Which device
 --     asks: current_setting('realtime_push.device', true), its topic, set by
 --     every function a device calls; its row in realtime_push_devices has the
---     language it reported (info ->> 'locale').
+--     language and time zone it reported (info ->> 'locale', info ->> 'timeZone').
 --   - Replies from the notification: add 'reply', true to a notification in
 --     your realtime_push_snapshot_for, and replace realtime_push_reply_for
 --     (it gets the user id, the notification id and the text) the same way.
@@ -809,13 +809,16 @@ as $$
 begin
   if jsonb_typeof(p_info) is distinct from 'object'
      or octet_length(p_info::text) > 4096
-     or p_info - array['exempt', 'notifications', 'mutedChannels', 'foregroundService', 'sdk', 'appVersion', 'locale'] <> '{}' then
+     or p_info - array['exempt', 'notifications', 'mutedChannels', 'foregroundService', 'sdk', 'appVersion', 'locale', 'timeZone'] <> '{}' then
     raise exception 'realtime_push_report: info must be an object of the known keys, at most 4 KB'
       using errcode = '22023';
   end if;
 
   update public.realtime_push_devices
-     set info = p_info,
+     -- A time zone this database does not know is left out, so at time zone with it never fails a
+     -- snapshot_for. Checked here, once per report: pg_timezone_names reads every zone on each call.
+     set info = case when p_info ->> 'timeZone' in (select name from pg_catalog.pg_timezone_names) then p_info
+                     else p_info - 'timeZone' end,
          reported_at = now()
    where topic = p_topic
      and secret_hash = sha256(convert_to(p_secret, 'UTF8'));
