@@ -160,6 +160,64 @@ the example app, against a real project, before tagging:
 | `realtime_push_unregister` from SQL: the shade clears, status `rejected` | | | | |
 | Sign out: the shade clears, status `stopped` | | | | |
 
+## Measuring delivery time
+
+README "Battery" gives delivery times as estimates. To measure one mode, split
+each delivery into three legs, so a slow result points at the slow layer:
+
+1. commit → the `changed` signal reaches the service (Realtime);
+2. signal → snapshot response (PostgREST and `realtime_push_snapshot_for`);
+3. response → notification posted (`Shade.apply`, picture downloads
+   included).
+
+For each signal whose snapshot it applies, the service logs legs 2 and 3,
+measured with `SystemClock.elapsedRealtime()`, next to the `shade:` line:
+
+```text
+D SupabaseRealtimePush: shade: 1 posted, 0 removed
+D SupabaseRealtimePush: timing signal→response=184ms response→posted=12ms
+```
+
+Leg 1 crosses two clocks. Send from `psql`, taking the database's clock right
+after the commit (each `-c` is its own transaction), 50 times, 10 to 30 s
+apart at random, with the device's log running
+(`adb logcat -v epoch -s SupabaseRealtimePush > device.log`):
+
+```bash
+for n in $(seq 50); do
+  psql "$DB_URL" -X -q -A -t -v ON_ERROR_STOP=1 \
+    -c "select realtime_push_send('$USER_ID', 'timing', 'Timing $n')" \
+    -c "select (extract(epoch from clock_timestamp()) * 1000)::bigint" | tail -n 1 >> commits.txt
+  sleep $((RANDOM % 21 + 10))
+done
+```
+
+Before and after the run, measure the device clock's offset from the
+computer's; its error is half the round trip, and is reported with it:
+
+```bash
+a=$(date +%s%N); d=$(adb shell date +%s%N | tr -d '\r'); b=$(date +%s%N)
+echo "offset=$(( (d - (a + b) / 2) / 1000000 ))ms error=$(( (b - a) / 2000000 ))ms"
+```
+
+For each commit, the total is the time of the first `shade: 1 posted` line
+after it, minus the offset, minus the commit's time; leg 1 is the total minus
+the two legs of the `timing` line right after that `shade:` line. No `timing`
+line there means no signal's read posted it: a join, the watch or a retry
+after a failed read did, and only the total counts. `clock_timestamp()` reads the database's clock: the computer's own
+with a local stack; a hosted project adds both machines' NTP error.
+
+Run each row on one real phone and on the emulator, labelled apart: emulator
+numbers are not a phone's. Report p50, p95 and max of each leg and of the
+total, with the phone, its Android version and the date.
+
+| App | Screen | Mode |
+|---|---|---|
+| open | on | default |
+| closed | on | exempt; not exempt; `foregroundService: false` |
+| closed | off for 10 min | exempt; not exempt |
+| closed | forced idle (`adb shell dumpsys deviceidle force-idle`) | exempt |
+
 ## Releasing
 
 1. In one PR, titled `chore: release x.y.z`, set `version:` in `pubspec.yaml`,
