@@ -2,6 +2,12 @@
 
 ## 0.3.0 - Unreleased
 
+- `realtime_push_signal_due()` starts where its last run stopped, kept in a
+  new one-row table, `realtime_push_due`, instead of looking back a fixed
+  minute. A scheduled row that fell due between two runs more than a minute
+  apart (a late or skipped run, or a few ms of jitter) was never signalled,
+  and a browser, which has no periodic check, did not show it until its next
+  push. Run the script again to get it.
 - Web: a push tries a snapshot read that failed with a network error, HTTP
   5xx, 408 or 429 up to 3 more times, 1 to 3 s apart, within about 10 s,
   instead of leaving the browser out of date until the next push. `start`
