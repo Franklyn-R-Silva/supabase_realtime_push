@@ -6,6 +6,10 @@
   first visit, or after the site's data was cleared) all return. Before, only
   the last one did and the others waited forever, so an app that awaited one
   at startup, as the example's `initState` does, stopped there.
+- Web: the snapshot's `badge` sets the app icon's badge through the Badging
+  API, in an installed web app (Chrome and Edge on Windows, macOS and
+  ChromeOS, Safari for a web app added to the home screen or the Dock). 0,
+  `stop` and a rejected device clear it.
 
 ## 0.2.0 - 2026-12-02
 
