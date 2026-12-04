@@ -6,6 +6,10 @@
   notification at the same revision, as a live status does, no longer leaves
   the older content in the shade until the revision changes: the next
   snapshot puts the update back.
+- Web: the snapshot's `badge` sets the app icon's badge through the Badging
+  API, in an installed web app (Chrome and Edge on Windows, macOS and
+  ChromeOS, Safari for a web app added to the home screen or the Dock). 0,
+  `stop` and a rejected device clear it.
 
 ## 0.2.0 - 2026-12-02
 

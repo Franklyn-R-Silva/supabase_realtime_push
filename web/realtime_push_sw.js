@@ -63,6 +63,14 @@ async function unsubscribe() {
 
 async function closeAll() {
   for (const n of await self.registration.getNotifications()) n.close();
+  await setBadge(0);
+}
+
+// The installed app's icon badge (Badging API), where the browser has one. It never fails the apply.
+async function setBadge(count) {
+  try {
+    await (count > 0 ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.());
+  } catch {}
 }
 
 // Keeps the listed ids and the 200 others with the highest revisions (doc/contract.md §4).
@@ -128,6 +136,7 @@ async function sync() {
   prune(memory.alerted, listed);
   prune(memory.dismissed, listed);
   await idb('put', memory, 'memory');
+  await setBadge(typeof snapshot.badge === 'number' ? snapshot.badge : 0);
 }
 
 // A swipe or a tap hides the notification until its revision grows (doc/contract.md §4).
