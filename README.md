@@ -1395,9 +1395,11 @@ select topic, revision, delivered_at
 ```
 
 A quiet update, a repost after a reboot and an entry the app shows on screen
-instead add no row. A receipt is sent once and never again: no row means "not
-known", not "not shown". It says the phone posted the notification, whatever
-the user's settings: `problem` above says whether its notifications are off.
+instead add no row. A receipt is never retried: no row means "not known", not
+"not shown". `stop()` makes the phone forget what it showed, so after the next
+`start` a revision it had shown can get a second row. It says the phone
+posted the notification, whatever the user's settings: `problem` above says
+whether its notifications are off.
 Off, the default, the phone sends nothing. Browsers send none. Turned on
 before the script runs again, each receipt fails and is only logged.
 
