@@ -25,6 +25,16 @@ an Android `Handler`, and a JVM with OkHttp would hold a reading thread per sock
 k6 holds thousands of WebSockets in one process and runs 50 devices per VU
 (`PER_VU`) on one event loop.
 
+What it leaves out, so write it down next to the numbers:
+
+- delivery receipts, the settings report and picture downloads, requests a
+  phone makes besides its reads;
+- the screen-off path: every device keeps its socket, as with the screen on;
+- a connection per phone for the reads: k6 reuses connections within a VU, so
+  its `PER_VU` devices share them (over https, HTTP/2 can carry them all on
+  one), where each phone opens its own. The gateway sees fewer connections and TLS
+  handshakes than the phones would make. The WebSockets are one per device.
+
 Every device event is a line of `events.csv`, times in ms since the epoch on
 the k6 machine's clock:
 
