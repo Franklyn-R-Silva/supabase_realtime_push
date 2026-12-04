@@ -91,7 +91,13 @@ void main() {
         '{ badge: 2, notifications: [{ id: "a", revision: 3, title: "A", '
         'body: null, data: \'{"chat":7}\' }] }';
 
+    // Another tab's stop(forgetDevice: true) before this tab's Dart listens:
+    // Flutter holds the channel's last message until then, and hands it over
+    // once Dart listens, unless a newer message replaced it meanwhile.
+    _eval('fromWorker({ badge: 9, notifications: [] })');
+    _eval('fromWorker(null)');
     final next = SupabaseRealtimePush.snapshots.first;
+    await Future<void>.delayed(Duration.zero);
     _eval('fromWorker($posted)');
     final snapshot = await next.timeout(const Duration(seconds: 5));
     expect(snapshot.badge, 2);

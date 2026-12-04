@@ -95,11 +95,15 @@ abstract final class SupabaseRealtimePushWeb {
         final data = event.data.dartify();
         if (data is! Map) return;
         if (data.containsKey('supabaseRealtimePushSnapshot')) {
-          // null after a stop in any tab or a rejected device: none for Dart.
-          final snapshot = _snapshot = data['supabaseRealtimePushSnapshot'];
-          if (snapshot != null) {
-            channel.invokeMethod<void>('snapshot', snapshot).ignore();
-          }
+          // null after a stop in any tab or a rejected device. Dart ignores it,
+          // but until Dart listens Flutter holds the channel's last message,
+          // and it must not stay the previous user's snapshot.
+          channel
+              .invokeMethod<void>(
+                'snapshot',
+                _snapshot = data['supabaseRealtimePushSnapshot'],
+              )
+              .ignore();
           return;
         }
         final tap = data['supabaseRealtimePushTap'];

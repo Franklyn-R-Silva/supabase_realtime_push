@@ -451,9 +451,11 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   an integer of at least 0 or `null`, `body` a string or `null`, `data` a JSON
   string. The plugin keeps the last one in memory for `lastSnapshot` and sends
   it to Dart as `snapshot`. Closing them all (`stop`, a `null` snapshot) posts
-  `null` instead, which clears `lastSnapshot` in every tab and sends Dart
-  nothing; the plugin's own `stop` clears it too. A new tab has none until the
-  next snapshot.
+  `null` instead, which clears `lastSnapshot` in every tab and goes to Dart
+  as `snapshot` too, which ignores it: until Dart listens, Flutter holds the
+  channel's last message, and it must not stay the previous user's snapshot.
+  The plugin's own `stop` clears it too. A new tab has none until the next
+  snapshot.
 - A failed read stores `lastError`: `snapshot failed: HTTP <status>`, with
   PostgREST's `code` in brackets as on Android, or `snapshot failed: <name>`
   of the error (`TypeError` for a network error, `TimeoutError`). A
