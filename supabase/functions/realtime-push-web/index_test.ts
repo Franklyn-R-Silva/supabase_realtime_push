@@ -118,5 +118,7 @@ Deno.test("one push service that never answers does not hold the batch or the go
   clearTimeout(timer);
 
   check(outcome === 204, `answered, got ${outcome}`);
-  check(requests.some((r) => r.url.endsWith("/rpc/realtime_push_web_gone")), "the gone endpoint reached realtime_push_web_gone");
+  // A push that timed out failed, it is not gone: its subscription may well be live.
+  const gone = await requests.find((r) => r.url.endsWith("/rpc/realtime_push_web_gone"))?.json();
+  check(JSON.stringify(gone?.p_endpoints) === '["https://fcm.example/gone"]', `only the 410 endpoint is gone, got ${JSON.stringify(gone)}`);
 });
