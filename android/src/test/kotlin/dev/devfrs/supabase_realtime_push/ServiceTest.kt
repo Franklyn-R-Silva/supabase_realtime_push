@@ -138,6 +138,20 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aRejectedPairForgetsWhatTheShadeRemembered() {
+        running(foregroundService = false)
+        RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}"""))
+        store.saveError("snapshot failed: HTTP 500")
+        val error = store.lastError()
+
+        RealtimePushService.readWithoutService(context, snapshot("null"))
+
+        assertEquals(Memory(), store.memory())
+        assertEquals(Store.REJECTED, store.status)
+        assertEquals(error, store.lastError())
+    }
+
+    @Test
     fun anAnswerAboutAPairReplacedMeanwhileIsIgnored() {
         running(foregroundService = false)
         // Signed out and in as someone else while the read was in flight; the old pair is unknown now.

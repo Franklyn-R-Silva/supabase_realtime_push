@@ -2,6 +2,12 @@
 
 ## 0.3.0 - Unreleased
 
+- Android no longer saves what its notifications say. The shade remembered
+  each shown notification's full content (title, body, `data`, picture URLs)
+  in `SharedPreferences`, which Auto Backup copies; it now keeps a SHA-256 of
+  it. A rejected device also forgets that memory now, as `stop` does. After
+  the update, the first snapshot reposts each shown notification once,
+  quietly.
 - Web: the browser reports `notifications`, `locale` and `timeZone` to
   device health, at `start` (also when the permission is refused there, so
   `notifications off` shows) and after a push, when one of them changed.

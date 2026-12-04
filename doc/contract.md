@@ -230,7 +230,8 @@ fill the app's memory:
 
 **`null` response** means the topic/secret pair is not registered (the user
 signed out on another device, or the row was deleted). The service removes its
-notifications, stops itself and reports status `rejected`. A known pair never
+notifications, forgets what section 4 remembers (as `stop` does), stops itself
+and reports status `rejected`. A known pair never
 gets `null`: when `realtime_push_snapshot_for` returns `null`, the snapshot is
 `{"notifications": []}`.
 
@@ -274,6 +275,11 @@ every snapshot loses changes; for the same reason posts go out at least 250 ms
 apart. What is posted together keeps the snapshot's
 order, first on top; Android sorts those with a `time` by it instead. Only the first shown notification carries `badge`:
 launchers that show a number add them up.
+
+What was posted is remembered as a SHA-256 of those fields, never the fields
+themselves: the memory lives in `SharedPreferences`, which Auto Backup copies
+(section 1). After the update from 0.2.x, which kept the fields as text, the
+first snapshot reposts each shown entry once, quietly.
 
 After the entries, each `group` with two or more entries the snapshot leaves
 shown gets its summary (section 3) if it has none, and a summary whose group

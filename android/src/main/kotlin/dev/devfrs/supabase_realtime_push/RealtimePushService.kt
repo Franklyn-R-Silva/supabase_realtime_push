@@ -440,6 +440,8 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             store.status = Store.REJECTED
             shade.clear()
             LastSnapshot.clear()
+            // As stop() does: the ids and revisions of a user the server no longer knows.
+            store.clearMemory()
         }
         is SnapshotResult.Failed -> {
             val reason = "snapshot failed: ${result.reason}"
