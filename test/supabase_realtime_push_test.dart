@@ -521,6 +521,7 @@ void main() {
         await SupabaseRealtimePush.isIgnoringBatteryOptimizations(),
         isFalse,
       );
+      expect(await SupabaseRealtimePush.openAutostartSettings(), isFalse);
       expect(
         await SupabaseRealtimePush.requestNotificationPermission(),
         isFalse,
@@ -529,6 +530,13 @@ void main() {
       expect(await SupabaseRealtimePush.canUseFullScreenIntent(), isFalse);
     },
   );
+
+  test('openAutostartSettings says whether a maker screen opened', () async {
+    reply = (_) => true;
+
+    expect(await SupabaseRealtimePush.openAutostartSettings(), isTrue);
+    expect(calls.single.method, 'openAutostartSettings');
+  });
 
   test('notification settings: the check and the page', () async {
     reply = (_) => true;
@@ -679,6 +687,7 @@ void main() {
       isFalse,
     );
     await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
+    expect(await SupabaseRealtimePush.openAutostartSettings(), isFalse);
     await SupabaseRealtimePush.openConnectedNotificationSettings();
     await SupabaseRealtimePush.openNotificationSettings();
     await SupabaseRealtimePush.setFocus('chat:42');

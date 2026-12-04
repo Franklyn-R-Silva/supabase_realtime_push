@@ -112,3 +112,34 @@ jobs:
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           disable-animations: true
           script: example/integration_test/e2e.sh
+
+  # The web path against its own local Supabase: SQL sends, pg_net posts to
+  # the realtime-push-web Edge Function, which pushes through Google's push
+  # service, and the service worker in Chrome shows the notification. A job
+  # of its own, so the emulator neither holds it up nor fails it.
+  # example/integration_test/web_e2e.sh does the work.
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: latest
+
+      # As the job above; `supabase functions serve` starts the edge runtime.
+      - name: Start Supabase
+        run: |
+          supabase init
+          supabase start -x studio,postgres-meta,storage-api,imgproxy,edge-runtime,logflare,vector,supavisor,mailpit
+
+      - name: Run the web end-to-end test
+        run: example/integration_test/web_e2e.sh

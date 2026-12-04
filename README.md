@@ -85,6 +85,9 @@ notifications then arrive more slowly with the app closed (see
 How it compares with FCM, UnifiedPush, Pushy and OneSignal, and when it is the
 wrong choice: [doc/comparison.md](doc/comparison.md).
 
+Some users with Google and some without: FCM where it works and this package
+on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
+
 ## Contents
 
 - [How it works](#how-it-works)
@@ -291,6 +294,12 @@ or `connectedText` to `start`. They are Android strings, overridden like
 ### 3. Register and start (after sign-in)
 
 ```dart
+// The same two values main() gives
+// Supabase.initialize(url: supabaseUrl, publishableKey: publishableKey),
+// so the service never gets a key from another project.
+const supabaseUrl = 'https://<ref>.supabase.co';
+const publishableKey = '<publishable or anon key>';
+
 final supabase = Supabase.instance.client;
 
 await SupabaseRealtimePush.requestNotificationPermission();
@@ -301,8 +310,8 @@ if (!await SupabaseRealtimePush.isIgnoringBatteryOptimizations()) {
 final device = await SupabaseRealtimePush.device();
 await supabase.rpc('realtime_push_register', params: device.registerParams);
 await SupabaseRealtimePush.start(
-  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
-  publishableKey: '<publishable or anon key>',
+  supabaseUrl: Uri.parse(supabaseUrl),
+  publishableKey: publishableKey,
   channelName: 'Messages',
 );
 ```
@@ -688,8 +697,8 @@ whatever pages it controls.
 
    ```dart
    await SupabaseRealtimePush.start(
-     supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
-     publishableKey: '<publishable or anon key>',
+     supabaseUrl: Uri.parse(supabaseUrl),
+     publishableKey: publishableKey,
      webPushPublicKey: '<public key>',
    );
    ```
@@ -1053,8 +1062,8 @@ channel. Declare yours in `start`, then pick one per notification in your
 
 ```dart
 await SupabaseRealtimePush.start(
-  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
-  publishableKey: '<publishable or anon key>',
+  supabaseUrl: Uri.parse(supabaseUrl),
+  publishableKey: publishableKey,
   channelName: 'Messages',
   color: const Color(0xFF00897B),
   channels: {
@@ -1311,8 +1320,8 @@ testWidgets('shows the unread count', (tester) async {
   Android, by name ([doc/contract.md](doc/contract.md) §6).
 - Set what the calls return: `device`, `status`, `lastError`,
   `notificationsEnabled`, `ignoringBatteryOptimizations`,
-  `canUseFullScreenIntent`, `launchTap`, `lastSnapshot`. `start` and `stop`
-  change `status` as on a phone.
+  `autostartSettings`, `canUseFullScreenIntent`, `launchTap`, `lastSnapshot`.
+  `start` and `stop` change `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
   `taps` becomes the next `launchTap`. Sent before the app's first call to the
@@ -1379,6 +1388,31 @@ fleets installing an APK, are not bound by that policy. Apps targeting Android
 14+ on Play also declare the `remoteMessaging` foreground service type in the
 Play Console.
 
+### Then the phone maker's autostart switch
+
+Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo add their own
+switch, usually "Autostart" or "App launch", and kill apps without it, or never
+restart them, exempt or not ([dontkillmyapp.com](https://dontkillmyapp.com)).
+After the exemption, offer a button that opens it:
+
+```dart
+if (!await SupabaseRealtimePush.openAutostartSettings()) {
+  // Not one of the phones the package knows: hide the button.
+}
+```
+
+- It tries a short list of the makers' screens and returns `false` when none
+  opens, without opening anything else. Open the app's info page yourself if
+  you want a fallback.
+- These phones offer no way to read the switch: the app cannot tell whether
+  the user turned it on.
+- The screens are undocumented, and any system update can break the list:
+  `AUTOSTART_SETTINGS` in the plugin's
+  [Kotlin](android/src/main/kotlin/dev/devfrs/supabase_realtime_push/SupabaseRealtimePushPlugin.kt),
+  each entry with its source. If it opens nothing on a phone that has the
+  switch, an [issue](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues)
+  naming the phone and its system version helps.
+
 ### Without the exemption
 
 - **The default** keeps the connection with the "connected" notification. The
@@ -1400,9 +1434,6 @@ Play Console.
 `smallIcon` is looked up by name. If your release build shrinks resources,
 keep that drawable (`tools:keep="@drawable/<name>"` in `res/raw/keep.xml`), or
 the status bar falls back to the app icon.
-
-Some manufacturers kill background apps more aggressively than Android does.
-If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyapp.com).
 
 ## Device health
 
@@ -1457,8 +1488,8 @@ receipts on in `start`:
 
 ```dart
 await SupabaseRealtimePush.start(
-  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
-  publishableKey: '<publishable key>',
+  supabaseUrl: Uri.parse(supabaseUrl),
+  publishableKey: publishableKey,
   deliveryReceipts: true,
 );
 ```
@@ -1612,7 +1643,7 @@ there is one; never the error's message.
 | `snapshot failed: HTTP 404 (42P01)` or `(42883)` | Your `realtime_push_snapshot_for` cannot find a table (`42P01`) or a function (`42883`): it runs with an empty `search_path`, so give it `set search_path = public, pg_temp` or qualify every name |
 | `snapshot failed: HTTP 406 (PGRST106)` | `public` is not among the Data API's exposed schemas |
 | `snapshot failed: HTTP 500 (57014)` | Your `realtime_push_snapshot_for` took longer than `anon`'s statement timeout (3 s on Supabase) for this user: make it faster, usually with an index on what it filters by |
-| `snapshot failed: HTTP 401`, no code | Wrong `publishableKey` |
+| `socket failed HTTP 401`, or `snapshot failed: HTTP 401` with no code (web: `subscribe failed: HTTP 401`) | Wrong `publishableKey`, such as one from another project than `supabaseUrl`: pass `start` the [same constants](#3-register-and-start-after-sign-in) as `Supabase.initialize`. The socket fails first; the snapshot only when the watchdog reads it, with the screen off |
 | `reply not sent: HTTP 400 (0A000)` | The default `realtime_push_reply_for` is still in place: replace it to accept replies |
 | `reply not sent: HTTP 401 (42501)` | Your `realtime_push_reply_for` refused the reply, as the [example](#reply-from-the-notification) does for a non-member |
 | `reply not sent: HTTP 400 (P0001)` | Your `realtime_push_reply_for` raised an exception without an `errcode` |

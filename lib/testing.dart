@@ -73,6 +73,9 @@ class FakeSupabaseRealtimePush {
   /// What [SupabaseRealtimePush.isIgnoringBatteryOptimizations] returns.
   bool ignoringBatteryOptimizations = false;
 
+  /// What [SupabaseRealtimePush.openAutostartSettings] returns.
+  bool autostartSettings = false;
+
   /// What [SupabaseRealtimePush.canUseFullScreenIntent] returns.
   bool canUseFullScreenIntent = false;
 
@@ -206,6 +209,8 @@ class FakeSupabaseRealtimePush {
         return {'reason': error.reason, 'at': error.at.millisecondsSinceEpoch};
       case 'isIgnoringBatteryOptimizations':
         return ignoringBatteryOptimizations;
+      case 'openAutostartSettings':
+        return autostartSettings;
       case 'canUseFullScreenIntent':
         return canUseFullScreenIntent;
       case 'areNotificationsEnabled' || 'requestNotificationPermission':

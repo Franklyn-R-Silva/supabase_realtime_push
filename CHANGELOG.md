@@ -10,6 +10,11 @@
   `openFullScreenIntentSettings()` check and ask for it on Android 14+.
   README "Urgent notifications" says what each Android version allows. A
   `switch` over `PushImportance` needs the new case.
+- Android: `openAutostartSettings()` opens the phone maker's own autostart
+  switch, which Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo
+  add on top of the battery exemption, from a short list of known screens. It
+  returns `false` when none opens, so the app can hide its button (README
+  "Battery"). The switch's state cannot be read.
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call

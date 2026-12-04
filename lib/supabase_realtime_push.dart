@@ -639,6 +639,20 @@ abstract final class SupabaseRealtimePush {
     await _channel.invokeMethod<void>('requestIgnoreBatteryOptimizations');
   }
 
+  /// Opens the phone maker's own autostart switch, a step on top of the
+  /// battery exemption: Xiaomi, Huawei, Honor, Oppo, Realme, OnePlus and Vivo
+  /// kill apps without it, or never restart them (https://dontkillmyapp.com).
+  ///
+  /// Tries a short list of known screens and returns false when none opens,
+  /// so the app can hide its button. It opens nothing else in that case. These
+  /// phones offer no way to read the switch, so the app cannot tell whether
+  /// the user turned it on.
+  static Future<bool> openAutostartSettings() async {
+    if (!isSupported) return false;
+    _listen();
+    return await _channel.invokeMethod<bool>('openAutostartSettings') ?? false;
+  }
+
   /// Opens the system settings of the "connected" notification alone, so the
   /// user can turn it off while the service keeps running. Before Android 8,
   /// which has no notification categories, the app's settings page. On

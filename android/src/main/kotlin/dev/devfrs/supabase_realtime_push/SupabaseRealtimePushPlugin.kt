@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -144,6 +145,7 @@ class SupabaseRealtimePushPlugin :
                     openConnectedNotificationSettings()
                     result.success(null)
                 }
+                "openAutostartSettings" -> result.success(openAutostartSettings())
                 "requestNotificationPermission" -> requestNotificationPermission(result)
                 "areNotificationsEnabled" -> result.success(Shade(context).enabled())
                 "openNotificationSettings" -> {
@@ -301,10 +303,30 @@ class SupabaseRealtimePushPlugin :
 
     private fun openSettings(intent: Intent) {
         try {
-            binding?.activity?.startActivity(intent) ?: context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            launch(intent)
         } catch (e: ActivityNotFoundException) {
             Log.w(TAG, "no settings screen for ${intent.action} on this device")
         }
+    }
+
+    /**
+     * Whether one of [AUTOSTART_SETTINGS] opened. Started without resolving it first, which on Android 11+ would
+     * need a `<queries>` entry for each maker's package.
+     */
+    private fun openAutostartSettings() = AUTOSTART_SETTINGS.any {
+        try {
+            launch(Intent().setComponent(it))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: SecurityException) {
+            // Not exported, or behind the maker's own permission on this version.
+            false
+        }
+    }
+
+    private fun launch(intent: Intent) {
+        binding?.activity?.startActivity(intent) ?: context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun requestNotificationPermission(result: Result) {
@@ -388,6 +410,34 @@ internal fun blockedCleartextHost(url: String, permitted: (String) -> Boolean): 
     val parsed = url.toHttpUrlOrNull() ?: return null
     return parsed.host.takeIf { !parsed.isHttps && !permitted(it) }
 }
+
+/**
+ * The phone makers' own autostart screens, which `openAutostartSettings` tries in order. These makers kill apps that
+ * lack their switch, or never restart them, battery exemption or not (https://dontkillmyapp.com). The screens are
+ * undocumented: a system update can move any of them. Each line links to where it comes from.
+ */
+internal val AUTOSTART_SETTINGS = listOf(
+    // Xiaomi, Redmi, POCO: MIUI and HyperOS. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L21-L23
+    ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+    // Huawei, and Honor on EMUI. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L53-L55
+    ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+    // Older EMUI. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L45-L47
+    ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+    // Oppo and Realme (ColorOS). https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L63-L66
+    ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+    // Older ColorOS. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L69-L70
+    ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+    // Older Oppo. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L64-L68
+    ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+    // OnePlus on OxygenOS. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L108-L110
+    ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
+    // Vivo and iQOO. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L78-L81
+    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+    // https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L77-L79
+    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+    // https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L82-L83
+    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+)
 
 /** Whether the app's manifest asks for [permission]: how an app opts in to one Google Play reviews, which this package never declares. */
 internal fun Context.declares(permission: String): Boolean =
