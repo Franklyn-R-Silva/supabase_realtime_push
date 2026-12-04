@@ -348,7 +348,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, channels, channelImportance, channelSound, channelVibration, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, color?, channels, channelImportance, channelSound, channelVibration, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `color`: an ARGB int, `setColor` on every notification the service posts (entries and their lock screen versions, group summaries, "+N more" and "connected"), Android's default (`COLOR_DEFAULT`) when null; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `lastError` | — | `{reason, at}` or `null`. The latest failure as the service logs it, `at` in milliseconds since the epoch: a snapshot that failed (`snapshot failed: HTTP 404 (PGRST202)`), a socket dropped before it joined (`socket failed HTTP 429: …`, `join refused (error)`, `join unanswered`), or the foreground refused (`foreground not allowed from the background: …`). A drop after a join is not one. `null` again after the next snapshot that works, the watch's included. Only these short reasons: never a key, the secret or notification content |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
@@ -411,8 +411,12 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
 - The worker handles pushes and the page's calls one at a time, in order, so
   no snapshot lands after a `stop` sent later, nor after a newer one; each
   request to the database gives up after 10 s.
-- On `push`, and after `start`: `POST` the snapshot as in section 3. An HTTP
-  error leaves the notifications as they are; `null` closes them all,
+- On `push`, and after `start`: `POST` the snapshot as in section 3. A
+  failed read leaves the notifications as they are. On `push` one that failed
+  with a network error, the timeout, HTTP 5xx, 408 or 429 is read again, up
+  to 3 times, each after 1 to 3 s at random and only while it starts within
+  10 s of the push, all inside the push's `waitUntil`; each read queues on
+  its own, so a page's call can run between them. `null` closes them all,
   unsubscribes, clears the app badge and sets `rejected`. Otherwise section 4
   with these differences: notifications are the worker registration's own
   (`getNotifications()`), tag = `id`; an entry without a non-empty string
@@ -433,10 +437,12 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
-- `stop`: closes every notification, clears the app badge and unsubscribes;
-  `forgetDevice` deletes `state`, `memory` and `launchTap`, and the plugin
-  forgets the tap it keeps and one Dart refuses after it, as on Android;
-  otherwise the status becomes `stopped`.
+- `stop`: `forgetDevice` deletes `state`, `memory` and `launchTap`, and the
+  plugin forgets the tap it keeps and one Dart refuses after it, as on
+  Android; otherwise the status becomes `stopped`. Then it closes every
+  notification, clears the app badge and unsubscribes. A push service that
+  errs while unsubscribing does not fail the stop: a worker without a running
+  `state` shows nothing when woken.
 - `requestNotificationPermission` is `Notification.requestPermission()`, and
   `areNotificationsEnabled` is the permission being `granted`. Every other
   call answers `null`, so Dart returns what it does off Android.
@@ -531,7 +537,8 @@ its `REALTIME_PUSH_SECRET` gets 403 and sends nothing; a body without an
 with `TTL: 2419200`, `Topic: changed`, `Urgency: high` and
 `Authorization: vapid t=<JWT>, k=<VAPID_PUBLIC_KEY>` (RFC 8292: ES256, `aud`
 the endpoint's origin, `exp` 12 hours ahead, `sub` `VAPID_SUBJECT`), signed
-with Web Crypto, all at once. The endpoints answered 404 or 410 go, in one
+with Web Crypto, all at once. A push service that has not answered in 10 s
+is given up on, as a failed push. The endpoints answered 404 or 410 go, in one
 call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `apikey` (and as the bearer when it is a JWT). It answers 204.
 

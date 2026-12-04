@@ -136,3 +136,162 @@ Deno.test("the snapshot's badge sets the app badge, and nothing failing there fa
   delete navigator.setAppBadge;
   delete navigator.clearAppBadge;
 });
+
+Deno.test("a push tries a read that may work again up to 3 more times, while it has time", async () => {
+  const { setTimeout: wait, Date: { now } } = globalThis;
+  // The 1 to 3 s between reads, at once.
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  let reads;
+  const failing = (answer) => () => {
+    reads++;
+    return answer === "offline" ? Promise.reject(new TypeError("offline")) : Promise.resolve(new Response(null, { status: answer }));
+  };
+  try {
+    for (const [answer, expected] of [[503, 4], [408, 4], [429, 4], ["offline", 4], [404, 1], [401, 1]]) {
+      running();
+      reads = 0;
+      globalThis.fetch = failing(answer);
+      await push();
+      check(reads === expected, `${answer}: ${expected} reads, got ${reads}`);
+    }
+
+    running();
+    reads = 0;
+    globalThis.fetch = () =>
+      Promise.resolve(++reads < 3 ? new Response(null, { status: 503 }) : Response.json({ notifications: [{ id: "a", revision: 1, title: "late" }] }));
+    await push();
+    check(reads === 3 && shown.has("a"), `the third read shows it, got ${reads} reads and ${[...shown.keys()]}`);
+
+    // A read that takes 9 s leaves no time for another.
+    running();
+    reads = 0;
+    let clock = now();
+    Date.now = () => clock;
+    globalThis.fetch = () => {
+      clock += 9000;
+      return failing(503)();
+    };
+    await push();
+    check(reads === 1, `one read, got ${reads}`);
+  } finally {
+    globalThis.setTimeout = wait;
+    Date.now = now;
+  }
+});
+
+Deno.test("a stop between a push's reads ends them, and nothing is read or kept after it", async () => {
+  const { setTimeout: wait } = globalThis;
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  try {
+    running();
+    let reads = 0;
+    let stopped;
+    globalThis.fetch = () => {
+      // The user signs out while the first read is in flight.
+      if (++reads === 1) stopped = call({ method: "stop", forgetDevice: true });
+      return Promise.resolve(new Response(null, { status: 503 }));
+    };
+    await push();
+    await stopped;
+    check(reads === 1, `no read after the stop, got ${reads}`);
+    check(db.size === 0, `nothing kept after it, got ${[...db.keys()]}`);
+  } finally {
+    globalThis.setTimeout = wait;
+  }
+});
+
+Deno.test("stop(forgetDevice: true) forgets the pair even when the push service errs", async () => {
+  running();
+  db.set("memory", { alerted: { a: 1 }, dismissed: {} });
+  const getSubscription = registration.pushManager.getSubscription;
+  // The Push API lets getSubscription() reject with an AbortError.
+  registration.pushManager.getSubscription = () =>
+    Promise.reject(new DOMException("Error retrieving push subscription.", "AbortError"));
+  let reply;
+  await dispatch("message", { data: { method: "stop", forgetDevice: true }, ports: [{ postMessage: (m) => (reply = m) }] });
+  registration.pushManager.getSubscription = getSubscription;
+
+  check(!db.has("state"), `the pair is gone, got ${JSON.stringify(db.get("state"))}`);
+  check(!db.has("memory"), "and the memory");
+  check(reply && !("error" in reply), `stop answered without an error, got ${JSON.stringify(reply)}`);
+});
+
+// Chrome resolves showNotification once the notification is up, after fetching
+// its image: a push that brings A, then B with an image, holds the queue while
+// B's image downloads. Resolves once A shows, with the push and B's release.
+async function pushHeldOnB() {
+  running();
+  globalThis.fetch = () =>
+    Promise.resolve(Response.json({
+      notifications: [
+        { id: "a", revision: 1, title: "A" },
+        { id: "b", revision: 1, title: "B", image: "https://example.com/b.png" },
+      ],
+    }));
+  const show = registration.showNotification;
+  let release;
+  registration.showNotification = (title, options) =>
+    options.tag === "b"
+      ? new Promise((resolve) => (release = () => {
+        registration.showNotification = show;
+        resolve(show(title, options));
+      }))
+      : show(title, options);
+  const woken = push();
+  await until(() => release);
+  return { woken, release };
+}
+
+Deno.test("a close while a push is still showing others stays dismissed", async () => {
+  const { woken, release } = await pushHeldOnB();
+
+  // The user closes A while B's image downloads.
+  const a = shown.get("a");
+  a.close();
+  const closed = dispatch("notificationclose", { notification: a });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  await Promise.all([woken, closed]);
+
+  check(db.get("memory").dismissed.a === 1, `A's close is remembered, got ${JSON.stringify(db.get("memory"))}`);
+  check(db.get("memory").alerted.b === 1, "and the push's alerted B");
+  await push();
+  check(!shown.has("a"), "A stays closed on the next push");
+});
+
+Deno.test("a click while a push is still showing others opens the app at once and stays dismissed", async () => {
+  const { woken, release } = await pushHeldOnB();
+  let opened = false;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    openWindow: () => Promise.resolve(void (opened = true)),
+  };
+
+  const a = shown.get("a");
+  const clicked = dispatch("notificationclick", { notification: a });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // A browser allows openWindow only for a short time after the click.
+  check(opened, "the app opens without waiting for the push");
+  release();
+  await Promise.all([woken, clicked]);
+  delete globalThis.clients;
+
+  check(db.get("memory").dismissed.a === 1, `A's click is remembered, got ${JSON.stringify(db.get("memory"))}`);
+  await push();
+  check(!shown.has("a"), "A stays away on the next push");
+});
+
+Deno.test("a click whose dismissal fails still opens the app while the click lasts", async () => {
+  running();
+  db.set("memory", {}); // No dismissed map: the dismissal throws.
+  let opened = false;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    openWindow: () => Promise.resolve(void (opened = true)),
+  };
+
+  // Chrome lets a click open a window only until what it handed to waitUntil settles.
+  await dispatch("notificationclick", { notification: { data: { id: "a", revision: 1, data: {} }, close() {} } });
+  delete globalThis.clients;
+  check(opened, "the app opened before the click ended");
+});

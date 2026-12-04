@@ -708,6 +708,26 @@ internal class ShadeTest {
     }
 
     @Test
+    fun theColorTintsEverythingThePackagePostsAndNothingWithoutIt() {
+        val shade = Shade(context)
+        // Two entries of a group, one with a lock screen version, their summary, "+N more", then "connected".
+        fun colors(config: Config): List<Int> {
+            shade.clear()
+            store.clearMemory()
+            shade.apply(Snapshot(null, listOf(n("a").copy(group = "g", lockScreen = "redacted"), n("b").copy(group = "g")), more = 3), config)
+            val posted = manager.activeNotifications.map { it.notification }
+            return (posted + posted.mapNotNull { it.publicVersion } + shade.connectedNotification(config)).map { it.color }
+        }
+
+        val orange = 0xFFFF6D00.toInt()
+        assertEquals(List(6) { orange }, colors(config.copy(color = orange)))
+        // And a failed reply's "Not sent" repost.
+        shade.replyFailed(n("a"), "on my way", config.copy(color = orange), null)
+        assertEquals(orange, shown().getValue("a").color)
+        assertEquals(List(6) { Notification.COLOR_DEFAULT }, colors(config))
+    }
+
+    @Test
     fun aSmallIconThatShrinkingLeftOutFallsBackToTheAppIcon() {
         val shade = Shade(context)
         fun id(name: String) = context.resources.getIdentifier(name, "drawable", context.packageName)
