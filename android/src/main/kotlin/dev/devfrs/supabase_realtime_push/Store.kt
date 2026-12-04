@@ -30,6 +30,8 @@ internal data class Config(
     val foregroundService: Boolean = true,
     /** The accent color (ARGB) of every notification the package posts; null keeps Android's. */
     val color: Int? = null,
+    /** Send `realtime_push_delivered` for what the shade posts new (contract §7). */
+    val deliveryReceipts: Boolean = false,
 )
 
 internal data class Credentials(val topic: String, val secret: String)
@@ -107,6 +109,7 @@ internal class Store(context: Context) {
                 },
                 foregroundService = prefs.getBoolean("foregroundService", true),
                 color = prefs.getString("color", null)?.toIntOrNull(),
+                deliveryReceipts = prefs.getBoolean("deliveryReceipts", false),
             )
         }
         set(value) {
@@ -125,6 +128,7 @@ internal class Store(context: Context) {
                 .putString("channelVibration", value?.channelVibration?.let { JSONObject(it).toString() })
                 .putBoolean("foregroundService", value?.foregroundService ?: true)
                 .putString("color", value?.color?.toString())
+                .putBoolean("deliveryReceipts", value?.deliveryReceipts ?: false)
                 .commit()
         }
 

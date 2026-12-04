@@ -413,12 +413,14 @@ internal class ServiceTest {
                 "channelVibration" to mapOf("tasks" to listOf(0, 400, 5_000_000_000L)),
                 // An opaque color, past Int.MAX_VALUE: a Long.
                 "color" to 0xFFFF6D00L,
+                "deliveryReceipts" to true,
             ),
         )
 
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)
+        assertEquals(true, store.config?.deliveryReceipts)
     }
 
     @Test
@@ -464,6 +466,7 @@ internal class ServiceTest {
     @Test
     fun aReceiptListsWhatThePhonePostedAtARevisionNewToIt() {
         running(foregroundService = false)
+        store.config = store.config!!.copy(deliveryReceipts = true)
         val sent = mutableListOf<List<String>>()
         val read = { snapshot: String -> RealtimePushService.readWithoutService(context, receipts(snapshot, sent)) }
 
@@ -479,6 +482,17 @@ internal class ServiceTest {
 
         assertEquals(listOf(listOf("a@1", "b@1"), listOf("b@2")), sent)
         assertEquals(listOf("a", "b"), manager.activeNotifications.map { it.tag }.sorted())
+    }
+
+    @Test
+    fun withoutDeliveryReceiptsNoReceiptIsSent() {
+        running(foregroundService = false)
+        val sent = mutableListOf<List<String>>()
+
+        RealtimePushService.readWithoutService(context, receipts("""{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}""", sent))
+
+        assertEquals(listOf("a"), manager.activeNotifications.map { it.tag })
+        assertEquals(emptyList<List<String>>(), sent)
     }
 
     @Test

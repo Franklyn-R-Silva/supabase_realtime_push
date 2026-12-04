@@ -78,7 +78,8 @@
 --   - Which phones will miss notifications, and why (as service_role, or in
 --     the SQL editor):
 --       select * from public.realtime_push_device_health where problem is not null;
---   - Which Android phone showed a notification, and when (as service_role):
+--   - Which Android phone showed a notification, and when, once the app calls
+--     start(deliveryReceipts: true) (as service_role):
 --       select * from public.realtime_push_deliveries where id = 'chat:42';
 --     Trim old rows with the delete in README "Delivery receipts".
 --   - Web: a browser holds no socket, so its signal is an empty Web Push sent
@@ -870,10 +871,11 @@ grant select on table public.realtime_push_device_health to service_role;
 -- Delivery receipts
 -- =============================================================================
 
--- A row each time an Android phone posted a revision new to it: which device
--- showed which notification, and when. Its own table, not a column of the
--- inbox: an update there signals every device of the user. A row goes with its
--- device; nothing else trims it (README "Delivery receipts").
+-- With start(deliveryReceipts: true), a row each time an Android phone posted
+-- a revision new to it: which device showed which notification, and when. Its
+-- own table, not a column of the inbox: an update there signals every device
+-- of the user. A row goes with its device; nothing else trims it (README
+-- "Delivery receipts").
 create table if not exists public.realtime_push_deliveries (
   topic        text not null references public.realtime_push_devices (topic) on delete cascade,
   user_id      uuid not null,

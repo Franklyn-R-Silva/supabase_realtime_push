@@ -61,11 +61,11 @@ internal fun reportIfChanged(context: Context, http: OkHttpClient, config: Confi
 internal const val DELIVERED_FUNCTION = "realtime_push_delivered"
 
 /**
- * Tells the database [delivered] reached this phone, as `{id, revision}` only. One request, never retried:
- * a lost receipt is only a missing row. Blocking: off the main thread. A failure is only logged.
+ * With `deliveryReceipts`, tells the database [delivered] reached this phone, as `{id, revision}` only. One
+ * request, never retried: a lost receipt is only a missing row. Blocking: off the main thread. A failure is only logged.
  */
 internal fun sendReceipts(http: OkHttpClient, config: Config, credentials: Credentials, delivered: List<SnapshotNotification>) {
-    if (delivered.isEmpty()) return
+    if (!config.deliveryReceipts || delivered.isEmpty()) return
     val items = JSONArray(delivered.map { JSONObject().put("id", it.id).put("revision", it.revision) })
     val body = JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret).put("p_items", items)
     try {

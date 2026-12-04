@@ -362,6 +362,10 @@ abstract final class SupabaseRealtimePush {
   ///   reads the snapshot every 5 minutes or more: Android stretches it to an
   ///   hour or longer in Doze and for an app seldom opened. With the
   ///   exemption nothing changes: there is no notification either way.
+  /// - [deliveryReceipts]: with `true`, the phone tells your database each
+  ///   notification it shows, into `realtime_push_deliveries` (README
+  ///   "Delivery receipts"). Run `realtime_push.sql` again first. Ignored on
+  ///   the web.
   /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
   ///   Insecure: anyone on the same network reads the device secret, every
   ///   notification and the topic. Put TLS in front of your gateway instead.
@@ -382,6 +386,7 @@ abstract final class SupabaseRealtimePush {
     // String or PushChannel: a second parameter would split one channel in two.
     Map<String, Object> channels = const {},
     bool foregroundService = true,
+    bool deliveryReceipts = false,
     bool allowCleartext = false,
     String? webPushPublicKey,
   }) async {
@@ -505,6 +510,7 @@ abstract final class SupabaseRealtimePush {
       'channelSound': sound,
       'channelVibration': vibration,
       'foregroundService': foregroundService,
+      'deliveryReceipts': deliveryReceipts,
       'allowCleartext': allowCleartext,
       if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
     });
