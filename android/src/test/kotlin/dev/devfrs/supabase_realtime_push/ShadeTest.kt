@@ -838,6 +838,25 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aFailedReplyFromAnIntentWithoutASignatureStaysNotSentUntilANewerRevision() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        // Posted by 0.2.0 before the upgrade: its intent has no signature.
+        val intent = Intent(replyIntent("chat")).apply { removeExtra(Shade.EXTRA_SIGNATURE) }
+
+        shade.replyFailed(intent, "on my way")
+        shade.apply(Snapshot(null, listOf(chat)), config)
+        assertEquals("Not sent", notSent())
+
+        val newer = chat.copy(revision = 2, body = "See you")
+        shade.apply(Snapshot(null, listOf(newer)), config)
+        shade.replyFailed(intent, "on my way")
+        shade.apply(Snapshot(null, listOf(newer)), config)
+        assertEquals("See you", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+    }
+
+    @Test
     fun aFailedReplyKeepsTheLargeIconTheCacheNoLongerHas() {
         val url = "https://x/ana.png"
         val chat = n("chat", largeIcon = url).copy(reply = true)

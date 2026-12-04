@@ -274,9 +274,12 @@ internal open class Shade(private val context: Context) {
         // A snapshot changed it while the reply was in flight, a newer revision or a quiet update of the same one:
         // forgetting what was posted makes the next snapshot put that back over this older content.
         val memory = store.memory()
-        val unchanged = memory.posted[n.id] == posted
-        if (!unchanged) store.saveMemory(memory.copy(posted = memory.posted - n.id))
-        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text, posted = posted.takeIf { unchanged })
+        // A 0.2.0 intent, still in the shade after the upgrade, has no signature: only a newer revision shows a change.
+        val shownRevision = shown?.extras?.getLong(EXTRA_REVISION, Long.MIN_VALUE) ?: Long.MIN_VALUE
+        val changed = if (posted == null) shownRevision > n.revision else memory.posted[n.id] != posted
+        if (changed) store.saveMemory(memory.copy(posted = memory.posted - n.id))
+        // What this repost shows is what [posted] describes, so a failure from its own intents compares the same way.
+        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text, posted = posted)
     }
 
     fun clear() = synchronized(LOCK) {
