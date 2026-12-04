@@ -178,3 +178,24 @@ Deno.test("a push tries a read that may work again up to 3 more times, while it 
     Date.now = now;
   }
 });
+
+Deno.test("a stop between a push's reads ends them, and nothing is read or kept after it", async () => {
+  const { setTimeout: wait } = globalThis;
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  try {
+    running();
+    let reads = 0;
+    let stopped;
+    globalThis.fetch = () => {
+      // The user signs out while the first read is in flight.
+      if (++reads === 1) stopped = call({ method: "stop", forgetDevice: true });
+      return Promise.resolve(new Response(null, { status: 503 }));
+    };
+    await push();
+    await stopped;
+    check(reads === 1, `no read after the stop, got ${reads}`);
+    check(db.size === 0, `nothing kept after it, got ${[...db.keys()]}`);
+  } finally {
+    globalThis.setTimeout = wait;
+  }
+});
