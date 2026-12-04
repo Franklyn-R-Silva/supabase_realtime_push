@@ -39,8 +39,8 @@ the k6 machine's clock:
 
 ## What you need
 
-- [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) 2.4.0 or later
-  and `psql`. Raise the open files limit in the shell that runs it:
+- [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) 2.4.0 or later,
+  `psql` and bash 5. Raise the open files limit in the shell that runs it:
   `ulimit -n 65536`.
 - The project's SQL: `psql "$DB_URL" -f supabase/realtime_push.sql`.
 - A project you can fill with test users: `seed.sql` writes `auth.users` and

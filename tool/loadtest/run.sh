@@ -33,7 +33,11 @@ esac
 out=$dir/out/$scenario-$DEVICES-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$out"
 
-now() { date +%s%3N; }
+# Epoch ms, in bash: `date +%s%3N` is wrong in some date builds (uutils #15697).
+now() {
+  local us=${EPOCHREALTIME//[!0-9]/}
+  echo $((us / 1000))
+}
 sql() { psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 "$@"; }
 # Devices with a join at or after $1 (ms).
 joined() { awk -F, -v from="$1" '$2 == "join" && $3 >= from && !seen[$1]++ { n++ } END { print n + 0 }' "$out/events.csv"; }
