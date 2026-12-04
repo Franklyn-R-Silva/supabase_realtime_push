@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: a notification closed or clicked while `stop(forgetDevice: true)`
+  runs no longer leaves its dismissal or its tap for the next user of that
+  browser. Before, the next user's entry with the same id stayed hidden, and
+  their `launchTap()` returned the previous user's tap.
 - Android: a `stop()` made while a snapshot read was in flight stays
   `stopped` when that read finds the device gone. Before, the status became
   `rejected`, and an app that registers and starts again on `rejected`

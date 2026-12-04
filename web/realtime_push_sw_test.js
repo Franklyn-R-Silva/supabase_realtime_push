@@ -344,3 +344,48 @@ Deno.test("a click whose dismissal fails still opens the app while the click las
   delete globalThis.clients;
   check(opened, "the app opened before the click ended");
 });
+
+// A close or click the browser hands the worker once stop(forgetDevice: true) has
+// forgotten the pair: the user acted on a notification while stop ran.
+Deno.test("a close or click after stop(forgetDevice: true) leaves nothing for the next user", async () => {
+  running();
+  globalThis.fetch = () => Promise.resolve(Response.json({ notifications: [{ id: "a", revision: 1, title: "A" }] }));
+  await push();
+  const a = shown.get("a");
+  globalThis.clients = { matchAll: () => Promise.resolve([]), openWindow: () => Promise.resolve(null) };
+
+  await call({ method: "stop", forgetDevice: true });
+  await dispatch("notificationclose", { notification: a });
+  await dispatch("notificationclick", { notification: a });
+  delete globalThis.clients;
+
+  // A dismissed "a" at revision 1 would hide the next user's "a" at revision 1.
+  check(!db.has("memory"), `no memory after the forget, got ${JSON.stringify(db.get("memory"))}`);
+  let tap;
+  await dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: (m) => (tap = m) }] });
+  check(tap?.value === null, `the next user's launchTap is null, got ${JSON.stringify(tap)}`);
+});
+
+Deno.test("the window a click opens gets its tap from launchTap, even while a push holds the queue", async () => {
+  const { woken, release } = await pushHeldOnB();
+  let asked;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    // The opened window's own launchTap(), at the earliest it can come.
+    openWindow: () => {
+      asked = new Promise((resolve) =>
+        dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: resolve }] })
+      );
+      return Promise.resolve(null);
+    },
+  };
+
+  const clicked = dispatch("notificationclick", { notification: shown.get("a") });
+  await until(() => asked);
+  release();
+  await Promise.all([woken, clicked]);
+  delete globalThis.clients;
+
+  const tap = await asked;
+  check(tap?.value?.id === "a", `the opened window gets A's tap, got ${JSON.stringify(tap)}`);
+});
