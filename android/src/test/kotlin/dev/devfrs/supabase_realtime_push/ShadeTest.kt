@@ -744,6 +744,54 @@ internal class ShadeTest {
         )
     }
 
+    private val urgent = config.copy(
+        channels = mapOf("alarms" to "Alarms", "chat" to "Chat"),
+        channelImportance = mapOf("alarms" to NotificationManager.IMPORTANCE_MAX),
+    )
+
+    /** As an app's manifest that asks for USE_FULL_SCREEN_INTENT: this test app's does not. */
+    private fun declareFullScreen() {
+        val info = shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName)
+        info.requestedPermissions = arrayOf(*info.requestedPermissions.orEmpty(), android.Manifest.permission.USE_FULL_SCREEN_INTENT)
+    }
+
+    @Test
+    @Suppress("DEPRECATION") // Notification.priority: what Android 7, which has no channels, goes by.
+    fun anUrgentChannelPostsAlarmsAndAsksToBypassDoNotDisturb() {
+        launcher()
+        Shade(context).apply(Snapshot(null, listOf(n("a", channel = "alarms"), n("b", channel = "chat"))), urgent)
+
+        val alarms = manager.getNotificationChannel(Shade.channelId("alarms"))
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, alarms.importance)
+        assertTrue(alarms.canBypassDnd())
+        assertFalse(manager.getNotificationChannel(Shade.channelId("chat")).canBypassDnd())
+        val a = shown().getValue("a")
+        assertEquals(Notification.CATEGORY_ALARM, a.category)
+        assertEquals(Notification.PRIORITY_MAX, a.priority)
+        assertNull(shown().getValue("b").category)
+        // Without USE_FULL_SCREEN_INTENT in the app's manifest.
+        assertNull(a.fullScreenIntent)
+    }
+
+    @Test
+    fun anUrgentNotificationThatAlertsOpensTheAppFullScreenWhenTheAppDeclaresIt() {
+        launcher()
+        declareFullScreen()
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(n("a", channel = "alarms"), n("b", channel = "chat"))), urgent)
+
+        // The app as a plain open, not a tap: that would dismiss the notification and stop its sound.
+        val full = shadowOf(shown().getValue("a").fullScreenIntent).savedIntent
+        assertEquals(context.packageManager.getLaunchIntentForPackage(context.packageName)!!.component, full.component)
+        assertNull(full.action)
+        assertNull(shown().getValue("b").fullScreenIntent)
+
+        // A quiet update, same revision, does not take over the screen again.
+        shade.apply(Snapshot(null, listOf(n("a", channel = "alarms").copy(body = "changed"))), urgent)
+        assertEquals("changed", shown().getValue("a").extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertNull(shown().getValue("a").fullScreenIntent)
+    }
+
     @Test
     fun aChannelGetsItsOwnSoundAndVibration() {
         val tasks = config.copy(

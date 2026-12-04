@@ -126,6 +126,15 @@ void main() {
       await SupabaseRealtimePush.openNotificationSettings();
       expect(push.calls.single.method, 'openNotificationSettings');
     },
+    'canUseFullScreenIntent': () async {
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), false);
+      push.canUseFullScreenIntent = true;
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), true);
+    },
+    'openFullScreenIntentSettings': () async {
+      await SupabaseRealtimePush.openFullScreenIntentSettings();
+      expect(push.calls.single.method, 'openFullScreenIntentSettings');
+    },
     'launchTap': () async {
       push.launchTap = const PushTap(id: 'chat:42', data: {'route': '/c/42'});
       final tap = await SupabaseRealtimePush.launchTap();

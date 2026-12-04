@@ -2,6 +2,13 @@
 
 ## 0.3.0 - Unreleased
 
+- Android: `PushImportance.urgent`, for an urgent dispatch or an on-call
+  alert. Its channel pops up and rings like a `high` one, and its
+  notifications are posted as alarms, which Do Not Disturb lets through by
+  default. When the app declares `USE_FULL_SCREEN_INTENT`, they also open the
+  app on a locked phone; `canUseFullScreenIntent()` and
+  `openFullScreenIntentSettings()` check and ask for it on Android 14+.
+  README "Urgent notifications" says what each Android version allows.
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call

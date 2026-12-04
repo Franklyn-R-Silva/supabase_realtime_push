@@ -1,5 +1,6 @@
 package dev.devfrs.supabase_realtime_push
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -164,7 +165,11 @@ internal open class Shade(private val context: Context) {
             NotificationChannel(id, name, importance).apply { enableVibration(true) }
         manager.createNotificationChannel(messages(MESSAGES_CHANNEL, config?.channelName ?: context.getString(R.string.supabase_realtime_push_channel)))
         config?.channels?.forEach { (id, name) ->
-            val channel = messages(channelId(id), name, config.channelImportance[id] ?: NotificationManager.IMPORTANCE_HIGH)
+            val importance = config.channelImportance[id] ?: NotificationManager.IMPORTANCE_HIGH
+            // Urgent, MAX here, is a HIGH channel: Android uses nothing above it.
+            val channel = messages(channelId(id), name, importance.coerceAtMost(NotificationManager.IMPORTANCE_HIGH))
+            // Android keeps it only for an app with Do Not Disturb access (README "Urgent notifications").
+            if (importance == NotificationManager.IMPORTANCE_MAX) channel.setBypassDnd(true)
             sound(id, config)?.let { channel.setSound(it, Notification.AUDIO_ATTRIBUTES_DEFAULT) }
             vibration(id, config)?.let(channel::setVibrationPattern)
             manager.createNotificationChannel(channel)
@@ -434,6 +439,7 @@ internal open class Shade(private val context: Context) {
                 when (importance) {
                     NotificationManager.IMPORTANCE_LOW -> NotificationCompat.PRIORITY_LOW
                     NotificationManager.IMPORTANCE_DEFAULT -> NotificationCompat.PRIORITY_DEFAULT
+                    NotificationManager.IMPORTANCE_MAX -> NotificationCompat.PRIORITY_MAX
                     else -> NotificationCompat.PRIORITY_HIGH
                 },
             )
@@ -472,6 +478,12 @@ internal open class Shade(private val context: Context) {
                 }
             }
             builder.setDefaults(defaults)
+        }
+        if (importance == NotificationManager.IMPORTANCE_MAX) {
+            // Do Not Disturb lets alarms through by default, unlike a channel's bypass, which needs its access.
+            builder.setCategory(NotificationCompat.CATEGORY_ALARM)
+            // Not a tap, which would dismiss it and stop its sound; nor on a quiet update. The app opts in, as Google Play reviews it.
+            if (post.alert && context.declares(Manifest.permission.USE_FULL_SCREEN_INTENT)) builder.setFullScreenIntent(openApp(null), true)
         }
         // In place of the style above, with the same title, actions and the rest.
         n.sender?.let { conversation(n, it, icon, n.time ?: `when`, builder) }
