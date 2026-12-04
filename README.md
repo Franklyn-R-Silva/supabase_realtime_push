@@ -1270,8 +1270,9 @@ testWidgets('shows the unread count', (tester) async {
   `setFocus` and the rest, each with the arguments the package sends to
   Android, by name ([doc/contract.md](doc/contract.md) §6).
 - Set what the calls return: `device`, `status`, `lastError`,
-  `notificationsEnabled`, `ignoringBatteryOptimizations`, `launchTap`,
-  `lastSnapshot`. `start` and `stop` change `status` as on a phone.
+  `notificationsEnabled`, `ignoringBatteryOptimizations`,
+  `autostartSettings`, `launchTap`, `lastSnapshot`. `start` and `stop` change
+  `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
   `taps` becomes the next `launchTap`. Sent before the app's first call to the
@@ -1338,6 +1339,31 @@ fleets installing an APK, are not bound by that policy. Apps targeting Android
 14+ on Play also declare the `remoteMessaging` foreground service type in the
 Play Console.
 
+### Then the phone maker's autostart switch
+
+Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo add their own
+switch, usually "Autostart" or "App launch", and kill apps without it, or never
+restart them, exempt or not ([dontkillmyapp.com](https://dontkillmyapp.com)).
+After the exemption, offer a button that opens it:
+
+```dart
+if (!await SupabaseRealtimePush.openAutostartSettings()) {
+  // Not one of the phones the package knows: hide the button.
+}
+```
+
+- It tries a short list of the makers' screens and returns `false` when none
+  opens, without opening anything else. Open the app's info page yourself if
+  you want a fallback.
+- These phones offer no way to read the switch: the app cannot tell whether
+  the user turned it on.
+- The screens are undocumented, and any system update can break the list:
+  `AUTOSTART_SETTINGS` in the plugin's
+  [Kotlin](android/src/main/kotlin/dev/devfrs/supabase_realtime_push/SupabaseRealtimePushPlugin.kt),
+  each entry with its source. If it opens nothing on a phone that has the
+  switch, an [issue](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues)
+  naming the phone and its system version helps.
+
 ### Without the exemption
 
 - **The default** keeps the connection with the "connected" notification. The
@@ -1359,9 +1385,6 @@ Play Console.
 `smallIcon` is looked up by name. If your release build shrinks resources,
 keep that drawable (`tools:keep="@drawable/<name>"` in `res/raw/keep.xml`), or
 the status bar falls back to the app icon.
-
-Some manufacturers kill background apps more aggressively than Android does.
-If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyapp.com).
 
 ## Device health
 

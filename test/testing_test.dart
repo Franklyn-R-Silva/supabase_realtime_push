@@ -108,6 +108,11 @@ void main() {
       await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
       expect(push.calls.single.method, 'requestIgnoreBatteryOptimizations');
     },
+    'openAutostartSettings': () async {
+      expect(await SupabaseRealtimePush.openAutostartSettings(), false);
+      push.autostartSettings = true;
+      expect(await SupabaseRealtimePush.openAutostartSettings(), true);
+    },
     'openConnectedNotificationSettings': () async {
       await SupabaseRealtimePush.openConnectedNotificationSettings();
       expect(push.calls.single.method, 'openConnectedNotificationSettings');
