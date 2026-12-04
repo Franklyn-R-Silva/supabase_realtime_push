@@ -176,9 +176,9 @@ echo "offset=$(( (d - (a + b) / 2) / 1000000 ))ms error=$(( (b - a) / 2000000 ))
 
 For each commit, the total is the time of the first `shade: 1 posted` line
 after it, minus the offset, minus the commit's time; leg 1 is the total minus
-the `timing` line's two legs. No `timing` line means no signal brought it: the
-watch read the snapshot (screen off, socket closed), and only the total
-counts. `clock_timestamp()` reads the database's clock: the computer's own
+the two legs of the `timing` line right after that `shade:` line. No `timing`
+line there means no signal's read posted it: a join, the watch or a retry
+after a failed read did, and only the total counts. `clock_timestamp()` reads the database's clock: the computer's own
 with a local stack; a hosted project adds both machines' NTP error.
 
 Run each row on one real phone and on the emulator, labelled apart: emulator
