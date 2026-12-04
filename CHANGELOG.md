@@ -9,6 +9,19 @@
   engine without UI that starts with the first such snapshot and stays while
   the process lives, and each run keeps the phone awake for 20 seconds at
   most. Without a handler nothing changes. Ignored on the web.
+- Android: `PushImportance.urgent`, for an urgent dispatch or an on-call
+  alert. Its channel pops up and rings like a `high` one, and its
+  notifications are posted as alarms, which Do Not Disturb lets through by
+  default. When the app declares `USE_FULL_SCREEN_INTENT`, they also open the
+  app on a locked phone; `canUseFullScreenIntent()` and
+  `openFullScreenIntentSettings()` check and ask for it on Android 14+.
+  README "Urgent notifications" says what each Android version allows. A
+  `switch` over `PushImportance` needs the new case.
+- Android: `openAutostartSettings()` opens the phone maker's own autostart
+  switch, which Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo
+  add on top of the battery exemption, from a short list of known screens. It
+  returns `false` when none opens, so the app can hide its button (README
+  "Battery"). The switch's state cannot be read.
 - Web: `actions` buttons and "Mark as read" work from the notification, as
   on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
   Safari), as many as `Notification.maxActions` allows. A button whose call

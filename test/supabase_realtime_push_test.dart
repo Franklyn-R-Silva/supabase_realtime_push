@@ -206,6 +206,10 @@ void main() {
           'chat': 'Chat',
           'news': const PushChannel('News', importance: PushImportance.medium),
           'offers': const PushChannel('Offers', importance: PushImportance.low),
+          'alarms': const PushChannel(
+            'Alarms',
+            importance: PushImportance.urgent,
+          ),
         },
       );
 
@@ -214,10 +218,12 @@ void main() {
         'chat': 'Chat',
         'news': 'News',
         'offers': 'Offers',
+        'alarms': 'Alarms',
       });
       expect(arguments['channelImportance'], {
         'news': 'medium',
         'offers': 'low',
+        'alarms': 'urgent',
       });
     });
 
@@ -522,13 +528,22 @@ void main() {
         await SupabaseRealtimePush.isIgnoringBatteryOptimizations(),
         isFalse,
       );
+      expect(await SupabaseRealtimePush.openAutostartSettings(), isFalse);
       expect(
         await SupabaseRealtimePush.requestNotificationPermission(),
         isFalse,
       );
       expect(await SupabaseRealtimePush.areNotificationsEnabled(), isFalse);
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), isFalse);
     },
   );
+
+  test('openAutostartSettings says whether a maker screen opened', () async {
+    reply = (_) => true;
+
+    expect(await SupabaseRealtimePush.openAutostartSettings(), isTrue);
+    expect(calls.single.method, 'openAutostartSettings');
+  });
 
   test('notification settings: the check and the page', () async {
     reply = (_) => true;
@@ -539,6 +554,18 @@ void main() {
     expect(calls.map((c) => c.method), [
       'areNotificationsEnabled',
       'openNotificationSettings',
+    ]);
+  });
+
+  test('full screen: the check and the page', () async {
+    reply = (_) => true;
+
+    expect(await SupabaseRealtimePush.canUseFullScreenIntent(), isTrue);
+    await SupabaseRealtimePush.openFullScreenIntentSettings();
+
+    expect(calls.map((c) => c.method), [
+      'canUseFullScreenIntent',
+      'openFullScreenIntentSettings',
     ]);
   });
 
@@ -727,11 +754,14 @@ void main() {
       isFalse,
     );
     await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
+    expect(await SupabaseRealtimePush.openAutostartSettings(), isFalse);
     await SupabaseRealtimePush.openConnectedNotificationSettings();
     await SupabaseRealtimePush.openNotificationSettings();
     await SupabaseRealtimePush.setFocus('chat:42');
     expect(await SupabaseRealtimePush.requestNotificationPermission(), isFalse);
     expect(await SupabaseRealtimePush.areNotificationsEnabled(), isFalse);
+    expect(await SupabaseRealtimePush.canUseFullScreenIntent(), isFalse);
+    await SupabaseRealtimePush.openFullScreenIntentSettings();
     expect(await SupabaseRealtimePush.launchTap(), isNull);
     expect(await SupabaseRealtimePush.lastSnapshot(), isNull);
     await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);

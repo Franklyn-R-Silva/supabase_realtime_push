@@ -111,6 +111,11 @@ void main() {
       await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
       expect(push.calls.single.method, 'requestIgnoreBatteryOptimizations');
     },
+    'openAutostartSettings': () async {
+      expect(await SupabaseRealtimePush.openAutostartSettings(), false);
+      push.autostartSettings = true;
+      expect(await SupabaseRealtimePush.openAutostartSettings(), true);
+    },
     'openConnectedNotificationSettings': () async {
       await SupabaseRealtimePush.openConnectedNotificationSettings();
       expect(push.calls.single.method, 'openConnectedNotificationSettings');
@@ -128,6 +133,15 @@ void main() {
     'openNotificationSettings': () async {
       await SupabaseRealtimePush.openNotificationSettings();
       expect(push.calls.single.method, 'openNotificationSettings');
+    },
+    'canUseFullScreenIntent': () async {
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), false);
+      push.canUseFullScreenIntent = true;
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), true);
+    },
+    'openFullScreenIntentSettings': () async {
+      await SupabaseRealtimePush.openFullScreenIntentSettings();
+      expect(push.calls.single.method, 'openFullScreenIntentSettings');
     },
     'launchTap': () async {
       push.launchTap = const PushTap(id: 'chat:42', data: {'route': '/c/42'});

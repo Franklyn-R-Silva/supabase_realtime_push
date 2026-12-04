@@ -16,6 +16,12 @@ Use it for company phones without Google, fleets that install an APK outside the
 3. After sign-in, with the app on screen (Android 12+ refuses to start the service from the background): `device()`, the `realtime_push_register` rpc, then `start()`.
 
 ```dart
+// The same two values main() gives
+// Supabase.initialize(url: supabaseUrl, publishableKey: publishableKey),
+// so the service never gets a key from another project.
+const supabaseUrl = 'https://<ref>.supabase.co';
+const publishableKey = '<publishable or anon key>';
+
 final supabase = Supabase.instance.client;
 
 await SupabaseRealtimePush.requestNotificationPermission();
@@ -26,8 +32,8 @@ if (!await SupabaseRealtimePush.isIgnoringBatteryOptimizations()) {
 final device = await SupabaseRealtimePush.device();
 await supabase.rpc('realtime_push_register', params: device.registerParams);
 await SupabaseRealtimePush.start(
-  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
-  publishableKey: '<publishable or anon key>',
+  supabaseUrl: Uri.parse(supabaseUrl),
+  publishableKey: publishableKey,
   channelName: 'Messages',
 );
 ```
@@ -36,13 +42,14 @@ await SupabaseRealtimePush.start(
 5. Taps arrive on `launchTap()` (app was closed) and the `taps` stream, with the snapshot entry's `id` and `data`.
 6. On sign-out: the `realtime_push_unregister` rpc, then `stop(forgetDevice: true)`.
 
-Without the battery exemption Android shows a low-priority "connected" notification; `start(foregroundService: false)` hides it at the cost of slower delivery with the app closed. To build notifications from your own tables instead of the ready-made inbox, replace `realtime_push_snapshot_for(p_user)` and call `realtime_push_signal` from your triggers. Also available: reply, mark as read and action buttons (approve, decline) that call your SQL function from the notification, extra channels, `largeIcon` and `image` pictures, `lockScreen` to hide or redact a notification on the lock screen, `progress` and `ongoing` for a live status such as an order on its way, and `setFocus(id)` for the screen the user is looking at.
+Without the battery exemption Android shows a low-priority "connected" notification; `start(foregroundService: false)` hides it at the cost of slower delivery with the app closed. To build notifications from your own tables instead of the ready-made inbox, replace `realtime_push_snapshot_for(p_user)` and call `realtime_push_signal` from your triggers. Also available: reply, mark as read and action buttons (approve, decline) that call your SQL function from the notification, extra channels, urgent ones that get through Do Not Disturb as alarms and can open full screen, `largeIcon` and `image` pictures, `lockScreen` to hide or redact a notification on the lock screen, `progress` and `ongoing` for a live status such as an order on its way, and `setFocus(id)` for the screen the user is looking at.
 
 ## Docs
 
 - [README](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/README.md): Setup from the database to the first notification, your own data, reply, channels, battery modes, security, limits, troubleshooting
 - [Contract](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/contract.md): How the Dart API, the Android service and the database talk: device credentials, Realtime, the snapshot shape, reconciling the shade
 - [Comparison](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/comparison.md): How it differs from FCM, UnifiedPush (ntfy, NextPush), Pushy and OneSignal, and when not to use it
+- [With FCM](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/doc/with-fcm.md): FCM on phones with Google Play services and this package on the rest, from one inbox, without sending twice
 - [SQL](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/supabase/realtime_push.sql): The script to run: device registration, snapshot, signal, inbox, reply
 - [Example](https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/main/example/lib/main.dart): An app that signs in, registers the device and starts the service
 
