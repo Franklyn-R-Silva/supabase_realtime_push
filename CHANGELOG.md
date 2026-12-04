@@ -7,6 +7,11 @@
   notification arrives in a second or two instead of at the next periodic
   check. For phones that sit in a cradle between shifts. Needs
   `foregroundService` (the default); off by default.
+- Web: `snapshots`, `lastSnapshot()`, `lastError()` and `setFocus()` work as
+  on Android. Every open tab gets each snapshot the service worker applies,
+  `lastError()` says why the last read or subscription failed until a read
+  works, and `setFocus` keeps that notification out while the tab that set
+  it is focused. Before, they answered as off Android.
 - A live status (`ongoing` with `progress`) asks to be an Android Live Update,
   at the top of the lock screen and as a status bar chip, on Android 16 QPR2
   (API 36.1) and later, when the app declares

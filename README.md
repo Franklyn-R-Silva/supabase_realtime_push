@@ -357,13 +357,15 @@ supabase.auth.onAuthStateChange.listen((state) {
 
 The listener runs only while the app runs; the database stops a lost phone
 without it. `realtime_push_register` stores the session the app was signed in
-with, and when Supabase Auth deletes that session (a sign-out with scope
-`global` or `others` from another device, a password change, a revoked
-session), the device is deleted and signalled: the phone clears its
-notifications and stops with `rejected`. A session that only times out
-(time-box or inactivity) is deleted by Supabase Auth about a day later. A
-device registered before this version of `realtime_push.sql` has no session
-until it registers again.
+with, and when Supabase Auth deletes that session (the app's own
+`signOut()`, a sign-out with scope `global` or `others` from another device, a
+password change, a revoked session), the device is deleted and signalled: the
+phone clears its notifications and stops with `rejected`. So a sign-out made
+online removes the device even when `realtime_push_unregister` failed or ran
+too late; that call is for a device registered before this version of
+`realtime_push.sql`, which has no session until it registers again. A session
+that only times out (time-box or inactivity) is deleted by Supabase Auth about
+a day later.
 
 ### 5. Send a notification
 
@@ -709,9 +711,16 @@ an installed web app shows one: Chrome and Edge on Windows, macOS and
 ChromeOS (not Linux), and Safari for a web app added to the home screen (iOS
 16.4+) or the Dock (macOS 14+). This version has no
 Reply, buttons or "Mark as read" on the web, nor `group`, `lockScreen`,
-`progress`, `ongoing`, channels or the "+N more" summary. `lastSnapshot`,
-`snapshots`, `lastError`, `setFocus` and the battery and settings calls answer
-as off Android (`null`, nothing, `false`).
+`progress`, `ongoing`, channels or the "+N more" summary. The battery and
+settings calls answer as off Android (`false`, nothing).
+
+`snapshots` and `lastSnapshot()` get each snapshot the worker applies while a
+tab of the app is open ([In the app](#in-the-app)). `lastError()` says why the
+last read or `start`'s subscription failed, until a read works:
+`snapshot failed: HTTP 404 (PGRST202)`, `snapshot failed: TypeError`
+(offline) or `subscribe failed: HTTP 400`, say. `stop(forgetDevice: true)`
+deletes it. `setFocus` keeps that notification out while the tab that set it
+is focused ([The screen the user is looking at](#the-screen-the-user-is-looking-at)).
 
 Limits on the web:
 
@@ -1188,6 +1197,9 @@ await SupabaseRealtimePush.setFocus(null);
   the snapshot still lists that notification (the user left without reading),
   it comes back with the next snapshot, without ringing for what they saw.
 - The focus lives in memory: it is gone when the process dies.
+- On the web it counts while the tab that set it is focused, and the last
+  call from any tab wins. The worker keeps it in IndexedDB, since the browser
+  stops it between pushes; `stop(forgetDevice: true)` deletes it.
 
 ## In the app
 
@@ -1208,11 +1220,13 @@ if (last != null) setState(() => unread = last.badge);
   its `notifications` (`id`, `revision`, `title`, `body`, `data`), only what
   the snapshot lists (the inbox's newest 20). It says "something changed, here
   is the count"; an inbox screen still reads its own table.
-- Snapshots arrive while the app's Flutter engine runs. One that fails to load
+- Snapshots arrive while the app's Flutter engine runs; on the web, to every
+  open tab of the app, on each push and at `start`. One that fails to load
   sends nothing.
 - The last one lives in memory, never on disk. `lastSnapshot()` is `null`
   after `stop()`, after the database rejects the device, and in a new process
-  until the first snapshot.
+  until the first snapshot. On the web, a `stop()` in any tab clears it in
+  all of them, and a new tab has none until the next push.
 
 ## In your tests
 
@@ -1505,6 +1519,7 @@ there is one; never the error's message.
 | `the server does not know this device` | The device is not registered (status `rejected`): register it and `start` again |
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
 | `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
+| `snapshot failed: TypeError` or `TimeoutError` | Web: the browser could not reach Supabase, or the read took over 10 s |
 | `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
 | Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 

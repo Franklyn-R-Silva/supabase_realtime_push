@@ -41,6 +41,15 @@ globalThis.registration = {
   pushManager: { getSubscription: () => Promise.resolve(null) },
 };
 
+// The app's windows, as clients.matchAll() returns them; each keeps what the worker posts it.
+const windows = [];
+globalThis.clients = { matchAll: () => Promise.resolve(windows) };
+function tab(id) {
+  const posted = [];
+  windows.push({ id, focused: true, posted, postMessage: (message) => posted.push(message) });
+  return windows.at(-1);
+}
+
 await import("./realtime_push_sw.js");
 
 // Dispatches a worker event and resolves once what it handed to waitUntil settles.
@@ -58,6 +67,7 @@ const until = async (condition) => {
 function running() {
   db.clear();
   shown.clear();
+  windows.length = 0;
   db.set("state", {
     topic: "t",
     secret: "s",
@@ -202,6 +212,8 @@ Deno.test("a push tries a read that may work again up to 3 more times, while it 
       globalThis.fetch = failing(answer);
       await push();
       check(reads === expected, `${answer}: ${expected} reads, got ${reads}`);
+      const reason = answer === "offline" ? "snapshot failed: TypeError" : `snapshot failed: HTTP ${answer}`;
+      check(db.get("lastError")?.reason === reason, `${answer}: ${JSON.stringify(db.get("lastError"))}`);
     }
 
     running();
@@ -311,10 +323,7 @@ Deno.test("a close while a push is still showing others stays dismissed", async 
 Deno.test("a click while a push is still showing others opens the app at once and stays dismissed", async () => {
   const { woken, release } = await pushHeldOnB();
   let opened = false;
-  globalThis.clients = {
-    matchAll: () => Promise.resolve([]),
-    openWindow: () => Promise.resolve(void (opened = true)),
-  };
+  clients.openWindow = () => Promise.resolve(void (opened = true));
 
   const a = shown.get("a");
   const clicked = dispatch("notificationclick", { notification: a });
@@ -323,7 +332,7 @@ Deno.test("a click while a push is still showing others opens the app at once an
   check(opened, "the app opens without waiting for the push");
   release();
   await Promise.all([woken, clicked]);
-  delete globalThis.clients;
+  delete clients.openWindow;
 
   check(db.get("memory").dismissed.a === 1, `A's click is remembered, got ${JSON.stringify(db.get("memory"))}`);
   await push();
@@ -334,14 +343,11 @@ Deno.test("a click whose dismissal fails still opens the app while the click las
   running();
   db.set("memory", {}); // No dismissed map: the dismissal throws.
   let opened = false;
-  globalThis.clients = {
-    matchAll: () => Promise.resolve([]),
-    openWindow: () => Promise.resolve(void (opened = true)),
-  };
+  clients.openWindow = () => Promise.resolve(void (opened = true));
 
   // Chrome lets a click open a window only until what it handed to waitUntil settles.
   await dispatch("notificationclick", { notification: { data: { id: "a", revision: 1, data: {} }, close() {} } });
-  delete globalThis.clients;
+  delete clients.openWindow;
   check(opened, "the app opened before the click ended");
 });
 
@@ -352,12 +358,12 @@ Deno.test("a close or click after stop(forgetDevice: true) leaves nothing for th
   globalThis.fetch = () => Promise.resolve(Response.json({ notifications: [{ id: "a", revision: 1, title: "A" }] }));
   await push();
   const a = shown.get("a");
-  globalThis.clients = { matchAll: () => Promise.resolve([]), openWindow: () => Promise.resolve(null) };
+  clients.openWindow = () => Promise.resolve(null);
 
   await call({ method: "stop", forgetDevice: true });
   await dispatch("notificationclose", { notification: a });
   await dispatch("notificationclick", { notification: a });
-  delete globalThis.clients;
+  delete clients.openWindow;
 
   // A dismissed "a" at revision 1 would hide the next user's "a" at revision 1.
   check(!db.has("memory"), `no memory after the forget, got ${JSON.stringify(db.get("memory"))}`);
@@ -369,23 +375,114 @@ Deno.test("a close or click after stop(forgetDevice: true) leaves nothing for th
 Deno.test("the window a click opens gets its tap from launchTap, even while a push holds the queue", async () => {
   const { woken, release } = await pushHeldOnB();
   let asked;
-  globalThis.clients = {
-    matchAll: () => Promise.resolve([]),
-    // The opened window's own launchTap(), at the earliest it can come.
-    openWindow: () => {
-      asked = new Promise((resolve) =>
-        dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: resolve }] })
-      );
-      return Promise.resolve(null);
-    },
+  // The opened window's own launchTap(), at the earliest it can come.
+  clients.openWindow = () => {
+    asked = new Promise((resolve) =>
+      dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: resolve }] })
+    );
+    return Promise.resolve(null);
   };
 
   const clicked = dispatch("notificationclick", { notification: shown.get("a") });
   await until(() => asked);
   release();
   await Promise.all([woken, clicked]);
-  delete globalThis.clients;
+  delete clients.openWindow;
 
   const tap = await asked;
   check(tap?.value?.id === "a", `the opened window gets A's tap, got ${JSON.stringify(tap)}`);
+});
+
+// A page's call, and what the worker answers it.
+async function ask(message, source) {
+  let reply;
+  await dispatch("message", { data: message, source, ports: [{ postMessage: (m) => (reply = m) }] });
+  return reply;
+}
+
+Deno.test("every window gets the snapshot applied, and null once a stop or a rejected device clears it", async () => {
+  running();
+  const tabs = [tab("a"), tab("b")];
+  globalThis.fetch = () =>
+    Promise.resolve(Response.json({
+      badge: 2,
+      notifications: [{ id: "x", revision: 1, title: "X", data: { chat: 7 } }, { id: "y", title: "no revision" }],
+    }));
+  await push();
+  const applied = { badge: 2, notifications: [{ id: "x", revision: 1, title: "X", body: null, data: '{"chat":7}' }] };
+  for (const { posted } of tabs) {
+    check(JSON.stringify(posted) === JSON.stringify([{ supabaseRealtimePushSnapshot: applied }]), JSON.stringify(posted));
+  }
+
+  await call({ method: "stop" });
+  for (const { posted } of tabs) check(posted.at(-1)?.supabaseRealtimePushSnapshot === null, `stop: ${JSON.stringify(posted)}`);
+
+  running();
+  const { posted } = tab("c");
+  globalThis.fetch = () => Promise.resolve(Response.json(null));
+  await push();
+  check(JSON.stringify(posted) === '[{"supabaseRealtimePushSnapshot":null}]', `rejected: ${JSON.stringify(posted)}`);
+});
+
+Deno.test("lastError keeps the last failure, worded as on Android, until a read works", async () => {
+  running();
+  globalThis.fetch = () => Promise.resolve(Response.json({ code: "PGRST202", message: "not found" }, { status: 404 }));
+  await push();
+  const { value } = await ask({ method: "lastError" });
+  check(value?.reason === "snapshot failed: HTTP 404 (PGRST202)" && typeof value.at === "number", JSON.stringify(value));
+
+  // Kept across stop and start.
+  await call({ method: "stop" });
+  check((await ask({ method: "lastError" })).value?.reason === value.reason, "kept after stop");
+  db.set("state", { ...db.get("state"), status: "running" });
+  globalThis.fetch = () => Promise.resolve(Response.json({ notifications: [] }));
+  await push();
+  check((await ask({ method: "lastError" })).value === null, "null after a read that works");
+
+  // A subscription the database refused at start, which also fails the call.
+  registration.pushManager.subscribe = () => Promise.resolve({ toJSON: () => ({}) });
+  globalThis.fetch = () => Promise.resolve(new Response(null, { status: 400 }));
+  const started = await ask({
+    method: "start",
+    notifications: true,
+    supabaseUrl: "https://ref.supabase.co",
+    publishableKey: "k",
+    snapshotFunction: "f",
+    webPushPublicKey: "BA",
+  });
+  delete registration.pushManager.subscribe;
+  check(started.error === "subscribe failed: HTTP 400", JSON.stringify(started));
+  check((await ask({ method: "lastError" })).value?.reason === started.error, "kept for lastError");
+});
+
+Deno.test("setFocus keeps that entry out while the tab that set it is focused, and it comes back quietly", async () => {
+  running();
+  const me = tab("me");
+  const snapshot = (revision) => () => Promise.resolve(Response.json({ notifications: [{ id: "chat", revision, title: "Hi" }] }));
+  const focus = (id) => ask({ method: "setFocus", id }, me);
+  globalThis.fetch = snapshot(1);
+  await push();
+  await focus("chat");
+  check(!shown.has("chat"), "closed at once");
+
+  globalThis.fetch = snapshot(2);
+  await push();
+  check(!shown.has("chat"), "a new revision stays out");
+
+  // The user went to another tab or app.
+  me.focused = false;
+  await push();
+  check(shown.get("chat")?.silent === true, "back without ringing for what was seen");
+
+  me.focused = true;
+  await focus(null);
+  globalThis.fetch = snapshot(3);
+  await push();
+  check(shown.get("chat")?.silent === false, "rings for a new revision once cleared");
+
+  // stop(forgetDevice: true) deletes it, and a call after it keeps nothing.
+  await focus("chat");
+  await call({ method: "stop", forgetDevice: true });
+  await focus("chat");
+  check(db.size === 0, `nothing kept after the forget, got ${[...db.keys()]}`);
 });
