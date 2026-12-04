@@ -184,6 +184,8 @@ class SupabaseRealtimePushPlugin :
             channelVibration = call.argument<Map<String, List<Number>>>("channelVibration").orEmpty()
                 .mapValues { (_, pattern) -> pattern.map { it.toLong() } },
             foregroundService = call.argument<Boolean>("foregroundService") != false,
+            // An opaque ARGB is past Int.MAX_VALUE, so Dart sends a Long: its low 32 bits are the color.
+            color = call.argument<Number>("color")?.toInt(),
         )
         // Without the key in the message: it would reach Dart's logs.
         if (isSecretKey(config.publishableKey)) return bad("publishableKey is a secret or service_role key, which bypasses RLS")

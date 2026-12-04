@@ -38,7 +38,8 @@
 --     signal the phones at that time, with pg_cron:
 --       select cron.schedule('realtime-push-due', '* * * * *',
 --                            'select public.realtime_push_signal_due()');
---     Without it they show at the phone's next periodic check.
+--     Without it they show at the phone's next periodic check, and in a
+--     browser at its next push.
 --   - The app clears it when the user has seen it:
 --       select realtime_push_mark_read('chat:42');
 --     or every unread one at once: select realtime_push_mark_all_read();
@@ -1037,25 +1038,46 @@ create trigger realtime_push_notifications_deleted
   referencing old table as changed
   for each statement execute function public.realtime_push_notifications_changed();
 
--- Signals the users with rows that became due in the last minute: run it
--- every minute (pg_cron, see the top of this file). A row that falls between
--- two runs shows at the phone's next periodic check; one signalled twice
--- costs one more snapshot read. Every user due in that minute is signalled
--- at one commit: spread a fleet's send_at over several minutes (README
--- "Limits"). A row for one device signals that device only.
+-- Where realtime_push_signal_due stopped: the next run starts there, so a row
+-- that falls due between two runs more than a minute apart (a late or skipped
+-- run) is still signalled. A browser has no periodic check to catch it.
+create table if not exists public.realtime_push_due (
+  id              boolean primary key default true check (id),
+  signalled_until timestamptz not null
+);
+
+-- No policies on purpose: only the function below reads and writes it.
+alter table public.realtime_push_due enable row level security;
+revoke all on table public.realtime_push_due from public, anon, authenticated;
+
+-- Signals the users with rows that became due since the last run, or in the
+-- last minute on the first one: run it every minute (pg_cron, see the top of
+-- this file). Every user due since then is signalled at one commit: spread a
+-- fleet's send_at over several minutes (README "Limits"). A row for one
+-- device signals that device only.
 create or replace function public.realtime_push_signal_due()
 returns void
-language sql
+language plpgsql
 volatile
 security definer
 set search_path = ''
 as $$
-  select public.realtime_push_signal(array_agg(distinct n.user_id) filter (where n.device is null),
-                                     array_agg(distinct n.device) filter (where n.device is not null))
-    from public.realtime_push_notifications n
-   where n.send_at > now() - interval '1 minute'
-     and n.send_at <= now()
-     and n.read_at is null;
+declare
+  v_from timestamptz;
+begin
+  -- Locked: a run that overlaps another waits for it, then starts where it stopped.
+  select signalled_until into v_from from public.realtime_push_due for update;
+  perform public.realtime_push_signal(array_agg(distinct n.user_id) filter (where n.device is null),
+                                      array_agg(distinct n.device) filter (where n.device is not null))
+     from public.realtime_push_notifications n
+    where n.send_at > coalesce(v_from, now() - interval '1 minute')
+      and n.send_at <= now()
+      and n.read_at is null;
+  -- greatest: a run that started before the one it waited for must not move it back, nor
+  -- one of two first runs, which find no row to lock.
+  insert into public.realtime_push_due as d (signalled_until) values (greatest(v_from, now()))
+    on conflict (id) do update set signalled_until = greatest(d.signalled_until, excluded.signalled_until);
+end;
 $$;
 
 -- A deleted device (unregistered, its session ended, its user deleted, your

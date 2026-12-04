@@ -8,6 +8,28 @@
   it. A rejected device also forgets that memory now, as `stop` does. After
   the update, the first snapshot reposts each shown notification once,
   quietly.
+- Web: the browser reports `notifications`, `locale` and `timeZone` to
+  device health, at `start` (also when the permission is refused there, so
+  `notifications off` shows) and after a push, when one of them changed.
+  Run the script again to get it: the 0.2.0 script refuses `timeZone`.
+- `realtime_push_signal_due()` starts where its last run stopped, kept in a
+  new one-row table, `realtime_push_due`, instead of looking back a fixed
+  minute. A scheduled row that fell due between two runs more than a minute
+  apart (a late or skipped run, or a few ms of jitter) was never signalled,
+  and a browser, which has no periodic check, did not show it until its next
+  push. Run the script again to get it.
+- Web: a push tries a snapshot read that failed with a network error, HTTP
+  5xx, 408 or 429 up to 3 more times, 1 to 3 s apart, within about 10 s,
+  instead of leaving the browser out of date until the next push. `start`
+  no longer fails when its own read hits a network error, as it already did
+  not on an HTTP error, and as on Android.
+- `start(color:)`: an accent color for every notification the package posts,
+  its summaries and the "connected" one included, as FCM's
+  `default_notification_color`. Android's default grey without it.
+- On the web, calls made together before the service worker is active (the
+  first visit, or after the site's data was cleared) all return. Before, only
+  the last one did and the others waited forever, so an app that awaited one
+  at startup, as the example's `initState` does, stopped there.
 - Web: `stop` changes the state first and no longer fails when the browser's
   push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
   threw and kept the device pair, so the README's sign-out never reached
@@ -26,10 +48,10 @@
   database does not know the name), sent again after the first snapshot that
   follows a change, so your `realtime_push_snapshot_for` can write times on
   the phone's clock or keep quiet hours (README, "Your own data instead of
-  the inbox"). The web sends no report. Run the script again to get it.
+  the inbox"). Run the script again to get it.
 - Run the script again when you upgrade the package: the 0.2.0 script refuses
   a report with `timeZone` (error `22023`), so `realtime_push_device_health`
-  gets no report from an upgraded Android app until you do. The app reports
+  gets no report from an upgraded app until you do. The app reports
   again at its next `start`.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves
