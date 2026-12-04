@@ -994,6 +994,7 @@ await SupabaseRealtimePush.start(
   supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
   publishableKey: '<publishable or anon key>',
   channelName: 'Messages',
+  color: const Color(0xFF00897B),
   channels: {
     'chat': 'Chat',
     'offers': PushChannel('Offers', importance: PushImportance.low),
@@ -1048,6 +1049,10 @@ await SupabaseRealtimePush.start(
   that channel's settings, and a new sound or vibration is ignored. To change
   them, give the channel a new id. A channel you stop declaring is deleted
   at the next `start`; declaring it again brings back the user's settings.
+- `color` tints every notification the package posts, its summaries and the
+  "connected" one included: Android draws the small icon and the app name in
+  it, as FCM apps set `default_notification_color`. Without it, Android's
+  default grey. It is one color for the app, not per notification.
 - The ready-made inbox sets none of them.
 
 ## Live status

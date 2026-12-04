@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 - Unreleased
+
+- `start(color:)`: an accent color for every notification the package posts,
+  its summaries and the "connected" one included, as FCM's
+  `default_notification_color`. Android's default grey without it.
+
 ## 0.2.0 - 2026-12-02
 
 ### Breaking changes
