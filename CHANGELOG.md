@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: the browser reports `notifications`, `locale` and `timeZone` to
+  device health, at `start` (also when the permission is refused there, so
+  `notifications off` shows) and after a push, when one of them changed.
+  Run the script again to get it: the 0.2.0 script refuses `timeZone`.
 - `realtime_push_signal_due()` starts where its last run stopped, kept in a
   new one-row table, `realtime_push_due`, instead of looking back a fixed
   minute. A scheduled row that fell due between two runs more than a minute
@@ -38,10 +42,10 @@
   database does not know the name), sent again after the first snapshot that
   follows a change, so your `realtime_push_snapshot_for` can write times on
   the phone's clock or keep quiet hours (README, "Your own data instead of
-  the inbox"). The web sends no report. Run the script again to get it.
+  the inbox"). Run the script again to get it.
 - Run the script again when you upgrade the package: the 0.2.0 script refuses
   a report with `timeZone` (error `22023`), so `realtime_push_device_health`
-  gets no report from an upgraded Android app until you do. The app reports
+  gets no report from an upgraded app until you do. The app reports
   again at its next `start`.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves

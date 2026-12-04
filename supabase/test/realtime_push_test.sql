@@ -2002,6 +2002,29 @@ begin
 end
 $$;
 
+\echo '== a browser''s report is taken, and flags only what it says'
+do $$
+declare
+  v_info jsonb := '{"notifications": true, "locale": "pt-BR", "timeZone": "America/Recife"}';
+  v_problem text;
+begin
+  perform test.act_as('anon');
+  assert public.realtime_push_report(test.pad43('erin-browser'), test.pad43('erin-secret-1'), v_info),
+         'the keys a browser sends are all known';
+  perform test.act_as('service_role');
+  v_problem := (select problem from public.realtime_push_device_health where topic = test.pad43('erin-browser'));
+  assert v_problem is null, format('without exempt, sdk or mutedChannels nothing is wrong, got %s', v_problem);
+
+  perform test.act_as('anon');
+  perform public.realtime_push_report(test.pad43('erin-browser'), test.pad43('erin-secret-1'),
+                                      v_info || '{"notifications": false}');
+  perform test.act_as('service_role');
+  v_problem := (select problem from public.realtime_push_device_health where topic = test.pad43('erin-browser'));
+  perform test.act_as('postgres');
+  assert v_problem = 'notifications off', format('a refused permission is, got %s', v_problem);
+end
+$$;
+
 \echo '== a row for a web device pushes that browser only, and only its snapshot lists it'
 do $$
 declare

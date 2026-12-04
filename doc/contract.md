@@ -394,20 +394,23 @@ a `MessageChannel`, and the worker answers `{value}` or `{error}` (a
 `PlatformException` with code `<method>_failed`). The worker keeps everything
 in IndexedDB (`supabase_realtime_push`, store `kv`): `state` (topic, secret,
 status, `supabaseUrl`, `publishableKey`, `snapshotFunction`, `appUrl`, the
-page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
-`launchTap`.
+page's `document.baseURI`), `memory` (alerted and dismissed revisions),
+`launchTap` and `reported` (the last report sent, section 7).
 
 - `device`: the pair, created as in section 1 with `crypto.getRandomValues`.
   `registerParams` says `p_platform: "web"`.
-- `start`: also carries `webPushPublicKey`, the VAPID public key (base64url,
-  65 bytes starting with `0x04`; Dart throws `ArgumentError` for anything else,
+- `start`: also carries `webPushPublicKey`, the VAPID public key (base64url, 65
+  bytes starting with `0x04`; Dart throws `ArgumentError` for anything else,
   and when it is missing on the web; Android never receives it). The plugin
-  asks for the notification permission first (`start_failed` if refused); the
-  worker stores the configuration with status `running`, subscribes with
-  `userVisibleOnly: true` (a subscription made with another key is dropped and
-  made again), sends `PushSubscription.toJSON()` to `realtime_push_subscribe`
-  (section 7) with the snapshot's headers, and reads the snapshot, as a join
-  does.
+  asks for the notification permission first and adds `notifications`, true
+  when granted. The worker forgets the last report sent (section 7); when
+  refused, it sends the report with `notifications: false` and fails with
+  `notification permission not granted` (`start_failed`), changing nothing
+  else. Otherwise it stores the configuration with status `running`,
+  subscribes with `userVisibleOnly: true` (a subscription made with another
+  key is dropped and made again), sends `PushSubscription.toJSON()` to
+  `realtime_push_subscribe` (section 7) with the snapshot's headers, and reads
+  the snapshot, as a join does.
 - The worker handles pushes and the page's calls one at a time, in order, so
   no snapshot lands after a `stop` sent later, nor after a newer one; each
   request to the database gives up after 10 s.
@@ -569,7 +572,13 @@ app's own included; empty before Android 8), `foregroundService` the `start`
 option, `sdk` `Build.VERSION.SDK_INT`, `appVersion` the package's
 `versionName` (left out when it has none), `locale`
 `Locale.getDefault().toLanguageTag()` and `timeZone` `TimeZone.getDefault().id`
-(an IANA name). The web sends no report. `POST
+(an IANA name). A browser's service worker (section 6) sends `notifications`
+(the permission granted; on a push, `Notification.permission`, granted where
+the worker has no `Notification`), `locale` `navigator.language` and
+`timeZone` `Intl.DateTimeFormat().resolvedOptions().timeZone` only, after each
+snapshot it applies and at a `start` refused the permission, with the same
+rules, keeping the last one sent in IndexedDB as `reported`, which
+`forgetDevice` deletes. `POST
 <supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
 `{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
 10 s timeout. The service checks it after every snapshot it applies, the

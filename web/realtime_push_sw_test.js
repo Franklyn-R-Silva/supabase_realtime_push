@@ -66,6 +66,13 @@ function running() {
     publishableKey: "k",
     snapshotFunction: "realtime_push_snapshot",
   });
+  // Reported already, so only the snapshot reads go out.
+  db.set("reported", JSON.stringify(info(true)));
+}
+
+// What the worker reports in this runtime.
+function info(notifications) {
+  return { notifications, locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 
 Deno.test("a push read before stop(forgetDevice: true) shows and keeps nothing after it", async () => {
@@ -135,6 +142,48 @@ Deno.test("the snapshot's badge sets the app badge, and nothing failing there fa
   }
   delete navigator.setAppBadge;
   delete navigator.clearAppBadge;
+});
+
+Deno.test("the browser reports its language, time zone and permission when they change, and a refusal at start", async () => {
+  let reports;
+  let answer;
+  globalThis.fetch = (url, init) => {
+    if (!url.endsWith("/realtime_push_report")) return Promise.resolve(Response.json({ notifications: [] }));
+    reports.push(JSON.parse(init.body));
+    return Promise.resolve(new Response("true", { status: answer }));
+  };
+  const pushes = async (count, status) => {
+    reports = [];
+    answer = status;
+    for (let i = 0; i < count; i++) await push();
+    return reports;
+  };
+
+  running();
+  db.delete("reported");
+  const sent = await pushes(2, 200);
+  check(sent.length === 1, `reported once, got ${sent.length}`);
+  check(JSON.stringify(sent[0]) === JSON.stringify({ p_topic: "t", p_secret: "s", p_info: info(true) }), JSON.stringify(sent[0]));
+
+  // 503 may work later: again after the next snapshot. 404 (an older script) counts as sent.
+  db.delete("reported");
+  check((await pushes(2, 503)).length === 2, "503: tried again");
+  db.delete("reported");
+  check((await pushes(2, 404)).length === 1, "404: not again");
+
+  // A refused permission: reported, the call fails, and nothing starts.
+  running();
+  db.set("state", { topic: "t", secret: "s", status: "stopped" });
+  reports = [];
+  answer = 200;
+  let reply;
+  await dispatch("message", {
+    data: { method: "start", notifications: false, supabaseUrl: "https://ref.supabase.co/", publishableKey: "k", snapshotFunction: "f" },
+    ports: [{ postMessage: (message) => (reply = message) }],
+  });
+  check(reply?.error === "notification permission not granted", JSON.stringify(reply));
+  check(JSON.stringify(reports.map((r) => r.p_info)) === JSON.stringify([info(false)]), JSON.stringify(reports));
+  check(db.get("state").status === "stopped", "still stopped");
 });
 
 Deno.test("a push tries a read that may work again up to 3 more times, while it has time", async () => {
