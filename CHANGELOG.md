@@ -6,6 +6,10 @@
   instead of refusing the whole report. A newer version of the package that
   sends a new key then still updates device health against this script.
   Scripts before this one still refuse it: run the script again to get it.
+- Web: `stop` changes the state first and no longer fails when the browser's
+  push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
+  threw and kept the device pair, so the README's sign-out never reached
+  `signOut()` and the next user of that browser got the same pair.
 - Web: the `realtime-push-web` Edge Function gives up on a push service that
   has not answered in 10 s. Before, one stalled connection held the whole
   call until Supabase killed the function, and the subscriptions the other
