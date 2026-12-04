@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: `actions` buttons and "Mark as read" work from the notification, as
+  on Android, in browsers that show buttons (Chrome, Edge, Firefox 152+; not
+  Safari), as many as `Notification.maxActions` allows. A button whose call
+  fails shows the notification again with "Not sent". Before, the web showed
+  neither. No Reply on the web.
 - Web: `snapshots`, `lastSnapshot()`, `lastError()` and `setFocus()` work as
   on Android. Every open tab gets each snapshot the service worker applies,
   `lastError()` says why the last read or subscription failed until a read

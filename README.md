@@ -708,9 +708,17 @@ and `data` as on Android. The snapshot's `badge` sets the app icon's badge
 through the Badging API, and 0, a `stop` or a rejected device clears it. Only
 an installed web app shows one: Chrome and Edge on Windows, macOS and
 ChromeOS (not Linux), and Safari for a web app added to the home screen (iOS
-16.4+) or the Dock (macOS 14+). This version has no
-Reply, buttons or "Mark as read" on the web, nor `group`, `lockScreen`,
-`progress`, `ongoing`, channels or the "+N more" summary. The battery and
+16.4+) or the Dock (macOS 14+).
+[Buttons](#buttons-from-the-notification) and
+[Mark as read](#mark-as-read-from-the-notification) work as on Android where
+the browser shows buttons (Chrome, Edge, Firefox 152+; not Safari), as many
+as its `Notification.maxActions`: past it, "Mark as read" is left out first,
+then your last buttons. A button whose call fails brings the notification
+back with "Not sent" as the first line of its body. "Mark as read" and "Not
+sent" follow the browser's language when it is one of the six the plugin
+ships for Android, English otherwise. The web has no Reply, nor
+`group`, `lockScreen`, `progress`, `ongoing`, channels or the "+N more"
+summary. The battery and
 settings calls answer as off Android (`false`, nothing).
 
 `snapshots` and `lastSnapshot()` get each snapshot the worker applies while a
@@ -1022,7 +1030,8 @@ end $$;
 - The titles are the labels, so the server picks their language.
 - Android shows at most 3 buttons, Reply and "Mark as read" included: Reply
   first, then yours in order, then "Mark as read". Past 3, "Mark as read" is
-  left out first, then your last ones.
+  left out first, then your last ones. A browser may show fewer
+  ([Web](#web)).
 - The phone asks to unlock first, like Reply: whoever picks it up must not
   approve anything.
 - `p_id` and `p_action` come from the phone, so the database first checks

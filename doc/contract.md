@@ -438,7 +438,8 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   `alert` is `revision` above the last alerted and not `silent`, shown with
   `renotify` and without `silent`, otherwise `silent: true`. Fields used:
   `title`, `body`, `time` (`timestamp`), `largeIcon` (`icon`) and `image`,
-  both only `https://`, and `data`; the rest of section 3 is ignored. Then a
+  both only `https://`, `data`, `actions` and `markRead` (buttons, below);
+  the rest of section 3 is ignored. Then a
   number `badge` above 0 is `navigator.setAppBadge(badge)`, and anything else
   `navigator.clearAppBadge()`, skipped where the browser has no Badging API;
   a rejection (`NotAllowedError` without the notification permission)
@@ -473,7 +474,23 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   the most recently focused window of the origin, which is focused; the plugin
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
-  opened. No Reply, actions or "Mark as read" on the web.
+  opened.
+- Buttons (sections 10 and 11, no Reply): the `actions` items section 11
+  keeps, in order, as `{action: "action:<id>", title}`, then
+  `{action: "read", title: "Mark as read"}` when `markRead` is `true`, cut to
+  `min(3, Notification.maxActions)`, 0 where the browser has no
+  `maxActions`: past it "Mark as read" goes first, then the last buttons.
+  "Mark as read" and "Not sent" are the plugin's Android strings, picked by
+  `navigator.language` (English otherwise). A `notificationclick` with an
+  `action` opens and posts to no window: the notification is closed and
+  dismissed at its shown revision, then, with `state`'s pair,
+  `realtime_push_read` (`p_id`) or `realtime_push_action` (`p_id`,
+  `p_action`) as in sections 10 and 11, 10 s. A read's answer changes
+  nothing. A button answered anything but `true` (an HTTP error, a network
+  error, the timeout, `null`) undoes that dismissal and shows the entry
+  again, alerting, with its buttons and "Not sent" as the first line of its
+  body, until a snapshot changes or removes it; not once the status is no
+  longer `running`, nor past `expiresAt`.
 - `stop`: `forgetDevice` deletes `state`, `memory`, `launchTap`, `reported`,
   `lastError` and `focus`, and the plugin forgets the tap it keeps and one
   Dart refuses after it, as on Android; otherwise the status becomes
