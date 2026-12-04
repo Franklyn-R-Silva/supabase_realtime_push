@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: the `realtime-push-web` Edge Function gives up on a push service that
+  has not answered in 10 s. Before, one stalled connection held the whole
+  call until Supabase killed the function, and the subscriptions the other
+  push services reported gone in that call were never cleared. Deploy the
+  function again to get it.
 - On the web, a notification the user closes or clicks while a push is still
   showing others stays away. Before, the push's memory write could undo the
   dismissal, and it came back on the next push; or the dismissal undid what

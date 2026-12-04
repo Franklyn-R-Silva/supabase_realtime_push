@@ -98,3 +98,27 @@ Deno.test("endpoints answered 404 or 410 go to realtime_push_web_gone, as servic
   await handle(call({ endpoints: ["https://fcm.example/a"] }, "s3cret"), live.send);
   check(live.requests.length === 1, "no call when none is gone");
 });
+
+Deno.test("one push service that never answers does not hold the batch or the gone call", async () => {
+  const requests: Request[] = [];
+  const send = ((url: string, init?: RequestInit) => {
+    requests.push(new Request(url, init));
+    if (url.endsWith("/silent")) {
+      // A stalled connection: it ends only if the caller gives up on it.
+      return new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+    }
+    return Promise.resolve(new Response(null, { status: url.endsWith("/gone") ? 410 : 201 }));
+  }) as typeof fetch;
+
+  let timer = 0;
+  const outcome = await Promise.race([
+    handle(call({ endpoints: ["https://fcm.example/silent", "https://fcm.example/gone"] }, "s3cret"), send).then((r) => r.status),
+    new Promise((resolve) => (timer = setTimeout(() => resolve("still waiting after 20 s"), 20_000))),
+  ]);
+  clearTimeout(timer);
+
+  check(outcome === 204, `answered, got ${outcome}`);
+  // A push that timed out failed, it is not gone: its subscription may well be live.
+  const gone = await requests.find((r) => r.url.endsWith("/rpc/realtime_push_web_gone"))?.json();
+  check(JSON.stringify(gone?.p_endpoints) === '["https://fcm.example/gone"]', `only the 410 endpoint is gone, got ${JSON.stringify(gone)}`);
+});

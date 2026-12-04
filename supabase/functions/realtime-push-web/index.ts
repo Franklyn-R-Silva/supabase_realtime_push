@@ -81,6 +81,8 @@ export async function handle(request: Request, send: typeof fetch = fetch): Prom
               Topic: "changed",
               Urgency: "high",
             },
+            // fetch has no timeout of its own: one stalled push service would hold the batch and the gone call below.
+            signal: AbortSignal.timeout(10_000),
           });
           await response.body?.cancel();
           if (response.status === 404 || response.status === 410) gone.push(endpoint);
