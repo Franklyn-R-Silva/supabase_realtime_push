@@ -25,6 +25,7 @@ import okhttp3.OkHttpClient
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
@@ -137,6 +138,9 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     private lateinit var charging: PowerManager.WakeLock
     private val fetcher = Executors.newSingleThreadExecutor()
     private val funnel = FetchFunnel()
+
+    /** elapsedRealtime of the oldest signal no read has started for, 0 when none: for [readSnapshot]'s timing line. */
+    private val signalAt = AtomicLong()
 
     @Volatile private var config: Config? = null
 
@@ -333,6 +337,7 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     }
 
     override fun onChanged() {
+        signalAt.compareAndSet(0, SystemClock.elapsedRealtime())
         requestSnapshot()
     }
 
@@ -429,10 +434,12 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
     }
 
     private fun fetchOnce(): SnapshotResult? {
+        // Taken first: a signal that comes during this read waits for the next one.
+        val signal = signalAt.getAndSet(0)
         val c = config ?: return null
         val creds = credentials ?: return null
         if (stopped) return null
-        val result = readSnapshot(this, http, c, creds, shade, store)
+        val result = readSnapshot(this, http, c, creds, shade, store, signal)
         if (result is SnapshotResult.Rejected) {
             stopped = true
             stopSelf()
@@ -457,9 +464,11 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
  * Reads the snapshot and makes the shade match it, then sends receipts for what it posted new and
  * reports the phone's settings if they changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
  * `rejected` and the shade empty. `null` when the pair changed meanwhile. Blocking: off the main thread.
+ * [signalAt], the elapsedRealtime of the signal this read answers (0 for a join or the watch), adds a timing line.
  */
-internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store): SnapshotResult? {
+internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store, signalAt: Long = 0): SnapshotResult? {
     val result = fetchSnapshot(http, config, credentials)
+    val answeredAt = SystemClock.elapsedRealtime()
     // Signed out, maybe in as someone else, while this was in flight: the answer is about a pair that is gone.
     if (store.credentials() != credentials) return null
     when (result) {
@@ -468,11 +477,17 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             // An https icon never redirects to http.
             LargeIcons.prefetch(http.newBuilder().followSslRedirects(false).build(), result.snapshot.notifications, iconSize, shade.shownImages())
             val delivered = shade.apply(result.snapshot, config)
-            LastSnapshot.applied(result.snapshot, store)
+            // Legs 2 and 3 of a delivery's time (CONTRIBUTING "Measuring delivery time"), pictures' download included.
+            if (signalAt != 0L) {
+                Log.d(TAG, "timing signal→response=${answeredAt - signalAt}ms response→posted=${SystemClock.elapsedRealtime() - answeredAt}ms")
+            }
+            val applied = LastSnapshot.applied(result.snapshot, store)
             store.clearError()
             // After the shade, and only for a pair the server just accepted.
             sendReceipts(http, config, credentials, delivered)
             reportIfChanged(context, http, config, credentials, store)
+            // Last: it may wait for the app's handler. Not for a pair a stop() or sign-out ended during the receipts and report.
+            if (applied != null && store.status == Store.RUNNING && store.credentials() == credentials) BackgroundSnapshot.run(context, applied)
         }
         is SnapshotResult.Rejected -> {
             // A stop() while this was in flight wins, and has cleared everything: rejected, the app would start it again.

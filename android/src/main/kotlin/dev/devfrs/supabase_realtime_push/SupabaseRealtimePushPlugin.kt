@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +15,7 @@ import android.provider.Settings
 import android.security.NetworkSecurityPolicy
 import android.util.Log
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
@@ -47,6 +49,8 @@ class SupabaseRealtimePushPlugin :
             "high" to NotificationManager.IMPORTANCE_HIGH,
             "medium" to NotificationManager.IMPORTANCE_DEFAULT,
             "low" to NotificationManager.IMPORTANCE_LOW,
+            // Only a mark: Shade makes it a HIGH channel that posts alarms.
+            "urgent" to NotificationManager.IMPORTANCE_MAX,
         )
     }
 
@@ -93,6 +97,7 @@ class SupabaseRealtimePushPlugin :
 
     private fun attach(binding: ActivityPluginBinding) {
         this.binding = binding
+        BackgroundSnapshot.activities += this
         binding.addOnNewIntentListener(this)
         binding.addRequestPermissionsResultListener(this)
         binding.addOnSaveStateListener(this)
@@ -103,6 +108,7 @@ class SupabaseRealtimePushPlugin :
         binding?.removeRequestPermissionsResultListener(this)
         binding?.removeOnSaveStateListener(this)
         binding = null
+        BackgroundSnapshot.activities -= this
         answerPermission(false)
     }
 
@@ -141,10 +147,19 @@ class SupabaseRealtimePushPlugin :
                     openConnectedNotificationSettings()
                     result.success(null)
                 }
+                "openAutostartSettings" -> result.success(openAutostartSettings())
                 "requestNotificationPermission" -> requestNotificationPermission(result)
                 "areNotificationsEnabled" -> result.success(Shade(context).enabled())
                 "openNotificationSettings" -> {
                     openNotificationSettings()
+                    result.success(null)
+                }
+                "canUseFullScreenIntent" -> result.success(
+                    context.declares(Manifest.permission.USE_FULL_SCREEN_INTENT) &&
+                        NotificationManagerCompat.from(context).canUseFullScreenIntent(),
+                )
+                "openFullScreenIntentSettings" -> {
+                    openFullScreenIntentSettings()
                     result.success(null)
                 }
                 "launchTap" -> {
@@ -152,6 +167,11 @@ class SupabaseRealtimePushPlugin :
                     launchTap = null
                 }
                 "lastSnapshot" -> result.success(LastSnapshot.get())
+                "onBackgroundSnapshot" -> {
+                    // Dart's ints arrive as Integer or Long, by size.
+                    Store(context).saveBackgroundHandles(call.argument<Number>("dispatcher")!!.toLong(), call.argument<Number>("handler")!!.toLong())
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
@@ -250,10 +270,8 @@ class SupabaseRealtimePushPlugin :
      */
     private fun requestIgnoreBatteryOptimizations() {
         if (RealtimePushService.isIgnoringBatteryOptimizations(context)) return
-        val declared = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
-            .requestedPermissions?.contains(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS) == true
         openSettings(
-            if (declared) {
+            if (context.declares(Manifest.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)) {
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
             } else {
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -285,12 +303,38 @@ class SupabaseRealtimePushPlugin :
         },
     )
 
+    /** Where the user lets the app open full screen, Android 14+; below, where nothing needs allowing, the notification settings. */
+    private fun openFullScreenIntentSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return openNotificationSettings()
+        openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+    }
+
     private fun openSettings(intent: Intent) {
         try {
-            binding?.activity?.startActivity(intent) ?: context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            launch(intent)
         } catch (e: ActivityNotFoundException) {
             Log.w(TAG, "no settings screen for ${intent.action} on this device")
         }
+    }
+
+    /**
+     * Whether one of [AUTOSTART_SETTINGS] opened. Started without resolving it first, which on Android 11+ would
+     * need a `<queries>` entry for each maker's package.
+     */
+    private fun openAutostartSettings() = AUTOSTART_SETTINGS.any {
+        try {
+            launch(Intent().setComponent(it))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        } catch (e: SecurityException) {
+            // Not exported, or behind the maker's own permission on this version.
+            false
+        }
+    }
+
+    private fun launch(intent: Intent) {
+        binding?.activity?.startActivity(intent) ?: context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun requestNotificationPermission(result: Result) {
@@ -374,6 +418,38 @@ internal fun blockedCleartextHost(url: String, permitted: (String) -> Boolean): 
     val parsed = url.toHttpUrlOrNull() ?: return null
     return parsed.host.takeIf { !parsed.isHttps && !permitted(it) }
 }
+
+/**
+ * The phone makers' own autostart screens, which `openAutostartSettings` tries in order. These makers kill apps that
+ * lack their switch, or never restart them, battery exemption or not (https://dontkillmyapp.com). The screens are
+ * undocumented: a system update can move any of them. Each line links to where it comes from.
+ */
+internal val AUTOSTART_SETTINGS = listOf(
+    // Xiaomi, Redmi, POCO: MIUI and HyperOS. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L21-L23
+    ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+    // Huawei, and Honor on EMUI. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L53-L55
+    ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+    // Older EMUI. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L45-L47
+    ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+    // Oppo and Realme (ColorOS). https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L63-L66
+    ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+    // Older ColorOS. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L69-L70
+    ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
+    // Older Oppo. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L64-L68
+    ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+    // OnePlus on OxygenOS. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L108-L110
+    ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
+    // Vivo and iQOO. https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L78-L81
+    ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+    // https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L77-L79
+    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+    // https://github.com/judemanutd/AutoStarter/blob/ea5fca55457facb6f97555e20dcd231b39c6995e/autostarter/src/main/java/com/judemanutd/autostarter/AutoStartPermissionHelper.kt#L82-L83
+    ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+)
+
+/** Whether the app's manifest asks for [permission]: how an app opts in to one Google Play reviews, which this package never declares. */
+internal fun Context.declares(permission: String): Boolean =
+    packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS).requestedPermissions?.contains(permission) == true
 
 /** Where `http` is local development: this device, or the emulator's host. */
 private val LOCAL_HOSTS = setOf("localhost", "127.0.0.1", "::1", "10.0.2.2")
