@@ -54,6 +54,9 @@ jobs:
           DURATION_S=30 tool/loadtest/run.sh a
           GAP_S=20 tool/loadtest/run.sh c
           { echo '```'; cat tool/loadtest/out/*/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # The cleanup README gives.
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -v devices=0 -v users=0 -v inbox=0 -f tool/loadtest/seed.sql
+          test "$(psql "$DB_URL" -X -At -c "select count(*) from auth.users where email like 'loadtest-%'")" -eq 0
 
       # Every device joined, both sends of c reached every device, and no read
       # failed.
