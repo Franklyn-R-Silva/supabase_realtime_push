@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- Android: `start(keepAliveWhileCharging: true)` keeps the connection open
+  with the screen off while the phone is plugged in, under a wake lock, so a
+  notification arrives in a second or two instead of at the next periodic
+  check. For phones that sit in a cradle between shifts. Needs
+  `foregroundService` (the default); off by default.
 - Web: `snapshots`, `lastSnapshot()`, `lastError()` and `setFocus()` work as
   on Android. Every open tab gets each snapshot the service worker applies,
   `lastError()` says why the last read or subscription failed until a read

@@ -206,7 +206,8 @@ Every device keeps one Realtime connection open while its screen is on (with
 the screen off the processor sleeps and the connection drops within a minute;
 the service reconnects when the screen turns on), and an open app's own
 Supabase client holds another. So the peak is the phones whose screen is on,
-or whose processor another app keeps awake (music, navigation), at the same
+or whose processor another app keeps awake (music, navigation), or that are
+plugged in with [`keepAliveWhileCharging`](#plugged-in), at the same
 time, not every phone: size the limit for your busiest hour, with room to
 spare. Self-hosted Realtime accepts **200** concurrent
 connections per tenant by default and refuses the rest with `429 Too many
@@ -1277,6 +1278,17 @@ notification while it does: the low-priority "connected" one
 
 With the app open, notifications arrive in a second or two in every mode.
 
+### Plugged in
+
+`start(keepAliveWhileCharging: true)` keeps the connection open with the
+screen off while the phone is plugged in, so notifications arrive in a second
+or two then too: for phones that sit in a cradle or on a charger between
+shifts. The service holds a wake lock from the moment the phone is plugged in
+until it is unplugged or the service stops. Doze never starts while the phone
+charges. It needs `foregroundService` (the default) and is ignored without
+it. Off by default. Every phone plugged in then holds a Realtime connection:
+count them in the [connection limit](#self-hosted-supabase-raise-the-realtime-connection-limit-first).
+
 ### Ask for the exemption when notifications are turned on
 
 This is the fix for the notification, and it gives the best delivery: exempt
@@ -1428,10 +1440,13 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   so the service wakes every five minutes instead (up to about fifteen in
   deep Doze, Android's idle mode for a phone left still) and
   fetches the snapshot; turning the screen on reconnects at once. FCM does not
-  have this limit, because Google holds that connection for every app.
+  have this limit, because Google holds that connection for every app. A
+  phone that is plugged in can keep the connection with
+  [`keepAliveWhileCharging`](#plugged-in).
 - Android, and the web through Web Push ([Web](#web)); no iOS app or desktop.
-- One Realtime connection per Android device while its screen is on (see the
-  self-hosted limit above).
+- One Realtime connection per Android device while its screen is on, or
+  while it is plugged in with `keepAliveWhileCharging` (see the self-hosted
+  limit above).
 - Supabase Cloud closes public Realtime connections after 24 hours; the service
   reconnects at once.
 - **Realtime messages per second.** A notification is one Realtime message to
