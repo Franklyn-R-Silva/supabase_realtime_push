@@ -253,3 +253,27 @@ Deno.test("a close or click after stop(forgetDevice: true) leaves nothing for th
   await dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: (m) => (tap = m) }] });
   check(tap?.value === null, `the next user's launchTap is null, got ${JSON.stringify(tap)}`);
 });
+
+Deno.test("the window a click opens gets its tap from launchTap, even while a push holds the queue", async () => {
+  const { woken, release } = await pushHeldOnB();
+  let asked;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    // The opened window's own launchTap(), at the earliest it can come.
+    openWindow: () => {
+      asked = new Promise((resolve) =>
+        dispatch("message", { data: { method: "launchTap" }, ports: [{ postMessage: resolve }] })
+      );
+      return Promise.resolve(null);
+    },
+  };
+
+  const clicked = dispatch("notificationclick", { notification: shown.get("a") });
+  await until(() => asked);
+  release();
+  await Promise.all([woken, clicked]);
+  delete globalThis.clients;
+
+  const tap = await asked;
+  check(tap?.value?.id === "a", `the opened window gets A's tap, got ${JSON.stringify(tap)}`);
+});
