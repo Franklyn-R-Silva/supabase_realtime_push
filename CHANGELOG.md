@@ -2,6 +2,9 @@
 
 ## 0.3.0 - Unreleased
 
+- `start(color:)`: an accent color for every notification the package posts,
+  its summaries and the "connected" one included, as FCM's
+  `default_notification_color`. Android's default grey without it.
 - On the web, calls made together before the service worker is active (the
   first visit, or after the site's data was cleared) all return. Before, only
   the last one did and the others waited forever, so an app that awaited one
