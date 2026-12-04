@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- On the web, a notification the user closes or clicks while a push is still
+  showing others stays away. Before, the push's memory write could undo the
+  dismissal, and it came back on the next push; or the dismissal undid what
+  the push had alerted, and the next push rang again.
 - Web: the snapshot's `badge` sets the app icon's badge through the Badging
   API, in an installed web app (Chrome and Edge on Windows, macOS and
   ChromeOS, Safari for a web app added to the home screen or the Dock). 0,
