@@ -70,6 +70,10 @@ jobs:
       - name: Run tests
         run: flutter test
 
+      # lib/src/web.dart against a stand-in worker, in the runner's Chrome.
+      - name: Run web tests
+        run: flutter test --platform chrome test/web_test.dart
+
   min-flutter:
     name: min Flutter (3.44.9)
     runs-on: ubuntu-latest

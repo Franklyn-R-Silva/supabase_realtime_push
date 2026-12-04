@@ -347,6 +347,9 @@ abstract final class SupabaseRealtimePush {
   ///   phone's language, when null.
   /// - [smallIcon]: a drawable resource name for the status bar; the app icon
   ///   when null.
+  /// - [color]: the accent color of every notification the package posts,
+  ///   the "connected" one included: Android tints the small icon and the app
+  ///   name with it. Android's default when null. Ignored on the web.
   /// - [channels]: more notification channels, id to the name users see in
   ///   settings, so they can mute one kind (offers, say) and keep another. A
   ///   snapshot entry with `"channel": "<id>"` posts to that channel; any
@@ -375,6 +378,7 @@ abstract final class SupabaseRealtimePush {
     String? connectedTitle,
     String? connectedText,
     String? smallIcon,
+    Color? color,
     // String or PushChannel: a second parameter would split one channel in two.
     Map<String, Object> channels = const {},
     bool foregroundService = true,
@@ -495,6 +499,7 @@ abstract final class SupabaseRealtimePush {
       'connectedTitle': connectedTitle,
       'connectedText': connectedText,
       'smallIcon': smallIcon,
+      'color': color?.toARGB32(),
       'channels': names,
       'channelImportance': importance,
       'channelSound': sound,

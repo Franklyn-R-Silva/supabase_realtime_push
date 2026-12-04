@@ -348,7 +348,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, channels, channelImportance, channelSound, channelVibration, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, color?, channels, channelImportance, channelSound, channelVibration, foregroundService, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `color`: an ARGB int, `setColor` on every notification the service posts (entries and their lock screen versions, group summaries, "+N more" and "connected"), Android's default (`COLOR_DEFAULT`) when null; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"` or `"low"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `lastError` | — | `{reason, at}` or `null`. The latest failure as the service logs it, `at` in milliseconds since the epoch: a snapshot that failed (`snapshot failed: HTTP 404 (PGRST202)`), a socket dropped before it joined (`socket failed HTTP 429: …`, `join refused (error)`, `join unanswered`), or the foreground refused (`foreground not allowed from the background: …`). A drop after a join is not one. `null` again after the next snapshot that works, the watch's included. Only these short reasons: never a key, the secret or notification content |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only |
@@ -437,10 +437,12 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
   sends it to Dart as `tap`, and keeps it for `launchTap` when Dart answers
   with an error. With no window, it is stored as `launchTap` and `appUrl` is
   opened. No Reply, actions or "Mark as read" on the web.
-- `stop`: closes every notification, clears the app badge and unsubscribes;
-  `forgetDevice` deletes `state`, `memory` and `launchTap`, and the plugin
-  forgets the tap it keeps and one Dart refuses after it, as on Android;
-  otherwise the status becomes `stopped`.
+- `stop`: `forgetDevice` deletes `state`, `memory` and `launchTap`, and the
+  plugin forgets the tap it keeps and one Dart refuses after it, as on
+  Android; otherwise the status becomes `stopped`. Then it closes every
+  notification, clears the app badge and unsubscribes. A push service that
+  errs while unsubscribing does not fail the stop: a worker without a running
+  `state` shows nothing when woken.
 - `requestNotificationPermission` is `Notification.requestPermission()`, and
   `areNotificationsEnabled` is the permission being `granted`. Every other
   call answers `null`, so Dart returns what it does off Android.
@@ -467,7 +469,7 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions) and
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due and that the device lists (`device` null or `realtime_push.device`), and another device's rows older than the newest of those with a null `device`, which replaced them there, which signals the devices that list them |
 | `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, then checks that `realtime_push_snapshot_for(user)` has an entry `p_id` whose `actions` lists `p_action` (error `22023` otherwise), hands them to `realtime_push_action_for(user, p_id, p_action)` and returns `true`, or `null` for a wrong pair |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every action (error `0A000`): the inbox offers no buttons, and a snapshot of yours that offers them before you replace this shows "Not sent" |
-| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info` and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
+| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info`, without a `timeZone` that is not a name in `pg_timezone_names`, and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object of the keys below, or is over 4 KB, is error `22023`, whatever the pair. Signals nothing |
 | `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at`, `problem` and `topic` (what `p_device` takes; never the secret). `problem` is `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
 | `realtime_push_signal(p_users uuid[], p_devices text[] default null)` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, false)` to every Android device of those users, and to those of the `p_devices` topics, seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all those web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell in the last minute, or for a row with a `device`, to that device only. The script does not need `pg_cron`: without the job, or for a minute it misses, those rows show at the phone's next periodic check (section 5) |
@@ -508,12 +510,12 @@ every device.
 Every function a device calls with its pair (`realtime_push_snapshot`,
 `realtime_push_reply`, `realtime_push_read`, `realtime_push_action`) first
 runs `set_config('realtime_push.device', p_topic, true)`: until the
-transaction ends, `current_setting('realtime_push.device', true)` is the
-topic of the device asking, and its row in `realtime_push_devices` has what
-it reported, such as `info ->> 'locale'`. A `realtime_push_snapshot_for` of
-yours may read it; one that does not works as before. `anon` and
-`authenticated` cannot call the `*_for` functions, so no client can set it
-for them. `realtime_push_check` does not set it: run
+transaction ends, `current_setting('realtime_push.device', true)` is the topic
+of the device asking, and its row in `realtime_push_devices` has what it
+reported, such as `info ->> 'locale'` or `info ->> 'timeZone'`. A
+`realtime_push_snapshot_for` of yours may read it; one that does not works as
+before. `anon` and `authenticated` cannot call the `*_for` functions, so no
+client can set it for them. `realtime_push_check` does not set it: run
 `select set_config('realtime_push.device', '<topic>', true)` in the same
 transaction first to check one device's snapshot.
 
@@ -534,16 +536,17 @@ its `REALTIME_PUSH_SECRET` gets 403 and sends nothing; a body without an
 with `TTL: 2419200`, `Topic: changed`, `Urgency: high` and
 `Authorization: vapid t=<JWT>, k=<VAPID_PUBLIC_KEY>` (RFC 8292: ES256, `aud`
 the endpoint's origin, `exp` 12 hours ahead, `sub` `VAPID_SUBJECT`), signed
-with Web Crypto, all at once. The endpoints answered 404 or 410 go, in one
+with Web Crypto, all at once. A push service that has not answered in 10 s
+is given up on, as a failed push. The endpoints answered 404 or 410 go, in one
 call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `apikey` (and as the bearer when it is a JWT). It answers 204.
 
 `secret_hash` is `sha256()` of the secret's UTF-8 bytes, built into Postgres
 11 and later, so no extension is needed.
 
-The device's report, `p_info`, holds settings, versions and the language
-only, never notification content or anything that names the phone or its
-user:
+The device's report, `p_info`, holds settings, versions, the language and the
+time zone only, never notification content or anything that names the phone or
+its user:
 
 ```json
 {
@@ -553,7 +556,8 @@ user:
   "foregroundService": true,
   "sdk": 35,
   "appVersion": "1.4.0",
-  "locale": "pt-BR"
+  "locale": "pt-BR",
+  "timeZone": "America/Recife"
 }
 ```
 
@@ -562,8 +566,9 @@ user:
 the ids of the app's channels set to `IMPORTANCE_NONE` (all of them, the
 app's own included; empty before Android 8), `foregroundService` the `start`
 option, `sdk` `Build.VERSION.SDK_INT`, `appVersion` the package's
-`versionName` (left out when it has none) and `locale`
-`Locale.getDefault().toLanguageTag()`. The web sends no report. `POST
+`versionName` (left out when it has none), `locale`
+`Locale.getDefault().toLanguageTag()` and `timeZone` `TimeZone.getDefault().id`
+(an IANA name). The web sends no report. `POST
 <supabaseUrl>/rest/v1/rpc/realtime_push_report`, the snapshot's headers, body
 `{"p_topic": "...", "p_secret": "...", "p_info": {...}}`, with the snapshot's
 10 s timeout. The service checks it after every snapshot it applies, the
