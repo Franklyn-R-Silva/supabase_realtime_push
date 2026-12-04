@@ -721,6 +721,9 @@ internal class ShadeTest {
 
         val orange = 0xFFFF6D00.toInt()
         assertEquals(List(6) { orange }, colors(config.copy(color = orange)))
+        // And a failed reply's "Not sent" repost.
+        shade.replyFailed(n("a"), "on my way", config.copy(color = orange), null)
+        assertEquals(orange, shown().getValue("a").color)
         assertEquals(List(6) { Notification.COLOR_DEFAULT }, colors(config))
     }
 
