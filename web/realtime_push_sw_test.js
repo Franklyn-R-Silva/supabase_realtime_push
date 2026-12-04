@@ -152,3 +152,83 @@ Deno.test("stop(forgetDevice: true) forgets the pair even when the push service 
   check(!db.has("memory"), "and the memory");
   check(reply && !("error" in reply), `stop answered without an error, got ${JSON.stringify(reply)}`);
 });
+
+// Chrome resolves showNotification once the notification is up, after fetching
+// its image: a push that brings A, then B with an image, holds the queue while
+// B's image downloads. Resolves once A shows, with the push and B's release.
+async function pushHeldOnB() {
+  running();
+  globalThis.fetch = () =>
+    Promise.resolve(Response.json({
+      notifications: [
+        { id: "a", revision: 1, title: "A" },
+        { id: "b", revision: 1, title: "B", image: "https://example.com/b.png" },
+      ],
+    }));
+  const show = registration.showNotification;
+  let release;
+  registration.showNotification = (title, options) =>
+    options.tag === "b"
+      ? new Promise((resolve) => (release = () => {
+        registration.showNotification = show;
+        resolve(show(title, options));
+      }))
+      : show(title, options);
+  const woken = push();
+  await until(() => release);
+  return { woken, release };
+}
+
+Deno.test("a close while a push is still showing others stays dismissed", async () => {
+  const { woken, release } = await pushHeldOnB();
+
+  // The user closes A while B's image downloads.
+  const a = shown.get("a");
+  a.close();
+  const closed = dispatch("notificationclose", { notification: a });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  release();
+  await Promise.all([woken, closed]);
+
+  check(db.get("memory").dismissed.a === 1, `A's close is remembered, got ${JSON.stringify(db.get("memory"))}`);
+  check(db.get("memory").alerted.b === 1, "and the push's alerted B");
+  await push();
+  check(!shown.has("a"), "A stays closed on the next push");
+});
+
+Deno.test("a click while a push is still showing others opens the app at once and stays dismissed", async () => {
+  const { woken, release } = await pushHeldOnB();
+  let opened = false;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    openWindow: () => Promise.resolve(void (opened = true)),
+  };
+
+  const a = shown.get("a");
+  const clicked = dispatch("notificationclick", { notification: a });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  // A browser allows openWindow only for a short time after the click.
+  check(opened, "the app opens without waiting for the push");
+  release();
+  await Promise.all([woken, clicked]);
+  delete globalThis.clients;
+
+  check(db.get("memory").dismissed.a === 1, `A's click is remembered, got ${JSON.stringify(db.get("memory"))}`);
+  await push();
+  check(!shown.has("a"), "A stays away on the next push");
+});
+
+Deno.test("a click whose dismissal fails still opens the app while the click lasts", async () => {
+  running();
+  db.set("memory", {}); // No dismissed map: the dismissal throws.
+  let opened = false;
+  globalThis.clients = {
+    matchAll: () => Promise.resolve([]),
+    openWindow: () => Promise.resolve(void (opened = true)),
+  };
+
+  // Chrome lets a click open a window only until what it handed to waitUntil settles.
+  await dispatch("notificationclick", { notification: { data: { id: "a", revision: 1, data: {} }, close() {} } });
+  delete globalThis.clients;
+  check(opened, "the app opened before the click ended");
+});

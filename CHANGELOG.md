@@ -6,6 +6,25 @@
   push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
   threw and kept the device pair, so the README's sign-out never reached
   `signOut()` and the next user of that browser got the same pair.
+- Web: the `realtime-push-web` Edge Function gives up on a push service that
+  has not answered in 10 s. Before, one stalled connection held the whole
+  call until Supabase killed the function, and the subscriptions the other
+  push services reported gone in that call were never cleared. Deploy the
+  function again to get it.
+- On the web, a notification the user closes or clicks while a push is still
+  showing others stays away. Before, the push's memory write could undo the
+  dismissal, and it came back on the next push; or the dismissal undid what
+  the push had alerted, and the next push rang again.
+- The phone's time zone: the device health report carries `timeZone`
+  (`TimeZone.getDefault().id`, such as `America/Recife`; left out when the
+  database does not know the name), sent again after the first snapshot that
+  follows a change, so your `realtime_push_snapshot_for` can write times on
+  the phone's clock or keep quiet hours (README, "Your own data instead of
+  the inbox"). The web sends no report. Run the script again to get it.
+- Run the script again when you upgrade the package: the 0.2.0 script refuses
+  a report with `timeZone` (error `22023`), so `realtime_push_device_health`
+  gets no report from an upgraded Android app until you do. The app reports
+  again at its next `start`.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves
   the older content in the shade until the revision changes: the next
