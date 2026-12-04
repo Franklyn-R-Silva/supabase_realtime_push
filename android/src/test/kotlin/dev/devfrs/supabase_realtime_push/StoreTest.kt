@@ -22,11 +22,12 @@ internal class StoreTest {
             "https://x.supabase.co", "key", "snap", "Messages", "Connected", "Waiting", "ic_push", mapOf("offers" to "Offers"),
             channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW), channelSound = mapOf("offers" to "offer"),
             channelVibration = mapOf("offers" to listOf(0L, 400L, 200L, 400L)), foregroundService = false,
+            color = 0xFFFF6D00.toInt(),
         )
 
         store.config = config
         assertEquals(config, Store(context).config)
-        val unnamed = config.copy(channelName = null, connectedTitle = null, connectedText = null)
+        val unnamed = config.copy(channelName = null, connectedTitle = null, connectedText = null, color = null)
         store.config = unnamed
         assertEquals(unnamed, Store(context).config)
         store.config = null

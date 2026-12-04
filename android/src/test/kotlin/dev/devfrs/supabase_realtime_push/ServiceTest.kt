@@ -155,6 +155,20 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aRejectedPairForgetsWhatTheShadeRemembered() {
+        running(foregroundService = false)
+        RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}"""))
+        store.saveError("snapshot failed: HTTP 500")
+        val error = store.lastError()
+
+        RealtimePushService.readWithoutService(context, snapshot("null"))
+
+        assertEquals(Memory(), store.memory())
+        assertEquals(Store.REJECTED, store.status)
+        assertEquals(error, store.lastError())
+    }
+
+    @Test
     fun anAnswerAboutAPairReplacedMeanwhileIsIgnored() {
         running(foregroundService = false)
         // Signed out and in as someone else while the read was in flight; the old pair is unknown now.
@@ -389,7 +403,7 @@ internal class ServiceTest {
     }
 
     @Test
-    fun startKeepsEachChannelsSoundAndVibration() {
+    fun startKeepsEachChannelsSoundAndVibrationAndTheColor() {
         SupabaseRealtimePushPlugin().also { it.context = context }.call(
             "start",
             mapOf(
@@ -397,11 +411,14 @@ internal class ServiceTest {
                 "channels" to mapOf("tasks" to "Tasks"), "channelSound" to mapOf("tasks" to "new_task"),
                 // What Dart's codec sends: an Integer, or a Long past 32 bits.
                 "channelVibration" to mapOf("tasks" to listOf(0, 400, 5_000_000_000L)),
+                // An opaque color, past Int.MAX_VALUE: a Long.
+                "color" to 0xFFFF6D00L,
             ),
         )
 
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
+        assertEquals(0xFFFF6D00.toInt(), store.config?.color)
     }
 
     @Test

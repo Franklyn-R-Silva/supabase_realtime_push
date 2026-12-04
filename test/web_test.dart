@@ -1,0 +1,63 @@
+// flutter test --platform chrome test/web_test.dart
+@TestOn('browser')
+library;
+
+import 'dart:async';
+import 'dart:js_interop';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_web_plugins/flutter_web_plugins.dart';
+import 'package:supabase_realtime_push/src/web.dart';
+
+@JS('eval')
+external void _eval(String script);
+
+/// [method] as the package's channel sends it to the web side. In a test, the
+/// framework's messages never reach the registrar on their own.
+Future<Object?> _call(String method) {
+  const codec = StandardMethodCodec();
+  final reply = Completer<Object?>();
+  webPluginRegistrar.handleFrameworkMessage(
+    'supabase_realtime_push',
+    codec.encodeMethodCall(MethodCall(method)),
+    (data) => reply.complete(codec.decodeEnvelope(data!)),
+  );
+  return reply.future;
+}
+
+void main() {
+  test('calls made together while the worker installs all return', () async {
+    // A worker still installing, which answers every call "running". Its
+    // onstatechange is one slot, as a browser's: when it activates, the
+    // handler set last and the listeners hear it.
+    _eval('''(() => {
+      const worker = new EventTarget();
+      worker.state = 'installing';
+      worker.onstatechange = null;
+      worker.postMessage = (message, [port]) => port.postMessage({ value: 'running' });
+      const registration = { installing: worker, waiting: null, active: null };
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: { register: async () => registration, addEventListener() {}, startMessages() {} },
+      });
+      globalThis.activateFakeWorker = () => {
+        worker.state = 'activated';
+        const event = new Event('statechange');
+        worker.onstatechange?.(event);
+        worker.dispatchEvent(event);
+      };
+    })()''');
+    SupabaseRealtimePushWeb.registerWith(webPluginRegistrar);
+
+    // As the example app's initState does on a first visit.
+    final calls = Future.wait([_call('launchTap'), _call('status')]);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    _eval('activateFakeWorker()');
+
+    expect(await calls.timeout(const Duration(seconds: 5)), [
+      'running',
+      'running',
+    ]);
+  });
+}

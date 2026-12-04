@@ -116,6 +116,7 @@ void main() {
         'connectedTitle': null,
         'connectedText': null,
         'smallIcon': null,
+        'color': null,
         'channels': <String, String>{},
         'channelImportance': <String, String>{},
         'channelSound': <String, String>{},
@@ -123,6 +124,15 @@ void main() {
         'foregroundService': true,
         'allowCleartext': false,
       });
+    });
+
+    test('sends color as an ARGB int', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        color: const Color(0xFFFF6D00),
+      );
+      expect((calls.single.arguments as Map)['color'], 0xFFFF6D00);
     });
 
     test('sends foregroundService', () async {

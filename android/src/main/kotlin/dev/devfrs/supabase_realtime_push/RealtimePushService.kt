@@ -441,6 +441,8 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
                 Log.w(TAG, "the server does not know this device: stopping")
                 shade.clear()
                 LastSnapshot.clear()
+                // As stop() does: the ids and revisions of a user the server no longer knows.
+                store.clearMemory()
             }
         }
         is SnapshotResult.Failed -> {
