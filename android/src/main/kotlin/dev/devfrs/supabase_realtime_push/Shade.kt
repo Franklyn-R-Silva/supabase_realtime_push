@@ -200,6 +200,7 @@ internal open class Shade(private val context: Context) {
     fun connectedNotification(config: Config?): Notification =
         NotificationCompat.Builder(context, CONNECTION_CHANNEL)
             .setSmallIcon(smallIcon(config))
+            .setColor(config?.color ?: NotificationCompat.COLOR_DEFAULT)
             .setContentTitle(config?.connectedTitle ?: context.getString(R.string.supabase_realtime_push_connected_title))
             .setContentText(config?.connectedText ?: context.getString(R.string.supabase_realtime_push_connected_text))
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -327,6 +328,7 @@ internal open class Shade(private val context: Context) {
             notify(group, GROUP_ID) {
                 NotificationCompat.Builder(context, MORE_CHANNEL)
                     .setSmallIcon(smallIcon(config))
+                    .setColor(config.color ?: NotificationCompat.COLOR_DEFAULT)
                     .setGroup(groupKey(group))
                     .setGroupSummary(true)
                     .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
@@ -364,6 +366,7 @@ internal open class Shade(private val context: Context) {
         notify(null, MORE_ID) {
             NotificationCompat.Builder(context, MORE_CHANNEL)
                 .setSmallIcon(smallIcon(config))
+                .setColor(config.color ?: NotificationCompat.COLOR_DEFAULT)
                 .setContentTitle(title)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setShowWhen(false)
@@ -403,6 +406,7 @@ internal open class Shade(private val context: Context) {
         val icon = n.largeIcon?.let { LargeIcons.get(it)?.let(Icon::createWithBitmap) ?: shownIcon(n.id) }
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(smallIcon(config))
+            .setColor(config.color ?: NotificationCompat.COLOR_DEFAULT)
             .setLargeIcon(icon)
             .setContentTitle(n.title)
             .setContentText(n.body)
@@ -480,6 +484,7 @@ internal open class Shade(private val context: Context) {
             "redacted" -> builder.setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPublicVersion(
                 NotificationCompat.Builder(context, channel)
                     .setSmallIcon(smallIcon(config))
+                    .setColor(config.color ?: NotificationCompat.COLOR_DEFAULT)
                     .setContentTitle(n.publicTitle)
                     // Its own `when` is the time of each repost, not of the notification.
                     .setShowWhen(false)

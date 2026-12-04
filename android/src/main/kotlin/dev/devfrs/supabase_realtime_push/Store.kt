@@ -28,6 +28,8 @@ internal data class Config(
     val channelVibration: Map<String, List<Long>> = emptyMap(),
     /** False: never the "connected" notification; without the exemption the service then runs only while the app is open. */
     val foregroundService: Boolean = true,
+    /** The accent color (ARGB) of every notification the package posts; null keeps Android's. */
+    val color: Int? = null,
 )
 
 internal data class Credentials(val topic: String, val secret: String)
@@ -104,6 +106,7 @@ internal class Store(context: Context) {
                     json.optJSONArray(id)?.let { pattern -> List(pattern.length()) { pattern.optLong(it) } }.orEmpty()
                 },
                 foregroundService = prefs.getBoolean("foregroundService", true),
+                color = prefs.getString("color", null)?.toIntOrNull(),
             )
         }
         set(value) {
@@ -121,6 +124,7 @@ internal class Store(context: Context) {
                 .putString("channelSound", value?.channelSound?.let { JSONObject(it).toString() })
                 .putString("channelVibration", value?.channelVibration?.let { JSONObject(it).toString() })
                 .putBoolean("foregroundService", value?.foregroundService ?: true)
+                .putString("color", value?.color?.toString())
                 .commit()
         }
 

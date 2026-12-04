@@ -7,6 +7,13 @@
   (API 36.1) and later, when the app declares
   `android.permission.POST_PROMOTED_NOTIFICATIONS` (README "Live status") and
   the user allows it. Without that, nothing changes.
+- `start(color:)`: an accent color for every notification the package posts,
+  its summaries and the "connected" one included, as FCM's
+  `default_notification_color`. Android's default grey without it.
+- On the web, calls made together before the service worker is active (the
+  first visit, or after the site's data was cleared) all return. Before, only
+  the last one did and the others waited forever, so an app that awaited one
+  at startup, as the example's `initState` does, stopped there.
 - Web: `stop` changes the state first and no longer fails when the browser's
   push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
   threw and kept the device pair, so the README's sign-out never reached

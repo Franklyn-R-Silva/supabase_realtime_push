@@ -372,7 +372,7 @@ internal class ServiceTest {
     }
 
     @Test
-    fun startKeepsEachChannelsSoundAndVibration() {
+    fun startKeepsEachChannelsSoundAndVibrationAndTheColor() {
         SupabaseRealtimePushPlugin().also { it.context = context }.call(
             "start",
             mapOf(
@@ -380,11 +380,14 @@ internal class ServiceTest {
                 "channels" to mapOf("tasks" to "Tasks"), "channelSound" to mapOf("tasks" to "new_task"),
                 // What Dart's codec sends: an Integer, or a Long past 32 bits.
                 "channelVibration" to mapOf("tasks" to listOf(0, 400, 5_000_000_000L)),
+                // An opaque color, past Int.MAX_VALUE: a Long.
+                "color" to 0xFFFF6D00L,
             ),
         )
 
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
+        assertEquals(0xFFFF6D00.toInt(), store.config?.color)
     }
 
     @Test
