@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- Android: a `stop()` made while a snapshot read was in flight stays
+  `stopped` when that read finds the device gone. Before, the status became
+  `rejected`, and an app that registers and starts again on `rejected`
+  turned the service back on.
 - Web: the `realtime-push-web` Edge Function gives up on a push service that
   has not answered in 10 s. Before, one stalled connection held the whole
   call until Supabase killed the function, and the subscriptions the other
