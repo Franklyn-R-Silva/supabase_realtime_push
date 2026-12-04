@@ -1341,10 +1341,10 @@ Play Console.
 
 ### Then the phone maker's autostart switch
 
-Xiaomi, Huawei, Honor, Oppo, Realme, OnePlus and Vivo add their own switch,
-usually "Autostart" or "App launch", and kill apps without it, or never restart
-them, exempt or not ([dontkillmyapp.com](https://dontkillmyapp.com)). After the
-exemption, offer a button that opens it:
+Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo add their own
+switch, usually "Autostart" or "App launch", and kill apps without it, or never
+restart them, exempt or not ([dontkillmyapp.com](https://dontkillmyapp.com)).
+After the exemption, offer a button that opens it:
 
 ```dart
 if (!await SupabaseRealtimePush.openAutostartSettings()) {
