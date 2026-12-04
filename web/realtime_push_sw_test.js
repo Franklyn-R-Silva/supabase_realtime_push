@@ -186,6 +186,85 @@ Deno.test("the browser reports its language, time zone and permission when they 
   check(db.get("state").status === "stopped", "still stopped");
 });
 
+Deno.test("a push tries a read that may work again up to 3 more times, while it has time", async () => {
+  const { setTimeout: wait, Date: { now } } = globalThis;
+  // The 1 to 3 s between reads, at once.
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  let reads;
+  const failing = (answer) => () => {
+    reads++;
+    return answer === "offline" ? Promise.reject(new TypeError("offline")) : Promise.resolve(new Response(null, { status: answer }));
+  };
+  try {
+    for (const [answer, expected] of [[503, 4], [408, 4], [429, 4], ["offline", 4], [404, 1], [401, 1]]) {
+      running();
+      reads = 0;
+      globalThis.fetch = failing(answer);
+      await push();
+      check(reads === expected, `${answer}: ${expected} reads, got ${reads}`);
+    }
+
+    running();
+    reads = 0;
+    globalThis.fetch = () =>
+      Promise.resolve(++reads < 3 ? new Response(null, { status: 503 }) : Response.json({ notifications: [{ id: "a", revision: 1, title: "late" }] }));
+    await push();
+    check(reads === 3 && shown.has("a"), `the third read shows it, got ${reads} reads and ${[...shown.keys()]}`);
+
+    // A read that takes 9 s leaves no time for another.
+    running();
+    reads = 0;
+    let clock = now();
+    Date.now = () => clock;
+    globalThis.fetch = () => {
+      clock += 9000;
+      return failing(503)();
+    };
+    await push();
+    check(reads === 1, `one read, got ${reads}`);
+  } finally {
+    globalThis.setTimeout = wait;
+    Date.now = now;
+  }
+});
+
+Deno.test("a stop between a push's reads ends them, and nothing is read or kept after it", async () => {
+  const { setTimeout: wait } = globalThis;
+  globalThis.setTimeout = (run, ms, ...rest) => wait(run, ms >= 1000 ? 0 : ms, ...rest);
+  try {
+    running();
+    let reads = 0;
+    let stopped;
+    globalThis.fetch = () => {
+      // The user signs out while the first read is in flight.
+      if (++reads === 1) stopped = call({ method: "stop", forgetDevice: true });
+      return Promise.resolve(new Response(null, { status: 503 }));
+    };
+    await push();
+    await stopped;
+    check(reads === 1, `no read after the stop, got ${reads}`);
+    check(db.size === 0, `nothing kept after it, got ${[...db.keys()]}`);
+  } finally {
+    globalThis.setTimeout = wait;
+  }
+});
+
+Deno.test("stop(forgetDevice: true) forgets the pair even when the push service errs", async () => {
+  running();
+  db.set("memory", { alerted: { a: 1 }, dismissed: {} });
+  const getSubscription = registration.pushManager.getSubscription;
+  // The Push API lets getSubscription() reject with an AbortError.
+  registration.pushManager.getSubscription = () =>
+    Promise.reject(new DOMException("Error retrieving push subscription.", "AbortError"));
+  let reply;
+  await dispatch("message", { data: { method: "stop", forgetDevice: true }, ports: [{ postMessage: (m) => (reply = m) }] });
+  registration.pushManager.getSubscription = getSubscription;
+
+  check(!db.has("state"), `the pair is gone, got ${JSON.stringify(db.get("state"))}`);
+  check(!db.has("memory"), "and the memory");
+  check(reply && !("error" in reply), `stop answered without an error, got ${JSON.stringify(reply)}`);
+});
+
 // Chrome resolves showNotification once the notification is up, after fetching
 // its image: a push that brings A, then B with an image, holds the queue while
 // B's image downloads. Resolves once A shows, with the push and B's release.

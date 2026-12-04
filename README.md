@@ -193,6 +193,7 @@ It creates, in `public`:
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
 | `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
+| `realtime_push_due` | `realtime_push_signal_due()` | Where its last run stopped, so the next one starts there |
 | `realtime_push_web_gone(p_endpoints)` | the Edge Function (`service_role`) | Clears subscriptions the push service says are gone |
 
 The phone calls its functions through the Data API with
@@ -394,8 +395,10 @@ older notification of the same key stays as it is, and marking read leaves it
 alone; then it shows with that time. A notification sent with the same key
 in the meantime replaces it for good: it never shows, and the badge does not
 count it. To wake the phones at that time, run
-`realtime_push_signal_due()` every minute with `pg_cron`; without it, or for
-a minute it misses, the reminder shows at the phone's next periodic check
+`realtime_push_signal_due()` every minute with `pg_cron`. A late or skipped
+run is made up by the next one, but a row whose transaction commits after its
+`send_at` can be missed: schedule it at least a few seconds ahead. Without the
+job, or for such a row, the reminder shows at the phone's next periodic check
 (about every 5 minutes, longer in Doze); a browser has none and shows it at
 its next push:
 
@@ -551,8 +554,8 @@ connection open longer, and every signal still leaves at the one commit.
 Users with more than one phone (up to 10) take more of the limit.
 
 Chunks with a `p_send_at` are signalled when they become due, not as each
-call returns: `realtime_push_signal_due()` signals every user due in the
-last minute at one commit. So give each chunk a later `p_send_at`, at least
+call returns: `realtime_push_signal_due()` signals every user due since its
+last run at one commit. So give each chunk a later `p_send_at`, at least
 a minute apart.
 
 When the user opens it in the app, clear it everywhere:
@@ -722,8 +725,10 @@ Limits on the web:
   that origin, like a session token in `localStorage`.
 - A notification already shown when it expires stays until the next push:
   there is no timer to remove it.
-- The browser reads the snapshot only on a push or at `start`: a read that
-  fails is not retried, and the shade stays as it was until the next push.
+- The browser reads the snapshot only on a push or at `start`. A push tries
+  a read that failed with a network error, HTTP 5xx, 408 or 429 up to 3 more
+  times, 1 to 3 s apart, for about 10 s; after that, or after any other
+  failure, the shade stays as it was until the next push.
 - Only the push services of Chrome, Firefox, Safari and Edge are taken
   (`fcm.googleapis.com`, `updates.push.services.mozilla.com`,
   `web.push.apple.com`, `*.notify.windows.com`): the function posts to the
@@ -1031,6 +1036,7 @@ await SupabaseRealtimePush.start(
   supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
   publishableKey: '<publishable or anon key>',
   channelName: 'Messages',
+  color: const Color(0xFF00897B),
   channels: {
     'chat': 'Chat',
     'offers': PushChannel('Offers', importance: PushImportance.low),
@@ -1085,6 +1091,10 @@ await SupabaseRealtimePush.start(
   that channel's settings, and a new sound or vibration is ignored. To change
   them, give the channel a new id. A channel you stop declaring is deleted
   at the next `start`; declaring it again brings back the user's settings.
+- `color` tints every notification the package posts, its summaries and the
+  "connected" one included: Android draws the small icon and the app name in
+  it, as FCM apps set `default_notification_color`. Without it, Android's
+  default grey. It is one color for the app, not per notification.
 - The ready-made inbox sets none of them.
 
 ## Live status

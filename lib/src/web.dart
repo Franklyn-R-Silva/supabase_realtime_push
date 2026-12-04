@@ -37,7 +37,7 @@ extension type _Registration._(JSObject _) implements JSObject {
 
 extension type _Worker._(JSObject _) implements JSObject {
   external String get state;
-  external set onstatechange(JSFunction? handler);
+  external void addEventListener(String type, JSFunction listener);
   external void postMessage(JSAny? message, JSArray<JSObject> transfer);
 }
 
@@ -153,18 +153,23 @@ abstract final class SupabaseRealtimePushWeb {
     // Only an active worker may subscribe to push.
     if (worker.state != 'activated') {
       final activated = Completer<void>();
-      worker.onstatechange = (JSObject _) {
-        if (activated.isCompleted) return;
-        if (worker.state == 'activated') activated.complete();
-        if (worker.state == 'redundant') {
-          activated.completeError(
-            PlatformException(
-              code: '${call.method}_failed',
-              message: 'the service worker failed to install',
-            ),
-          );
-        }
-      }.toJS;
+      // A listener, not onstatechange: every call gets the same worker, and
+      // that one slot would keep only the last call's handler.
+      worker.addEventListener(
+        'statechange',
+        (JSObject _) {
+          if (activated.isCompleted) return;
+          if (worker.state == 'activated') activated.complete();
+          if (worker.state == 'redundant') {
+            activated.completeError(
+              PlatformException(
+                code: '${call.method}_failed',
+                message: 'the service worker failed to install',
+              ),
+            );
+          }
+        }.toJS,
+      );
       await activated.future;
     }
 

@@ -80,11 +80,13 @@ function prune(revisions, listed) {
   for (const id of others.slice(200)) delete revisions[id];
 }
 
+// True when the read failed in a way a retry seconds later may fix, as on Android: a
+// network error, the timeout, HTTP 5xx, 408 or 429. The shade stays as it is.
 async function sync() {
   const state = await idb('get', 'state');
   if (state?.status !== 'running') return;
-  const response = await rpc(state, state.snapshotFunction, {});
-  if (!response.ok) return; // The shade stays as it is until the next push.
+  const response = await rpc(state, state.snapshotFunction, {}).catch(() => null);
+  if (!response?.ok) return !response || response.status >= 500 || response.status === 408 || response.status === 429;
   const snapshot = await response.json();
   if (snapshot === null) {
     // Not registered: clear, and stop until the next start.
@@ -208,13 +210,15 @@ async function command(message) {
       return null;
     }
     case 'stop':
-      await closeAll();
-      await unsubscribe();
+      // The state first: a push service that errs must not keep the pair, or fail a sign-out.
+      // A subscription left behind wakes a worker that is stopped, which shows nothing.
       if (message.forgetDevice) {
         for (const key of ['state', 'memory', 'launchTap', 'reported']) await idb('delete', key);
       } else if (state) {
         await idb('put', { ...state, status: 'stopped' }, 'state');
       }
+      await closeAll();
+      await unsubscribe().catch(() => {});
       return null;
     case 'launchTap': {
       const tap = await idb('get', 'launchTap');
@@ -238,7 +242,19 @@ self.addEventListener('message', (event) => {
   );
 });
 
-self.addEventListener('push', (event) => event.waitUntil(serial(sync)));
+// Up to 3 more reads, 1 to 3 s apart at random (a send to the whole fleet wakes every browser in
+// the same second), none starting 10 s past the push: with the read's own 10 s, it ends well before
+// the 30 s or so a browser may give a push event. Each read queues alone: a stop() is not held up.
+async function pushed() {
+  const deadline = Date.now() + 10000;
+  for (let retry = 0; (await serial(sync)) && retry < 3; retry++) {
+    const wait = 1000 + 2000 * Math.random();
+    if (Date.now() + wait > deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
+}
+
+self.addEventListener('push', (event) => event.waitUntil(pushed()));
 
 self.addEventListener('notificationclose', (event) => {
   // In the queue: a push in flight writes back the whole memory it read, which would undo it.

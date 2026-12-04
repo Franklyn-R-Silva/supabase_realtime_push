@@ -20,6 +20,7 @@ flutter pub get
 dart format --output=none --set-exit-if-changed .
 flutter analyze --fatal-infos
 flutter test
+flutter test --platform chrome test/web_test.dart  # needs Chrome
 # Kotlin unit tests (from example/android, after `flutter build apk --config-only` in example/)
 ./gradlew :supabase_realtime_push:testDebugUnitTest
 # SQL tests on a throwaway Postgres (needs Docker)
