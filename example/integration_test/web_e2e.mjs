@@ -37,12 +37,9 @@ async function check(name, seconds, test) {
 
 // Google Chrome, which has the keys of Google's push service that Chromium
 // builds lack, with a profile of its own: Chrome has no push in the incognito
-// kind of context that a plain launch makes. Without Playwright's
-// --disable-background-networking, which may keep it off that push service.
+// kind of context that a plain launch makes.
 const context = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'web-e2e-')), {
   channel: 'chrome',
-  headless: false,
-  ignoreDefaultArgs: ['--disable-background-networking'],
   // Granted, not prompted: the test cannot click the browser's prompt.
   permissions: ['notifications'],
 });
