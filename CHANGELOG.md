@@ -2,6 +2,11 @@
 
 ## 0.3.0 - Unreleased
 
+- Web: the `realtime-push-web` Edge Function gives up on a push service that
+  has not answered in 10 s. Before, one stalled connection held the whole
+  call until Supabase killed the function, and the subscriptions the other
+  push services reported gone in that call were never cleared. Deploy the
+  function again to get it.
 - Web: the snapshot's `badge` sets the app icon's badge through the Badging
   API, in an installed web app (Chrome and Edge on Windows, macOS and
   ChromeOS, Safari for a web app added to the home screen or the Dock). 0,

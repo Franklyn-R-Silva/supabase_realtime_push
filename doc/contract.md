@@ -530,7 +530,8 @@ its `REALTIME_PUSH_SECRET` gets 403 and sends nothing; a body without an
 with `TTL: 2419200`, `Topic: changed`, `Urgency: high` and
 `Authorization: vapid t=<JWT>, k=<VAPID_PUBLIC_KEY>` (RFC 8292: ES256, `aud`
 the endpoint's origin, `exp` 12 hours ahead, `sub` `VAPID_SUBJECT`), signed
-with Web Crypto, all at once. The endpoints answered 404 or 410 go, in one
+with Web Crypto, all at once. A push service that has not answered in 10 s
+is given up on, as a failed push. The endpoints answered 404 or 410 go, in one
 call, to `realtime_push_web_gone` with `SUPABASE_SERVICE_ROLE_KEY` in
 `apikey` (and as the bearer when it is a JWT). It answers 204.
 
