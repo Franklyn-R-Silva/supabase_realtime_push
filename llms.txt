@@ -16,6 +16,12 @@ Use it for company phones without Google, fleets that install an APK outside the
 3. After sign-in, with the app on screen (Android 12+ refuses to start the service from the background): `device()`, the `realtime_push_register` rpc, then `start()`.
 
 ```dart
+// The same two values main() gives
+// Supabase.initialize(url: supabaseUrl, publishableKey: publishableKey),
+// so the service never gets a key from another project.
+const supabaseUrl = 'https://<ref>.supabase.co';
+const publishableKey = '<publishable or anon key>';
+
 final supabase = Supabase.instance.client;
 
 await SupabaseRealtimePush.requestNotificationPermission();
@@ -26,8 +32,8 @@ if (!await SupabaseRealtimePush.isIgnoringBatteryOptimizations()) {
 final device = await SupabaseRealtimePush.device();
 await supabase.rpc('realtime_push_register', params: device.registerParams);
 await SupabaseRealtimePush.start(
-  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
-  publishableKey: '<publishable or anon key>',
+  supabaseUrl: Uri.parse(supabaseUrl),
+  publishableKey: publishableKey,
   channelName: 'Messages',
 );
 ```
