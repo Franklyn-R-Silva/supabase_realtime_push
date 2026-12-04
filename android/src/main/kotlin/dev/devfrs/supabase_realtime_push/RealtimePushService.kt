@@ -436,10 +436,14 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             reportIfChanged(context, http, config, credentials, store)
         }
         is SnapshotResult.Rejected -> {
-            Log.w(TAG, "the server does not know this device: stopping")
-            store.status = Store.REJECTED
-            shade.clear()
-            LastSnapshot.clear()
+            // A stop() while this was in flight wins, and has cleared everything: rejected, the app would start it again.
+            if (store.changeStatus(Store.RUNNING, Store.REJECTED)) {
+                Log.w(TAG, "the server does not know this device: stopping")
+                shade.clear()
+                LastSnapshot.clear()
+                // As stop() does: the ids and revisions of a user the server no longer knows.
+                store.clearMemory()
+            }
         }
         is SnapshotResult.Failed -> {
             val reason = "snapshot failed: ${result.reason}"

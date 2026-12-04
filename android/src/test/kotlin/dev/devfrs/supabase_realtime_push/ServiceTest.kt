@@ -138,6 +138,37 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aStopWhileTheSnapshotIsInFlightStaysStoppedWhenTheAnswerIsNull() {
+        running(foregroundService = false)
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+        // The user turns it off while the read is in flight, and the server has just deleted the device.
+        val stoppedMeanwhile = OkHttpClient.Builder().addInterceptor { chain ->
+            plugin.call("stop", mapOf("forgetDevice" to false))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body("null".toResponseBody()).build()
+        }.build()
+
+        RealtimePushService.readWithoutService(context, stoppedMeanwhile)
+
+        // Rejected, the app would register and start again, undoing the user's stop.
+        assertEquals(Store.STOPPED, store.status)
+    }
+
+    @Test
+    fun aRejectedPairForgetsWhatTheShadeRemembered() {
+        running(foregroundService = false)
+        RealtimePushService.readWithoutService(context, snapshot("""{"notifications":[{"id":"a","revision":1,"title":"Hi"}]}"""))
+        store.saveError("snapshot failed: HTTP 500")
+        val error = store.lastError()
+
+        RealtimePushService.readWithoutService(context, snapshot("null"))
+
+        assertEquals(Memory(), store.memory())
+        assertEquals(Store.REJECTED, store.status)
+        assertEquals(error, store.lastError())
+    }
+
+    @Test
     fun anAnswerAboutAPairReplacedMeanwhileIsIgnored() {
         running(foregroundService = false)
         // Signed out and in as someone else while the read was in flight; the old pair is unknown now.

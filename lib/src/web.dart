@@ -111,13 +111,13 @@ abstract final class SupabaseRealtimePushWeb {
   static Future<Object?> _handle(MethodCall call) async {
     switch (call.method) {
       case 'start':
-        if (!await _granted()) {
-          throw PlatformException(
-            code: 'start_failed',
-            message: 'notification permission not granted',
-          );
-        }
-        return _ask(call);
+        // Refused, the worker reports it for device health, then fails the call.
+        return _ask(
+          MethodCall('start', {
+            ...call.arguments as Map,
+            'notifications': await _granted(),
+          }),
+        );
       case 'stop':
         final arguments = call.arguments;
         if (arguments is Map && arguments['forgetDevice'] == true) {

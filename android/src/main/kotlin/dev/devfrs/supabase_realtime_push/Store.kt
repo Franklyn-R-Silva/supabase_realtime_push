@@ -133,8 +133,13 @@ internal class Store(context: Context) {
     var status: String
         get() = if (credentials() == null) UNREGISTERED else prefs.getString(STATUS, null) ?: STOPPED
         set(value) {
-            prefs.edit().putString(STATUS, value).commit()
+            synchronized(LOCK) { prefs.edit().putString(STATUS, value).commit() }
         }
+
+    /** Sets [to] only while the status is still [from]: a write that came first, such as stop()'s, wins. */
+    fun changeStatus(from: String, to: String): Boolean = synchronized(LOCK) {
+        (status == from).also { if (it) status = to }
+    }
 
     fun memory() = Memory(
         alerted = readMap(ALERTED) { json, id -> json.optLong(id) },
