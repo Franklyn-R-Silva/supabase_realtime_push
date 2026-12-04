@@ -2,6 +2,10 @@
 
 ## 0.3.0 - Unreleased
 
+- `realtime_push_report` keeps the keys it knows and leaves out the others,
+  instead of refusing the whole report. A newer version of the package that
+  sends a new key then still updates device health against this script.
+  Scripts before this one still refuse it: run the script again to get it.
 - Android no longer saves what its notifications say. The shade remembered
   each shown notification's full content (title, body, `data`, picture URLs)
   in `SharedPreferences`, which Auto Backup copies; it now keeps a SHA-256 of

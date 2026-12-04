@@ -798,8 +798,9 @@ $$;
 
 -- Called by the device without a session, like the snapshot: true once
 -- stored, null for a wrong pair. p_info comes from the phone, so anything but
--- an object of the keys below, at most 4 KB, is error 22023. It updates one
--- row and signals nothing: a device calling it in a loop wakes no phone.
+-- an object of at most 4 KB is error 22023, and only the keys below are kept.
+-- It updates one row and signals nothing: a device calling it in a loop wakes
+-- no phone.
 create or replace function public.realtime_push_report(p_topic text, p_secret text, p_info jsonb)
 returns boolean
 language plpgsql
@@ -808,12 +809,15 @@ security definer
 set search_path = ''
 as $$
 begin
-  if jsonb_typeof(p_info) is distinct from 'object'
-     or octet_length(p_info::text) > 4096
-     or p_info - array['exempt', 'notifications', 'mutedChannels', 'foregroundService', 'sdk', 'appVersion', 'locale', 'timeZone'] <> '{}' then
-    raise exception 'realtime_push_report: info must be an object of the known keys, at most 4 KB'
+  if jsonb_typeof(p_info) is distinct from 'object' or octet_length(p_info::text) > 4096 then
+    raise exception 'realtime_push_report: info must be an object, at most 4 KB'
       using errcode = '22023';
   end if;
+  -- A newer package's keys are left out, not refused: refusing would lose the whole report
+  -- until this script is run again.
+  p_info := p_info - array(select k from jsonb_object_keys(p_info) k
+                           where k <> all (array['exempt', 'notifications', 'mutedChannels', 'foregroundService',
+                                                 'sdk', 'appVersion', 'locale', 'timeZone']));
 
   update public.realtime_push_devices
      -- A time zone this database does not know is left out, so at time zone with it never fails a

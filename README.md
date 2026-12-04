@@ -1342,7 +1342,10 @@ language, such as `pt-BR`, and `timeZone`, such as `America/Recife`) and
 `reported_at` its time. Both stay `null` until the phone reports, for example
 while it runs a version of your app from before this feature. `topic` is what
 `realtime_push_send` takes as `p_device`, to reach only that device; the view
-never shows its secret.
+never shows its secret. Keys `realtime_push.sql` does not know yet, sent by a
+newer version of the package, are left out and the rest is stored: run the
+script again to get them. The 0.2.0 script refuses the whole report instead
+(error `22023`).
 
 ## Security
 
@@ -1380,8 +1383,8 @@ never shows its secret.
   health](#device-health)). That is all: no notification content, and nothing
   that identifies the phone or its user beyond the row it already has. Only
   `service_role` can read it. A browser reports only whether its notifications
-  are on, its language and its time zone. The database refuses a report with
-  other keys or over 4 KB, and a report signals nothing.
+  are on, its language and its time zone. The database keeps only the keys it
+  knows, refuses a report over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
 
