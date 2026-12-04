@@ -81,6 +81,9 @@ internal open class Shade(private val context: Context) {
         /** On a posted notification, set only when its picture is there; on the reply intent, the URL. */
         const val EXTRA_IMAGE = "dev.devfrs.supabase_realtime_push.IMAGE"
 
+        /** On the reply intent, the memory's [signature] of what the notification showed when posted, for [replyFailed]. */
+        const val EXTRA_SIGNATURE = "dev.devfrs.supabase_realtime_push.SIGNATURE"
+
         const val EXTRA_SEAL = "dev.devfrs.supabase_realtime_push.SEAL"
 
         /** What a file in `res/raw` can be named, without its extension. */
@@ -221,7 +224,7 @@ internal open class Shade(private val context: Context) {
         plan.post.forEachIndexed { i, post ->
             // A stop() waiting on the lock gets in within one gap.
             if (i > 0 && store.status != Store.RUNNING) return
-            notify(post, config, now - i, clockOffset = snapshot.clockOffset)
+            notify(post, config, now - i, clockOffset = snapshot.clockOffset, posted = signature(post))
         }
         store.saveMemory(plan.memory)
         more(snapshot.more, config)
@@ -253,11 +256,11 @@ internal open class Shade(private val context: Context) {
     /**
      * The reply typed under [n], or the action tapped on it ([text] empty), did not reach the server.
      * Posted again, alerting, with "Not sent" in the header, the text under it and its actions to try
-     * again. Posted even if a snapshot removed [n] meanwhile, or posted a newer revision: the next snapshot
-     * takes it away or puts that one back, the text is not lost silently. Not if [n] expired meanwhile: it is
-     * removed, as reconciling does.
+     * again. Posted even if a snapshot removed or changed [n] meanwhile: the next snapshot takes it away or
+     * puts the change back, the text is not lost silently. Not if [n] expired meanwhile: it is removed, as
+     * reconciling does. [posted]: the intent's [EXTRA_SIGNATURE].
      */
-    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config): Unit = synchronized(LOCK) {
+    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config, posted: String?): Unit = synchronized(LOCK) {
         // After stop(), nothing of the previous user's goes back in the shade.
         if (store.status != Store.RUNNING) return
         // On the phone's clock, as the Reply intent keeps it. Reposted, it would alert and vanish at once.
@@ -268,12 +271,15 @@ internal open class Shade(private val context: Context) {
         val shown = manager.activeNotifications.firstOrNull { it.id == NOTIFICATION_ID && it.tag == n.id }?.notification
         // The badge rides on one notification, and a snapshot may have moved it while the reply was in flight: keep what shows now.
         val badge = shown?.number?.takeIf { it > 0 }
-        // Forgetting what was posted makes the next snapshot put the newer revision back over this one.
-        if ((shown?.extras?.getLong(EXTRA_REVISION, Long.MIN_VALUE) ?: Long.MIN_VALUE) > n.revision) {
-            val memory = store.memory()
-            store.saveMemory(memory.copy(posted = memory.posted - n.id))
-        }
-        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text)
+        // A snapshot changed it while the reply was in flight, a newer revision or a quiet update of the same one:
+        // forgetting what was posted makes the next snapshot put that back over this older content.
+        val memory = store.memory()
+        // A 0.2.0 intent, still in the shade after the upgrade, has no signature: only a newer revision shows a change.
+        val shownRevision = shown?.extras?.getLong(EXTRA_REVISION, Long.MIN_VALUE) ?: Long.MIN_VALUE
+        val changed = if (posted == null) shownRevision > n.revision else memory.posted[n.id] != posted
+        if (changed) store.saveMemory(memory.copy(posted = memory.posted - n.id))
+        // What this repost shows is what [posted] describes, so a failure from its own intents compares the same way.
+        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text, posted = posted)
     }
 
     fun clear() = synchronized(LOCK) {
@@ -360,8 +366,8 @@ internal open class Shade(private val context: Context) {
         }
     }
 
-    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null, clockOffset: Long = 0) =
-        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent, clockOffset) }
+    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null, clockOffset: Long = 0, posted: String?) =
+        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent, clockOffset, posted) }
 
     private fun notify(tag: String?, id: Int, make: () -> Notification) {
         try {
@@ -380,7 +386,7 @@ internal open class Shade(private val context: Context) {
         lastPostAt = SystemClock.elapsedRealtime()
     }
 
-    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?, clockOffset: Long): Notification {
+    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?, clockOffset: Long, posted: String?): Notification {
         val n = post.notification
         val declared = n.channel?.takeIf { it in config.channels }
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
@@ -450,8 +456,8 @@ internal open class Shade(private val context: Context) {
         n.expiresAt?.let { builder.setTimeoutAfter((it - System.currentTimeMillis() - clockOffset).coerceAtLeast(1)) }
         // Android shows 3 actions. In this order, past 3: Mark as read is left out first, then the last buttons.
         val room = if (n.reply) 2 else 3
-        if (n.reply) builder.addAction(replyAction(n, clockOffset))
-        for (button in n.actions.take(room)) builder.addAction(replyAction(n, clockOffset, button))
+        if (n.reply) builder.addAction(replyAction(n, clockOffset, posted))
+        for (button in n.actions.take(room)) builder.addAction(replyAction(n, clockOffset, posted, button))
         if (n.markRead && n.actions.size < room) builder.addAction(readAction(n))
         when (n.lockScreen) {
             "hidden" -> builder.setVisibility(NotificationCompat.VISIBILITY_SECRET)
@@ -551,7 +557,7 @@ internal open class Shade(private val context: Context) {
      * [replyFailed] needs to post [n] again, in case a snapshot removed it meanwhile, sealed ([seal])
      * because the Reply intent is mutable. A button's is not, and is sealed too: same receiver, same check.
      */
-    private fun replyAction(n: SnapshotNotification, clockOffset: Long, button: SnapshotAction? = null): NotificationCompat.Action {
+    private fun replyAction(n: SnapshotNotification, clockOffset: Long, posted: String?, button: SnapshotAction? = null): NotificationCompat.Action {
         val label = button?.title ?: context.getString(R.string.supabase_realtime_push_reply)
         val intent = Intent(context, ReplyReceiver::class.java)
             .setAction(ACTION_REPLY)
@@ -579,6 +585,7 @@ internal open class Shade(private val context: Context) {
             .putExtra(EXTRA_ACTIONS, actionsJson(n.actions))
             .putExtra(EXTRA_SENDER, n.sender)
             .putExtra(EXTRA_CONVERSATION_TITLE, n.conversationTitle)
+            .putExtra(EXTRA_SIGNATURE, posted)
         n.time?.let { intent.putExtra(EXTRA_TIME, it) }
         n.progress?.let {
             intent.putExtra(EXTRA_PROGRESS_VALUE, it.value).putExtra(EXTRA_PROGRESS_MAX, it.max).putExtra(EXTRA_PROGRESS_INDETERMINATE, it.indeterminate)
