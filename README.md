@@ -77,7 +77,8 @@ Firebase: it shares one connection among all the apps on a phone. The cost is
 real: each phone holds a connection to your server while its screen is on.
 Android also shows a small "connected" notification unless the app is exempt
 from battery optimization. Ask for the exemption once when the user turns
-notifications on (one tap, or none on a managed fleet) and it goes away. If
+notifications on (one tap) and it goes away. On a managed fleet, some device
+management tools grant it with no tap ([doc/fleets.md](doc/fleets.md)). If
 you cannot ask, `start(foregroundService: false)` never shows it, and
 notifications then arrive more slowly with the app closed (see
 [Battery](#battery-and-the-connected-notification)).
@@ -1425,9 +1426,11 @@ if (!await SupabaseRealtimePush.isIgnoringBatteryOptimizations()) {
   The package never declares it for you (see Google Play below).
 - A user who grants it later loses the notification at the service's next
   check, within a few minutes, or at once when the app is next opened.
-- **Company fleets:** many device management (MDM) tools can put an app on the
-  battery-optimization allowlist of every phone, so nobody has to tap
-  anything. Look for "battery optimization" in your MDM's app policies.
+- **Company fleets:** Android Enterprise has no setting for it, but Samsung
+  (Knox) and Zebra policies in your device management (MDM) tool can put the
+  app on the allowlist of every phone, so nobody has to tap anything. See
+  [doc/fleets.md](doc/fleets.md), which also covers granting the notification
+  permission and sending the Supabase URL and key from the MDM.
 
 **Google Play:** asking for the exemption directly is
 [acceptable](https://developer.android.com/training/monitoring-device-state/doze-standby#exemption-cases)
