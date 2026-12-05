@@ -1,11 +1,14 @@
 package dev.devfrs.supabase_realtime_push
 
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 internal class PhoenixTest {
     // A fake token ({"alg":"HS256"}.{"role":"anon"}."signature"), joined at run time so it is never a literal.
@@ -148,5 +151,50 @@ internal class PhoenixTest {
             assertTrue(Phoenix.reconnectDelayMs(attempt = 4, joinedForMs = 0L) in 15_000L..45_000L)
             assertTrue(Phoenix.reconnectDelayMs(attempt = 0, joinedForMs = Phoenix.LONG_SESSION_MS) in 0L..5_000L)
         }
+    }
+
+    @Test
+    fun theLoadTestSendsTheseFramesAndWaitsTheseDelays() {
+        // tool/loadtest/phoenix.js, the load test's copy of Phoenix, is checked against the same file.
+        val cases = JSONObject(File("../tool/loadtest/phoenix_cases.json").readText())
+        for (name in cases.keys()) {
+            val list = cases.getJSONArray(name)
+            for (i in 0 until list.length()) {
+                val args = list.getJSONArray(i).getJSONArray(0)
+                val actual: Any? = when (name) {
+                    "HEARTBEAT_MS" -> Phoenix.HEARTBEAT_MS
+                    "OPEN_TIMEOUT_MS" -> PhoenixSocket.OPEN_TIMEOUT_MS
+                    "JOIN_TIMEOUT_MS" -> PhoenixSocket.JOIN_TIMEOUT_MS
+                    "CHECK_TIMEOUT_MS" -> PhoenixSocket.CHECK_TIMEOUT_MS
+                    "WATCH_INTERVAL_MS" -> RealtimePushService.WATCH_INTERVAL_MS
+                    "REFUSALS_BEFORE_WAIT" -> RealtimePushService.REFUSALS_BEFORE_WAIT
+                    "SNAPSHOT_RETRIES" -> RealtimePushService.SNAPSHOT_RETRIES
+                    "backoffMs" -> Phoenix.backoffMs(args.getInt(0))
+                    "reconnectDelayMs" -> Phoenix.reconnectDelayMs(args.getInt(0), args.getLong(1), args.getDouble(2))
+                    "nextAttempt" -> Phoenix.nextAttempt(args.getInt(0), args.getLong(1))
+                    "snapshotRetryable" -> Phoenix.snapshotRetryable(args.getInt(0))
+                    "snapshotRetryDelayMs" -> Phoenix.snapshotRetryDelayMs(args.getInt(0), args.getDouble(1))
+                    "websocketUrl" -> Phoenix.websocketUrl(args.getString(0), args.getString(1))
+                    "channelTopic" -> Phoenix.channelTopic(args.getString(0))
+                    "isJwt" -> Phoenix.isJwt(args.getString(0))
+                    "join" -> JSONObject(Phoenix.join(args.getString(0), args.getString(1), args.getString(2), args.optBoolean(3)))
+                    "heartbeat" -> JSONObject(Phoenix.heartbeat(args.getString(0)))
+                    "parse" -> Phoenix.parse(args.getString(0))?.let { f ->
+                        JSONArray(listOf(f.topic, f.event, f.ref, f.status).map { it ?: JSONObject.NULL })
+                    }
+                    else -> fail("phoenix_cases.json: Phoenix has no $name")
+                }
+                val expected = list.getJSONArray(i).get(1)
+                assertTrue(same(expected, actual ?: JSONObject.NULL), "$name$args is $actual, not $expected")
+            }
+        }
+    }
+
+    // JSONObject.similar is not in Android's org.json.
+    private fun same(a: Any?, b: Any?): Boolean = when {
+        a is JSONObject && b is JSONObject -> a.length() == b.length() && a.keys().asSequence().all { b.has(it) && same(a.get(it), b.get(it)) }
+        a is JSONArray && b is JSONArray -> a.length() == b.length() && (0 until a.length()).all { same(a.get(it), b.get(it)) }
+        a is Number && b is Number -> a.toDouble() == b.toDouble()
+        else -> a == b
     }
 }

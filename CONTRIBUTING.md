@@ -12,6 +12,7 @@ Thanks for helping. Issues and PRs are welcome; a short report beats none.
 | `supabase/` | The SQL your project runs (tables and functions the service talks to), and the Edge Function that wakes browsers |
 | `doc/contract.md` | How the three talk to each other. Change it in the same PR as the code |
 | `example/` | A small app that registers the device and starts the service |
+| `tool/loadtest/` | The load test: thousands of simulated devices in k6, run by hand before a release that changes the socket, the signal or the SQL ([its README](tool/loadtest/README.md)). Not in the package |
 
 ## Before you open a PR
 
@@ -25,9 +26,9 @@ flutter test --platform chrome test/web_test.dart  # needs Chrome
 ./gradlew :supabase_realtime_push:testDebugUnitTest
 # SQL tests on a throwaway Postgres (needs Docker)
 tool/test_sql.sh
-# Edge Function and service worker tests (needs Deno, or Docker as below)
-tar -c supabase/functions web | docker run -i --rm denoland/deno:2.5.6 \
-  sh -c 'mkdir /w && tar -x -C /w && cd /w && deno test --allow-env supabase/functions/ web/'
+# Edge Function, service worker and load test frame tests (needs Deno, or Docker as below)
+tar -c --exclude=tool/loadtest/out supabase/functions web tool/loadtest | docker run -i --rm denoland/deno:2.5.6 \
+  sh -c 'mkdir /w && tar -x -C /w && cd /w && deno test --allow-env supabase/functions/ web/ tool/loadtest/'
 ```
 
 CI runs the same checks on every PR.

@@ -6,12 +6,14 @@ on:
     paths:
       - android/**
       - example/android/**
+      - tool/loadtest/phoenix_cases.json
       - .github/workflows/android.yaml
   pull_request:
     branches: [main]
     paths:
       - android/**
       - example/android/**
+      - tool/loadtest/phoenix_cases.json
       - .github/workflows/android.yaml
   # release.yaml runs it on every version tag, path filter or not.
   workflow_call:
