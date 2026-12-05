@@ -12,6 +12,7 @@ Thanks for helping. Issues and PRs are welcome; a short report beats none.
 | `supabase/` | The SQL your project runs (tables and functions the service talks to), and the Edge Function that wakes browsers |
 | `doc/contract.md` | How the three talk to each other. Change it in the same PR as the code |
 | `example/` | A small app that registers the device and starts the service |
+| `tool/loadtest/` | The load test: thousands of simulated devices in k6, run by hand before a release that changes the socket, the signal or the SQL ([its README](tool/loadtest/README.md)). Not in the package |
 
 ## Before you open a PR
 
@@ -25,9 +26,9 @@ flutter test --platform chrome test/web_test.dart  # needs Chrome
 ./gradlew :supabase_realtime_push:testDebugUnitTest
 # SQL tests on a throwaway Postgres (needs Docker)
 tool/test_sql.sh
-# Edge Function and service worker tests (needs Deno, or Docker as below)
-tar -c supabase/functions web | docker run -i --rm denoland/deno:2.5.6 \
-  sh -c 'mkdir /w && tar -x -C /w && cd /w && deno test --allow-env supabase/functions/ web/'
+# Edge Function, service worker and load test frame tests (needs Deno, or Docker as below)
+tar -c --exclude=tool/loadtest/out supabase/functions web tool/loadtest | docker run -i --rm denoland/deno:2.5.6 \
+  sh -c 'mkdir /w && tar -x -C /w && cd /w && deno test --allow-env supabase/functions/ web/ tool/loadtest/'
 ```
 
 CI runs the same checks on every PR.
@@ -85,6 +86,13 @@ Then the test ends; flutter test force stops the app and, with
   is not measured; it needs a phone;
 - deleting the device row: status `rejected`.
 
+Last, without the app, with `private_channels` on:
+[`private_join.ts`](example/integration_test/private_join.ts), in Deno's
+Docker image, joins a device's topic as a private channel, as
+`start(privateChannel: true)` does, and gets `realtime_push_signal`'s signal;
+a topic one character short, which the `realtime_push_listen` policy does not
+allow, is refused.
+
 Those are emulator numbers, not a phone's. `image` is not covered: the emulator
 would have to trust an https server's certificate. The table in
 [Before a release](#before-a-release) is still for real phones.
@@ -96,6 +104,32 @@ on `adb`, from the repository root:
 supabase init   # once; do not commit the config it writes under supabase/
 supabase start
 example/integration_test/e2e.sh
+```
+
+The workflow's `web` job checks the web path in headless Google Chrome,
+driven by Playwright, against a local Supabase of its own. Chrome, because
+Chromium builds lack the keys of Google's push service; with a profile of its
+own, because in an incognito-like context subscribing is refused.
+[`example/integration_test/web_e2e.sh`](example/integration_test/web_e2e.sh)
+makes a VAPID key pair, serves the realtime-push-web Edge Function with
+`supabase functions serve`, points `realtime_push_web_config` at it through
+`pg_net`, and builds
+[`web_e2e.dart`](example/integration_test/web_e2e.dart) as a web app that
+signs in, registers the browser and calls `start`.
+[`web_e2e.mjs`](example/integration_test/web_e2e.mjs) opens it with the
+notification permission granted and reads the worker's notifications with
+`getNotifications()`. It checks that:
+
+- `start` subscribes the browser to Google's push service;
+- a `realtime_push_send` from `psql` shows the notification, through the
+  function and the push service;
+- deleting its row removes it.
+
+To run it yourself, with Docker, the Supabase CLI, Flutter, Node, Python 3 and
+Google Chrome, from the repository root, after `supabase start`:
+
+```bash
+example/integration_test/web_e2e.sh
 ```
 
 ## Changelog
@@ -133,6 +167,64 @@ the example app, against a real project, before tagging:
 | Tap: the app gets `{id, data}`; reopen from recents: no second tap | | | | |
 | `realtime_push_unregister` from SQL: the shade clears, status `rejected` | | | | |
 | Sign out: the shade clears, status `stopped` | | | | |
+
+## Measuring delivery time
+
+README "Battery" gives delivery times as estimates. To measure one mode, split
+each delivery into three legs, so a slow result points at the slow layer:
+
+1. commit → the `changed` signal reaches the service (Realtime);
+2. signal → snapshot response (PostgREST and `realtime_push_snapshot_for`);
+3. response → notification posted (`Shade.apply`, picture downloads
+   included).
+
+For each signal whose snapshot it applies, the service logs legs 2 and 3,
+measured with `SystemClock.elapsedRealtime()`, next to the `shade:` line:
+
+```text
+D SupabaseRealtimePush: shade: 1 posted, 0 removed
+D SupabaseRealtimePush: timing signal→response=184ms response→posted=12ms
+```
+
+Leg 1 crosses two clocks. Send from `psql`, taking the database's clock right
+after the commit (each `-c` is its own transaction), 50 times, 10 to 30 s
+apart at random, with the device's log running
+(`adb logcat -v epoch -s SupabaseRealtimePush > device.log`):
+
+```bash
+for n in $(seq 50); do
+  psql "$DB_URL" -X -q -A -t -v ON_ERROR_STOP=1 \
+    -c "select realtime_push_send('$USER_ID', 'timing', 'Timing $n')" \
+    -c "select (extract(epoch from clock_timestamp()) * 1000)::bigint" | tail -n 1 >> commits.txt
+  sleep $((RANDOM % 21 + 10))
+done
+```
+
+Before and after the run, measure the device clock's offset from the
+computer's; its error is half the round trip, and is reported with it:
+
+```bash
+a=$(date +%s%N); d=$(adb shell date +%s%N | tr -d '\r'); b=$(date +%s%N)
+echo "offset=$(( (d - (a + b) / 2) / 1000000 ))ms error=$(( (b - a) / 2000000 ))ms"
+```
+
+For each commit, the total is the time of the first `shade: 1 posted` line
+after it, minus the offset, minus the commit's time; leg 1 is the total minus
+the two legs of the `timing` line right after that `shade:` line. No `timing`
+line there means no signal's read posted it: a join, the watch or a retry
+after a failed read did, and only the total counts. `clock_timestamp()` reads the database's clock: the computer's own
+with a local stack; a hosted project adds both machines' NTP error.
+
+Run each row on one real phone and on the emulator, labelled apart: emulator
+numbers are not a phone's. Report p50, p95 and max of each leg and of the
+total, with the phone, its Android version and the date.
+
+| App | Screen | Mode |
+|---|---|---|
+| open | on | default |
+| closed | on | exempt; not exempt; `foregroundService: false` |
+| closed | off for 10 min | exempt; not exempt |
+| closed | forced idle (`adb shell dumpsys deviceidle force-idle`) | exempt |
 
 ## Releasing
 

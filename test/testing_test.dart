@@ -5,6 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_realtime_push/supabase_realtime_push.dart';
 import 'package:supabase_realtime_push/testing.dart';
 
+@pragma('vm:entry-point')
+Future<void> _onBackgroundSnapshot(PushSnapshot snapshot) async {}
+
 void main() {
   late FakeSupabaseRealtimePush push;
 
@@ -108,6 +111,11 @@ void main() {
       await SupabaseRealtimePush.requestIgnoreBatteryOptimizations();
       expect(push.calls.single.method, 'requestIgnoreBatteryOptimizations');
     },
+    'openAutostartSettings': () async {
+      expect(await SupabaseRealtimePush.openAutostartSettings(), false);
+      push.autostartSettings = true;
+      expect(await SupabaseRealtimePush.openAutostartSettings(), true);
+    },
     'openConnectedNotificationSettings': () async {
       await SupabaseRealtimePush.openConnectedNotificationSettings();
       expect(push.calls.single.method, 'openConnectedNotificationSettings');
@@ -125,6 +133,15 @@ void main() {
     'openNotificationSettings': () async {
       await SupabaseRealtimePush.openNotificationSettings();
       expect(push.calls.single.method, 'openNotificationSettings');
+    },
+    'canUseFullScreenIntent': () async {
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), false);
+      push.canUseFullScreenIntent = true;
+      expect(await SupabaseRealtimePush.canUseFullScreenIntent(), true);
+    },
+    'openFullScreenIntentSettings': () async {
+      await SupabaseRealtimePush.openFullScreenIntentSettings();
+      expect(push.calls.single.method, 'openFullScreenIntentSettings');
     },
     'launchTap': () async {
       push.launchTap = const PushTap(id: 'chat:42', data: {'route': '/c/42'});
@@ -192,6 +209,10 @@ void main() {
       expect(await SupabaseRealtimePush.lastSnapshot(), isNull);
       await push.emitSnapshot(const PushSnapshot(badge: 2));
       expect((await SupabaseRealtimePush.lastSnapshot())?.badge, 2);
+    },
+    'onBackgroundSnapshot': () async {
+      await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
+      expect(push.calls.single.method, 'onBackgroundSnapshot');
     },
   };
 

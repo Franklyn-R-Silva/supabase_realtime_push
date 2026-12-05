@@ -26,11 +26,11 @@ internal object LastSnapshot {
         listeners -= listener
     }
 
-    /** Called once the shade applied [snapshot]. */
+    /** Called once the shade applied [snapshot]. The map Dart gets, or null once a stop() set the status. */
     @Synchronized
-    fun applied(snapshot: Snapshot, store: Store) {
+    fun applied(snapshot: Snapshot, store: Store): Map<String, Any?>? {
         // Under the lock clear() takes: a stop() sets the status before it clears, so its clear wins.
-        if (store.status != Store.RUNNING) return
+        if (store.status != Store.RUNNING) return null
         val map = mapOf(
             "badge" to snapshot.badge,
             "notifications" to snapshot.notifications.map {
@@ -40,6 +40,7 @@ internal object LastSnapshot {
         value = map
         val main = Handler(Looper.getMainLooper())
         for (listener in listeners) main.post { listener(map) }
+        return map
     }
 
     @Synchronized

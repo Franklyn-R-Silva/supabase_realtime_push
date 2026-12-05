@@ -66,11 +66,11 @@ internal object Phoenix {
     /** The legacy anon key is a JWT; the new `sb_publishable_…` keys are not. */
     fun isJwt(key: String): Boolean = key.startsWith("eyJ") && key.split('.').size == 3
 
-    fun join(topic: String, ref: String, key: String): String {
+    fun join(topic: String, ref: String, key: String, privateChannel: Boolean = false): String {
         val config = JSONObject()
             .put("broadcast", JSONObject().put("self", false))
             .put("presence", JSONObject().put("key", ""))
-            .put("private", false)
+            .put("private", privateChannel)
         val payload = JSONObject().put("config", config)
         if (isJwt(key)) payload.put("access_token", key)
         return JSONObject()
@@ -109,7 +109,7 @@ internal object Phoenix {
 }
 
 /**
- * One WebSocket to Realtime, joined to one public topic, kept alive with heartbeats.
+ * One WebSocket to Realtime, joined to one topic, kept alive with heartbeats.
  *
  * All state lives on [handler]'s thread: OkHttp callbacks are re-posted there, and the
  * [generation] counter drops whatever a replaced socket still delivers. Call it only on
@@ -134,7 +134,8 @@ internal class PhoenixSocket(
         fun onDropped(reason: String, joinedForMs: Long, refused: Boolean = false)
     }
 
-    private companion object {
+    // Internal: PhoenixTest checks tool/loadtest/phoenix.js has the same. device.js copies this class's logic: change the two together.
+    internal companion object {
         const val CHECK_TIMEOUT_MS = 10_000L
         const val JOIN_TIMEOUT_MS = 15_000L
 
@@ -150,6 +151,7 @@ internal class PhoenixSocket(
     private var nextRef = 1L
     private var topic: String? = null
     private var accessToken: String = ""
+    private var privateChannel = false
     private var joinRef: String? = null
     private var pendingHeartbeat: String? = null
     private var joinedAt = 0L
@@ -167,11 +169,12 @@ internal class PhoenixSocket(
         }
     }
 
-    fun connect(url: String, topic: String, accessToken: String) {
+    fun connect(url: String, topic: String, accessToken: String, privateChannel: Boolean = false) {
         closeSocket()
         val current = ++generation
         this.topic = topic
         this.accessToken = accessToken
+        this.privateChannel = privateChannel
         socket = factory.newWebSocket(
             // The service connects only once OkHttp parses the saved URL: one 0.1.0 saved unchecked goes to a rejected read.
             Request.Builder().url(url).build(),
@@ -234,7 +237,7 @@ internal class PhoenixSocket(
     private fun join() {
         val ref = newRef()
         joinRef = ref
-        send(Phoenix.join(topic ?: return, ref, accessToken), "phx_join")
+        send(Phoenix.join(topic ?: return, ref, accessToken, privateChannel), "phx_join")
         // An unanswered join would leave the socket open and the channel silent forever.
         val current = generation
         handler.postDelayed({ if (current == generation && joinRef == ref) fail("join unanswered") }, JOIN_TIMEOUT_MS)

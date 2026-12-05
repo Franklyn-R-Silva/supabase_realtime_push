@@ -104,12 +104,15 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
 - [Buttons from the notification](#buttons-from-the-notification)
 - [Channels and pictures](#channels-and-pictures)
+- [Urgent notifications](#urgent-notifications)
 - [Live status](#live-status)
 - [The screen the user is looking at](#the-screen-the-user-is-looking-at)
 - [In the app](#in-the-app)
+- [With the app closed](#with-the-app-closed)
 - [In your tests](#in-your-tests)
 - [Battery and the "connected" notification](#battery-and-the-connected-notification)
 - [Device health](#device-health)
+- [Private channels](#private-channels)
 - [Security](#security)
 - [Limits](#limits)
 - [Feedback and contributing](#feedback-and-contributing)
@@ -130,7 +133,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
    one pair per device. The database keeps only the secret's hash.
 2. A native Android service keeps one WebSocket to Realtime, listening on that
    device's topic. It runs without the Flutter engine, so it uses a few MB of
-   memory.
+   memory, unless you [run Dart with the app closed](#with-the-app-closed).
 3. When something changes, the database sends an empty `changed` signal to the
    topic. No content ever travels over the socket.
 4. The service asks a SQL function for the **snapshot** (every notification
@@ -197,6 +200,7 @@ It creates, in `public`:
 | `realtime_push_check(p_user)` | you, in the SQL editor | Lists what the phone would skip in that user's snapshot ([your own data](#your-own-data-instead-of-the-inbox)) |
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription)` | the browser (`anon`) | Stores a web device's push subscription ([Web](#web)) |
 | `realtime_push_web_config` | you, once | The Edge Function that wakes browsers, and its secret ([Web](#web)) |
+| `realtime_push_config` | you | Project-wide settings: `private_channels` ([Private channels](#private-channels)) |
 | `realtime_push_due` | `realtime_push_signal_due()` | Where its last run stopped, so the next one starts there |
 | `realtime_push_web_gone(p_endpoints)` | the Edge Function (`service_role`) | Clears subscriptions the push service says are gone |
 
@@ -1085,7 +1089,8 @@ await SupabaseRealtimePush.start(
 - A channel rings, vibrates and pops up over the screen, like the
   `channelName` one. A `PushChannel` makes it quieter:
   `PushImportance.medium` rings without popping up, `PushImportance.low`
-  shows in the shade without a sound.
+  shows in the shade without a sound. `PushImportance.urgent` makes it
+  louder: [Urgent notifications](#urgent-notifications).
 - A `PushChannel` can also sound and vibrate its own way, so a new task stands
   out from chat in a loud warehouse. `sound` names a file in your app's
   `android/app/src/main/res/raw`, without its extension: `'new_task'` for
@@ -1125,6 +1130,53 @@ await SupabaseRealtimePush.start(
   it, as FCM apps set `default_notification_color`. Without it, Android's
   default grey. It is one color for the app, not per notification.
 - The ready-made inbox sets none of them.
+
+## Urgent notifications
+
+For what must not wait in the shade or stay silent in Do Not Disturb: an
+urgent dispatch, an on-call alert, a cold-room alarm. How far Android lets an
+app go depends on its version:
+
+| | Android 7–8 | 9 | 10–13 | 14+ |
+|---|---|---|---|---|
+| An alarm (`CATEGORY_ALARM`) in "Priority only" Do Not Disturb | Gets through, always | Gets through while Do Not Disturb allows alarms, as it does by default | As 9 | As 9 |
+| A channel the app asks to bypass Do Not Disturb (`setBypassDnd`) | Ignored: only the user can set it (7 has no channels) | Kept only if the app has Do Not Disturb access; on an existing channel, only if the user never changed it | As 9 | As 9 |
+| Full screen over the lock screen (`setFullScreenIntent`) | Any app | Any app | Apps that declare `USE_FULL_SCREEN_INTENT` | Apps that declare it, while allowed: Google Play allows calling and alarm apps, the user any other. Otherwise a heads-up that stays on screen longer |
+
+"Total silence" holds back every notification, alarms included.
+
+```dart
+channels: {
+  'alarms': PushChannel('Alarms', importance: PushImportance.urgent),
+},
+```
+
+- An `urgent` channel pops up and rings like a `high` one, and each of its
+  notifications is posted as an alarm: that is what gets it through Do Not
+  Disturb, with no permission. The channel also asks to bypass Do Not
+  Disturb, which Android keeps only for an app the user gave Do Not Disturb
+  access (`ACCESS_NOTIFICATION_POLICY`); the package neither declares nor
+  asks for it. The user can also let the app through in Do Not Disturb's
+  settings.
+- Made `urgent` later, a channel that exists posts alarms from then on but
+  keeps its importance: a `medium` or `low` one still does not pop up. Give
+  it a new id, as for any [channel](#channels-and-pictures) change.
+- It rings on the notification volume: with the phone on silent or vibrate,
+  it does not ring like an alarm clock.
+- For full screen, declare
+  `<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />`
+  in your app's manifest; the package does not, as Google Play reviews it.
+  Then an urgent notification that alerts also opens your launch activity on
+  a locked phone, as an alarm clock does; on one in use it stays a heads-up.
+  It opens the app without a tap: the notification stays, ringing, until the
+  user taps or swipes it, and the tap reaches `taps` as usual. To show over
+  the lock screen rather than behind it, the activity needs
+  `android:showWhenLocked="true"`; it then shows there whenever it is on top,
+  to anyone holding the phone.
+- `canUseFullScreenIntent()` says whether it can, and
+  `openFullScreenIntentSettings()` opens the page where the user allows it
+  (Android 14+). When it cannot, the notification still pops up and rings.
+- The web has no channels: there it is an ordinary notification.
 
 ## Live status
 
@@ -1247,6 +1299,53 @@ if (last != null) setState(() => unread = last.badge);
   until the first snapshot. On the web, a `stop()` in any tab clears it in
   all of them, and a new tab has none until the next push.
 
+## With the app closed
+
+`snapshots` needs the app's Flutter engine. To run Dart for a snapshot that
+arrives with the app closed, to refresh a local copy of your data say,
+register a handler in `main()`:
+
+```dart
+@pragma('vm:entry-point')
+Future<void> onBackgroundSnapshot(PushSnapshot snapshot) async {
+  // No UI here, and nothing main() set up.
+}
+
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  SupabaseRealtimePush.onBackgroundSnapshot(onBackgroundSnapshot);
+  runApp(const MyApp());
+}
+```
+
+- It runs for each snapshot the service applies while the app has no Flutter
+  screen: swiped away from recents, or not opened since a reboot. While it
+  has one, even in the background, the snapshot goes to `snapshots` instead,
+  so listen there too: each snapshot reaches Dart once.
+- Each snapshot the service applies, changed or not: every signal, every
+  reconnect, and the periodic check, about every 5 minutes with the screen
+  off. Compare with what you kept and return early when nothing is new.
+- A top-level or static function marked `@pragma('vm:entry-point')`, or a
+  release build drops it; anything else throws an `ArgumentError`. Android
+  keeps the latest one across restarts.
+- Memory: the first such snapshot starts a second Flutter engine, without
+  UI, in the app's process, which takes a second or so and tens of MB on top
+  of the service's few. It stays while the process lives, so the next run
+  starts at once. Without a handler, no engine ever starts.
+- Battery: each run keeps the phone awake until the handler returns, 20
+  seconds at most, and the service reads the next snapshot only after that.
+  With the screen off the periodic check runs it about every 5 minutes,
+  something new or not, so its run time adds to each check. Keep it to a
+  query or two.
+- It has no UI and no `BuildContext`, and cannot count on a signed-in Supabase
+  client: nothing `main()` set up runs there, and the user may have signed
+  out. Starting one there that restores the app's session makes two engines
+  refresh the same token, which can sign the user out: Supabase Auth revokes
+  the session when a used refresh token comes back.
+- A handler that throws is logged under `SupabaseRealtimePush`, without its
+  message, and the next snapshot runs it again.
+- Ignored on the web: a service worker cannot run Dart.
+
 ## In your tests
 
 `FakeSupabaseRealtimePush` stands in for the Android side in your unit and
@@ -1271,8 +1370,9 @@ testWidgets('shows the unread count', (tester) async {
   `setFocus` and the rest, each with the arguments the package sends to
   Android, by name ([doc/contract.md](doc/contract.md) §6).
 - Set what the calls return: `device`, `status`, `lastError`,
-  `notificationsEnabled`, `ignoringBatteryOptimizations`, `launchTap`,
-  `lastSnapshot`. `start` and `stop` change `status` as on a phone.
+  `notificationsEnabled`, `ignoringBatteryOptimizations`,
+  `autostartSettings`, `canUseFullScreenIntent`, `launchTap`, `lastSnapshot`.
+  `start` and `stop` change `status` as on a phone.
 - `emitSnapshot` and `emitTap` send to `snapshots` and `taps` as the service
   does: a snapshot also clears `lastError`, and a tap while nothing listens to
   `taps` becomes the next `launchTap`. Sent before the app's first call to the
@@ -1341,6 +1441,31 @@ fleets installing an APK, are not bound by that policy. Apps targeting Android
 14+ on Play also declare the `remoteMessaging` foreground service type in the
 Play Console.
 
+### Then the phone maker's autostart switch
+
+Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo add their own
+switch, usually "Autostart" or "App launch", and kill apps without it, or never
+restart them, exempt or not ([dontkillmyapp.com](https://dontkillmyapp.com)).
+After the exemption, offer a button that opens it:
+
+```dart
+if (!await SupabaseRealtimePush.openAutostartSettings()) {
+  // Not one of the phones the package knows: hide the button.
+}
+```
+
+- It tries a short list of the makers' screens and returns `false` when none
+  opens, without opening anything else. Open the app's info page yourself if
+  you want a fallback.
+- These phones offer no way to read the switch: the app cannot tell whether
+  the user turned it on.
+- The screens are undocumented, and any system update can break the list:
+  `AUTOSTART_SETTINGS` in the plugin's
+  [Kotlin](android/src/main/kotlin/dev/devfrs/supabase_realtime_push/SupabaseRealtimePushPlugin.kt),
+  each entry with its source. If it opens nothing on a phone that has the
+  switch, an [issue](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues)
+  naming the phone and its system version helps.
+
 ### Without the exemption
 
 - **The default** keeps the connection with the "connected" notification. The
@@ -1362,9 +1487,6 @@ Play Console.
 `smallIcon` is looked up by name. If your release build shrinks resources,
 keep that drawable (`tools:keep="@drawable/<name>"` in `res/raw/keep.xml`), or
 the status bar falls back to the app icon.
-
-Some manufacturers kill background apps more aggressively than Android does.
-If notifications stop on one brand, see [dontkillmyapp.com](https://dontkillmyapp.com).
 
 ## Device health
 
@@ -1457,10 +1579,54 @@ select cron.schedule('realtime-push-deliveries', '0 4 * * *', $$
 $$);
 ```
 
+## Private channels
+
+Supabase lets a project turn off public Realtime channels. Such a project
+needs private ones on both sides: the phone joins its topic as a private
+channel, and the database sends on private channels.
+
+```dart
+await SupabaseRealtimePush.start(
+  supabaseUrl: Uri.parse('https://<ref>.supabase.co'),
+  publishableKey: '<publishable key>',
+  privateChannel: true,
+);
+```
+
+```sql
+update public.realtime_push_config set private_channels = true;
+```
+
+The credential stays the same: the publishable key and the topic.
+`realtime_push.sql` adds a policy on `realtime.messages`,
+`realtime_push_listen`, that lets the `anon` role receive on any device topic
+(`push:` and 43 characters) and gives no one the right to send into one, so
+only your database can signal a phone. The setting is one for the whole
+project, off by default, and running the script again keeps it. Android only:
+a browser is woken by Web Push, not Realtime.
+
+The two must agree: a phone that joins private gets no signal sent public,
+and the reverse. It still shows notifications, but only when it reads the
+snapshot on its own: when it reconnects, and at the periodic check, every 5
+minutes or more. So, for an app already in use:
+
+1. Run `realtime_push.sql` again.
+2. Release the app version that starts with `privateChannel: true`.
+3. Switch the setting once most phones run that version
+   (`info ->> 'appVersion'` in [Device health](#device-health)). Until then
+   the phones already updated wait for their periodic check, and after it
+   those not updated yet. Switching first would make every phone wait until
+   it updates.
+4. Only then turn off public channels, if that is why you switched: a phone
+   still on an old version is then refused and relies on its periodic check
+   alone.
+
 ## Security
 
-- The topic is public and the signal carries nothing: knowing a topic tells
-  you only that *something* changed for that device.
+- Knowing a topic lets you listen on it, on a public or a private channel,
+  and the signal carries nothing: it tells you only that *something* changed
+  for that device. On a private channel, no client can send into the topic
+  either.
 - Content needs the secret, which is 256 random bits; the database stores only
   its sha256.
 - The service never uses the user's session. Sharing the app's refresh token
@@ -1545,8 +1711,8 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   Not verified: which version Supabase Cloud runs (the limits page still says
   connections are disconnected), and how many signals in one commit set the
   limit off: nobody has measured it yet.
-- The topic must be public: projects that disabled public Realtime channels
-  cannot use this package.
+- Projects that disabled public Realtime channels need
+  [private channels](#private-channels) on in the app and in the database.
 
 ---
 

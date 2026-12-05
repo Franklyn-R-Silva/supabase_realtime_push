@@ -73,6 +73,12 @@ class FakeSupabaseRealtimePush {
   /// What [SupabaseRealtimePush.isIgnoringBatteryOptimizations] returns.
   bool ignoringBatteryOptimizations = false;
 
+  /// What [SupabaseRealtimePush.openAutostartSettings] returns.
+  bool autostartSettings = false;
+
+  /// What [SupabaseRealtimePush.canUseFullScreenIntent] returns.
+  bool canUseFullScreenIntent = false;
+
   /// What the next [SupabaseRealtimePush.launchTap] returns, once. `null`
   /// again after `stop(forgetDevice: true)`, as on Android.
   PushTap? launchTap;
@@ -203,6 +209,10 @@ class FakeSupabaseRealtimePush {
         return {'reason': error.reason, 'at': error.at.millisecondsSinceEpoch};
       case 'isIgnoringBatteryOptimizations':
         return ignoringBatteryOptimizations;
+      case 'openAutostartSettings':
+        return autostartSettings;
+      case 'canUseFullScreenIntent':
+        return canUseFullScreenIntent;
       case 'areNotificationsEnabled' || 'requestNotificationPermission':
         return notificationsEnabled;
       case 'launchTap':
@@ -213,9 +223,11 @@ class FakeSupabaseRealtimePush {
         final snapshot = lastSnapshot;
         return snapshot == null ? null : _snapshotMap(snapshot);
       case 'setFocus' ||
+          'onBackgroundSnapshot' ||
           'requestIgnoreBatteryOptimizations' ||
           'openConnectedNotificationSettings' ||
-          'openNotificationSettings':
+          'openNotificationSettings' ||
+          'openFullScreenIntentSettings':
         break;
       default:
         throw MissingPluginException(

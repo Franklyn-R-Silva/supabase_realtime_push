@@ -117,6 +117,19 @@ internal class PhoenixSocketTest {
     }
 
     @Test
+    fun theJoinIsPrivateOnlyWhenConnectSaysSo() {
+        val isPrivate = { server: FakeSocket -> server.sent.single().getJSONObject("payload").getJSONObject("config").getBoolean("private") }
+        assertFalse(isPrivate(open()))
+
+        socket.connect("ws://localhost/realtime/v1/websocket", topic, "key", privateChannel = true)
+        val server = sockets.last()
+        server.listener.onOpen(server, server.response(101))
+        looper.idle()
+
+        assertTrue(isPrivate(server))
+    }
+
+    @Test
     fun aRefusedJoinDropsAndCancelsTheSocket() {
         val server = open()
 
