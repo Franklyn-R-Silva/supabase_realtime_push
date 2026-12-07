@@ -1,6 +1,58 @@
 # Changelog
 
-## 0.3.0 - Unreleased
+## 0.3.0 - 2026-12-07
+
+### Breaking changes
+
+- `PushImportance` has a new value, `urgent`: a `switch` over it with no
+  `default` needs a case for it, or the app no longer compiles.
+- Run the script again when you upgrade the package: the 0.2.0 script refuses
+  a report with `timeZone` (error `22023`), so `realtime_push_device_health`
+  gets no report from an upgraded app until you do. The app reports
+  again at its next `start`.
+
+### Security
+
+- Web: a notification closed or clicked while `stop(forgetDevice: true)`
+  runs no longer leaves its dismissal or its tap for the next user of that
+  browser. Before, the next user's entry with the same id stayed hidden, and
+  their `launchTap()` returned the previous user's tap.
+- Android no longer saves what its notifications say. The shade remembered
+  each shown notification's full content (title, body, `data`, picture URLs)
+  in `SharedPreferences`, which Auto Backup copies; it now keeps a SHA-256 of
+  it. A rejected device also forgets that memory now, as `stop` does. After
+  the update, the first snapshot reposts each shown notification once,
+  quietly.
+- Web: `stop` changes the state first and no longer fails when the browser's
+  push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
+  threw and kept the device pair, so the README's sign-out never reached
+  `signOut()` and the next user of that browser got the same pair.
+- Android: a reply or button whose call fails after a sign-out
+  (`stop(forgetDevice: true)`) and another user's `start` on the same phone
+  no longer posts the previous user's notification, with the typed text and
+  "Not sent", in the new user's shade.
+- Android: a snapshot read for the previous user, still downloading its
+  pictures when the app signed them out (`stop(forgetDevice: true)`) and
+  started the next user, no longer posts its notifications in the new user's
+  shade or hands them to `snapshots` and `lastSnapshot()`. Nor does its
+  device report make the new user's device skip its own.
+- Android: `stop(forgetDevice: true)` also replaces the key that each
+  notification's tap, Reply, button, "Mark as read" and swipe intents carry.
+  Before, one that outlived its notification (a copy on a watch, say) still
+  worked for the next user: a tap reached their app, and a reply or "Mark as
+  read" went out with their pair.
+- Android: `largeIcon` and `image` downloads no longer follow redirects. Only
+  the snapshot's URL is checked against private, loopback and link-local
+  addresses, so a redirect could lead the phone to one inside its network.
+- Web: a rejected device forgets which notifications it alerted and which
+  the user dismissed, as on Android. Before, the next user registered again
+  in that browser with the same pair got them: an entry whose id the
+  previous user also had stayed hidden, or came without ringing.
+- Web: `stop(forgetDevice: true)` in one tab also forgets the tap another
+  tab of the app kept for `launchTap()`. Before, the next user to sign in in
+  that tab could get the previous user's tap.
+
+### New features
 
 - Private Realtime channels, for projects that turned off public ones: with
   `start(privateChannel: true)` an Android phone joins its topic as a private
@@ -25,8 +77,7 @@
   default. When the app declares `USE_FULL_SCREEN_INTENT`, they also open the
   app on a locked phone; `canUseFullScreenIntent()` and
   `openFullScreenIntentSettings()` check and ask for it on Android 14+.
-  README "Urgent notifications" says what each Android version allows. A
-  `switch` over `PushImportance` needs the new case.
+  README "Urgent notifications" says what each Android version allows.
 - Android: `openAutostartSettings()` opens the phone maker's own autostart
   switch, which Xiaomi, Huawei, Honor on EMUI, Oppo, Realme, OnePlus and Vivo
   add on top of the battery exemption, from a short list of known screens. It
@@ -60,10 +111,26 @@
   (API 36.1) and later, when the app declares
   `android.permission.POST_PROMOTED_NOTIFICATIONS` (README "Live status") and
   the user allows it. Without that, nothing changes.
-- Web: a notification closed or clicked while `stop(forgetDevice: true)`
-  runs no longer leaves its dismissal or its tap for the next user of that
-  browser. Before, the next user's entry with the same id stayed hidden, and
-  their `launchTap()` returned the previous user's tap.
+- Web: the browser reports `notifications`, `locale` and `timeZone` to
+  device health, at `start` (also when the permission is refused there, so
+  `notifications off` shows) and after a push, when one of them changed.
+  Run the script again to get it: the 0.2.0 script refuses `timeZone`.
+- `start(color:)`: an accent color for every notification the package posts,
+  its summaries and the "connected" one included, as FCM's
+  `default_notification_color`. Android's default grey without it.
+- The phone's time zone: the device health report carries `timeZone`
+  (`TimeZone.getDefault().id`, such as `America/Recife`; left out when the
+  database does not know the name), sent again after the first snapshot that
+  follows a change, so your `realtime_push_snapshot_for` can write times on
+  the phone's clock or keep quiet hours (README, "Your own data instead of
+  the inbox"). Run the script again to get it.
+- Web: the snapshot's `badge` sets the app icon's badge through the Badging
+  API, in an installed web app (Chrome and Edge on Windows, macOS and
+  ChromeOS, Safari for a web app added to the home screen or the Dock). 0,
+  `stop` and a rejected device clear it.
+
+### Fixes
+
 - Android: a `stop()` made while a snapshot read was in flight stays
   `stopped` when that read finds the device gone. Before, the status became
   `rejected`, and an app that registers and starts again on `rejected`
@@ -72,16 +139,6 @@
   instead of refusing the whole report. A newer version of the package that
   sends a new key then still updates device health against this script.
   Scripts before this one still refuse it: run the script again to get it.
-- Android no longer saves what its notifications say. The shade remembered
-  each shown notification's full content (title, body, `data`, picture URLs)
-  in `SharedPreferences`, which Auto Backup copies; it now keeps a SHA-256 of
-  it. A rejected device also forgets that memory now, as `stop` does. After
-  the update, the first snapshot reposts each shown notification once,
-  quietly.
-- Web: the browser reports `notifications`, `locale` and `timeZone` to
-  device health, at `start` (also when the permission is refused there, so
-  `notifications off` shows) and after a push, when one of them changed.
-  Run the script again to get it: the 0.2.0 script refuses `timeZone`.
 - `realtime_push_signal_due()` starts where its last run stopped, kept in a
   new one-row table, `realtime_push_due`, instead of looking back a fixed
   minute. A scheduled row that fell due between two runs more than a minute
@@ -93,17 +150,10 @@
   instead of leaving the browser out of date until the next push. `start`
   no longer fails when its own read hits a network error, as it already did
   not on an HTTP error, and as on Android.
-- `start(color:)`: an accent color for every notification the package posts,
-  its summaries and the "connected" one included, as FCM's
-  `default_notification_color`. Android's default grey without it.
 - On the web, calls made together before the service worker is active (the
   first visit, or after the site's data was cleared) all return. Before, only
   the last one did and the others waited forever, so an app that awaited one
   at startup, as the example's `initState` does, stopped there.
-- Web: `stop` changes the state first and no longer fails when the browser's
-  push service errs while unsubscribing. Before, `stop(forgetDevice: true)`
-  threw and kept the device pair, so the README's sign-out never reached
-  `signOut()` and the next user of that browser got the same pair.
 - Web: the `realtime-push-web` Edge Function gives up on a push service that
   has not answered in 10 s. Before, one stalled connection held the whole
   call until Supabase killed the function, and the subscriptions the other
@@ -113,38 +163,10 @@
   showing others stays away. Before, the push's memory write could undo the
   dismissal, and it came back on the next push; or the dismissal undid what
   the push had alerted, and the next push rang again.
-- The phone's time zone: the device health report carries `timeZone`
-  (`TimeZone.getDefault().id`, such as `America/Recife`; left out when the
-  database does not know the name), sent again after the first snapshot that
-  follows a change, so your `realtime_push_snapshot_for` can write times on
-  the phone's clock or keep quiet hours (README, "Your own data instead of
-  the inbox"). Run the script again to get it.
-- Run the script again when you upgrade the package: the 0.2.0 script refuses
-  a report with `timeZone` (error `22023`), so `realtime_push_device_health`
-  gets no report from an upgraded app until you do. The app reports
-  again at its next `start`.
 - A reply or button that fails after a snapshot quietly updated its
   notification at the same revision, as a live status does, no longer leaves
   the older content in the shade until the revision changes: the next
   snapshot puts the update back.
-- Web: the snapshot's `badge` sets the app icon's badge through the Badging
-  API, in an installed web app (Chrome and Edge on Windows, macOS and
-  ChromeOS, Safari for a web app added to the home screen or the Dock). 0,
-  `stop` and a rejected device clear it.
-- Android: a reply or button whose call fails after a sign-out
-  (`stop(forgetDevice: true)`) and another user's `start` on the same phone
-  no longer posts the previous user's notification, with the typed text and
-  "Not sent", in the new user's shade.
-- Android: a snapshot read for the previous user, still downloading its
-  pictures when the app signed them out (`stop(forgetDevice: true)`) and
-  started the next user, no longer posts its notifications in the new user's
-  shade or hands them to `snapshots` and `lastSnapshot()`. Nor does its
-  device report make the new user's device skip its own.
-- Android: `stop(forgetDevice: true)` also replaces the key that each
-  notification's tap, Reply, button, "Mark as read" and swipe intents carry.
-  Before, one that outlived its notification (a copy on a watch, say) still
-  worked for the next user: a tap reached their app, and a reply or "Mark as
-  read" went out with their pair.
 - Android: a `setFocus` id no longer outlives the Flutter engine that set it
   (the app swiped away from recents while the service kept the process
   alive), nor `stop(forgetDevice: true)`. Before, that notification stayed
@@ -154,13 +176,6 @@
   longer in memory (a new process, or more than about 24 icons), as it
   already kept its `image`. Before, each read downloaded the icons again, and
   one that failed or ran out of time reposted its notification without it.
-- Android: `largeIcon` and `image` downloads no longer follow redirects. Only
-  the snapshot's URL is checked against private, loopback and link-local
-  addresses, so a redirect could lead the phone to one inside its network.
-- Web: a rejected device forgets which notifications it alerted and which
-  the user dismissed, as on Android. Before, the next user registered again
-  in that browser with the same pair got them: an entry whose id the
-  previous user also had stayed hidden, or came without ringing.
 - Web: a push no longer fails on a snapshot read that answers 200 with
   something that is not JSON (`lastError()` says
   `snapshot failed: SyntaxError`, and `start` does not fail), on a push
@@ -168,9 +183,6 @@
   notifications the user blocked after subscribing. Then nothing shows, the
   rest of the snapshot applies, and device health gets `notifications off`.
   Before, the push stopped at the first notification.
-- Web: `stop(forgetDevice: true)` in one tab also forgets the tap another
-  tab of the app kept for `launchTap()`. Before, the next user to sign in in
-  that tab could get the previous user's tap.
 
 ## 0.2.0 - 2026-12-02
 
