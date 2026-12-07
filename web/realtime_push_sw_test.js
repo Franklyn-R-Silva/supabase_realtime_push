@@ -351,6 +351,68 @@ Deno.test("a click whose dismissal fails still opens the app while the click las
   check(opened, "the app opened before the click ended");
 });
 
+Deno.test("a rejected device forgets the memory, as on Android: the next user's entry shows and rings", async () => {
+  running();
+  db.set("memory", { alerted: { a: 5 }, dismissed: { a: 5 } });
+  globalThis.fetch = () => Promise.resolve(Response.json(null));
+  await push();
+  check(db.get("state").status === "rejected", JSON.stringify(db.get("state")));
+  check(!db.has("memory"), `no memory, got ${JSON.stringify(db.get("memory"))}`);
+
+  // The next user registers and starts again with the same pair.
+  db.set("state", { ...db.get("state"), status: "running" });
+  globalThis.fetch = () => Promise.resolve(Response.json({ notifications: [{ id: "a", revision: 3, title: "the next user's" }] }));
+  await push();
+  check(shown.get("a")?.silent === false, `shown, ringing, got ${JSON.stringify(shown.get("a"))}`);
+});
+
+Deno.test("what goes wrong after a 200 fails no push: not JSON, a push service that errs, notifications blocked", async () => {
+  // A 200 that is not JSON, from a proxy say.
+  running();
+  globalThis.fetch = () => Promise.resolve(new Response("<html>"));
+  await push();
+  check(db.get("lastError")?.reason === "snapshot failed: SyntaxError", JSON.stringify(db.get("lastError")));
+
+  // A rejected device whose push service errs while unsubscribing.
+  running();
+  const getSubscription = registration.pushManager.getSubscription;
+  registration.pushManager.getSubscription = () =>
+    Promise.reject(new DOMException("Error retrieving push subscription.", "AbortError"));
+  globalThis.fetch = () => Promise.resolve(Response.json(null));
+  await push();
+  registration.pushManager.getSubscription = getSubscription;
+  check(db.get("state").status === "rejected", JSON.stringify(db.get("state")));
+
+  // Blocked since the browser kept the subscription: showNotification rejects, as in Chrome.
+  running();
+  const reports = [];
+  globalThis.fetch = (url, init) => {
+    if (!url.endsWith("/realtime_push_report")) return Promise.resolve(Response.json({ notifications: [{ id: "a", revision: 1, title: "A" }] }));
+    reports.push(JSON.parse(init.body).p_info);
+    return Promise.resolve(new Response("true"));
+  };
+  const showNotification = registration.showNotification;
+  registration.showNotification = () => Promise.reject(new TypeError("No notification permission has been granted for this origin."));
+  globalThis.Notification = { permission: "denied" };
+  try {
+    await push();
+  } finally {
+    registration.showNotification = showNotification;
+    delete globalThis.Notification;
+  }
+  check(JSON.stringify(reports) === JSON.stringify([info(false)]), `notifications off reported, got ${JSON.stringify(reports)}`);
+  check(db.get("memory")?.alerted.a === 1, "and the apply is kept");
+});
+
+Deno.test("stop(forgetDevice: true) tells every window to forget the tap it keeps", async () => {
+  running();
+  const tabs = [tab("a"), tab("b")];
+  await call({ method: "stop" });
+  for (const { posted } of tabs) check(!posted.some((m) => m.supabaseRealtimePushForget), `stop keeps it: ${JSON.stringify(posted)}`);
+  await call({ method: "stop", forgetDevice: true });
+  for (const { posted } of tabs) check(posted.some((m) => m.supabaseRealtimePushForget === true), JSON.stringify(posted));
+});
+
 // A close or click the browser hands the worker once stop(forgetDevice: true) has
 // forgotten the pair: the user acted on a notification while stop ran.
 Deno.test("a close or click after stop(forgetDevice: true) leaves nothing for the next user", async () => {

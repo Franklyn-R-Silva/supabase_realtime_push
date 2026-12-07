@@ -388,7 +388,7 @@ MethodChannel `supabase_realtime_push`.
 | `openFullScreenIntentSettings` | — | `null`. Opens `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT` for the app on Android 14+; below, what `openNotificationSettings` opens |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 | `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
-| `onBackgroundSnapshot` | `{dispatcher, handler}`: `PluginUtilities.getCallbackHandle` of the package's dispatcher and of the app's top-level handler, as ints | `null`. Kept in `SharedPreferences` until the next call. Dart sends nothing on the web, and throws `ArgumentError` for a handler with no callback handle (a closure, an instance method) |
+| `onBackgroundSnapshot` | `{dispatcher, handler}`: `PluginUtilities.getCallbackHandle` of the package's dispatcher and of the app's top-level handler, as ints; `{handler: null}` turns it off | `null`. Kept in `SharedPreferences` until the next call; `{handler: null}` removes both, so no engine starts. Dart sends nothing on the web, and throws `ArgumentError` for a handler with no callback handle (a closure, an instance method) |
 
 Dart sets its handler on the app's first call to the package, or first use of
 `taps` or `snapshots`. Until then Flutter holds the latest message from Android
@@ -464,7 +464,9 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   to 3 times, each after 1 to 3 s at random and only while it starts within
   10 s of the push, all inside the push's `waitUntil`; each read queues on
   its own, so a page's call can run between them. `null` closes them all,
-  unsubscribes, clears the app badge and sets `rejected`. Otherwise section 4
+  deletes `memory` (as Android forgets it, section 3), unsubscribes (a push
+  service that errs there changes nothing), clears the app badge and sets
+  `rejected`. Otherwise section 4
   with these differences: notifications are the worker registration's own
   (`getNotifications()`), tag = `id`; an entry without a non-empty string
   `id`, a number `revision` or a string `title`, or with a repeated `id`, is
@@ -474,7 +476,10 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   `renotify` and without `silent`, otherwise `silent: true`. Fields used:
   `title`, `body`, `time` (`timestamp`), `largeIcon` (`icon`) and `image`,
   both only `https://`, `data`, `actions` and `markRead` (buttons, below);
-  the rest of section 3 is ignored. Then a
+  the rest of section 3 is ignored. While `Notification.permission` is not
+  `granted` (blocked since the subscription, which the browser kept), it
+  shows nothing and does the rest as if it had: `memory`, the badge, the
+  post below and the report (section 7). Then a
   number `badge` above 0 is `navigator.setAppBadge(badge)`, and anything else
   `navigator.clearAppBadge()`, skipped where the browser has no Badging API;
   a rejection (`NotAllowedError` without the notification permission)
@@ -494,7 +499,8 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   snapshot.
 - A failed read stores `lastError`: `snapshot failed: HTTP <status>`, with
   PostgREST's `code` in brackets as on Android, or `snapshot failed: <name>`
-  of the error (`TypeError` for a network error, `TimeoutError`). A
+  of the error (`TypeError` for a network error, `TimeoutError`,
+  `SyntaxError` for a 200 that is not JSON, which is not read again). A
   subscription `realtime_push_subscribe` refuses at `start` stores
   `subscribe failed: HTTP <status>`, the call's error too. `lastError` answers
   it, or `null`.
@@ -528,8 +534,9 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   longer `running` or `state` has another topic (a sign-out and the next
   user's `start` while the call was in flight), nor past `expiresAt`.
 - `stop`: `forgetDevice` deletes `state`, `memory`, `launchTap`, `reported`,
-  `lastError` and `focus`, and the plugin forgets the tap it keeps and one
-  Dart refuses after it, as on Android; otherwise the status becomes
+  `lastError` and `focus`, and posts `{supabaseRealtimePushForget: true}` to
+  every window, whose plugin forgets the tap it keeps and one Dart refuses
+  after it, as on Android; otherwise the status becomes
   `stopped`. Then it closes every
   notification, clears the app badge and unsubscribes. A push service that
   errs while unsubscribing does not fail the stop: a worker without a running
@@ -551,7 +558,7 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
 | `realtime_push_subscribe(p_topic, p_secret, p_subscription jsonb)` | the web device's `start`, `anon` (also `authenticated`) | Checks the pair and that the device is `web`, stores `p_subscription` as the browser gives it and returns `true`, or `null` otherwise. Anything but an object with a string `endpoint` on a browser's push service (`https://` then `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com` or `<name>.notify.windows.com`, then `/`: the Edge Function posts to it) and string `keys.p256dh` and `keys.auth`, at most 4 KB, is error `22023`, whatever the pair |
 | `realtime_push_web_config` | you, once (RLS on, no policies, revoked from `anon` and `authenticated`) | One row: `url`, the `realtime-push-web` Edge Function's, and `secret`, which it checks |
 | `realtime_push_config` | you (RLS on, no policies, revoked from `anon` and `authenticated`) | One row, which the script inserts and running it again keeps: `private_channels` (default `false`), whether the signal and the deleted devices' signal go out on private channels (section 2) |
-| `realtime_push_listen`, a policy on `realtime.messages` (not in `public`) | Realtime, at a private join | `for select to anon using (extension = 'broadcast' and (select realtime.topic()) ~ '^push:[A-Za-z0-9_-]{43}$')`: the publishable key may receive on any device topic. No insert policy, so no client may send into one; `realtime.send` needs none |
+| `realtime_push_listen`, a policy on `realtime.messages` (not in `public`) | Realtime, at a private join | `for select to anon using (extension = 'broadcast' and (select realtime.topic()) ~ '^push:[A-Za-z0-9_-]{43}$')`: the publishable key may receive on any device topic. No insert policy, so no client may send into one while no other insert policy on `realtime.messages` covers `push:` topics (policies add up: add `(select realtime.topic()) !~ '^push:'` to such a policy); `realtime.send` needs none |
 | `realtime_push_wake_web(p_endpoints text[])` | the signal and the device trigger only | `net.http_post(url, {"endpoints": [...]}, headers {"Content-Type": "application/json", "X-Realtime-Push-Secret": secret})`, which `pg_net` sends after commit. No endpoints: nothing. No config row, no `pg_net`, or any error: a warning, never an error |
 | `realtime_push_web_gone(p_endpoints text[])` | the Edge Function, `service_role` | Sets `subscription` to null on the web devices with those endpoints. The device stays |
 | `realtime_push_unregister(p_topic)` | the app, signed in | Deletes the caller's own device |
@@ -564,10 +571,10 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
 | `realtime_push_read_for(p_user, p_id)` | the read function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default sets `read_at` on the user's unread inbox rows of that key that are due and that the device lists (`device` null or `realtime_push.device`), and another device's rows older than the newest of those with a null `device`, which replaced them there, which signals the devices that list them |
 | `realtime_push_action(p_topic, p_secret, p_id, p_action)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, then checks that `realtime_push_snapshot_for(user)` has an entry `p_id` whose `actions` lists `p_action` (error `22023` otherwise), hands them to `realtime_push_action_for(user, p_id, p_action)` and returns `true`, or `null` for a wrong pair |
 | `realtime_push_action_for(p_user, p_id, p_action)` | the action function only | **Yours to replace**, under the same rules as `realtime_push_snapshot_for`. The default refuses every action (error `0A000`): the inbox offers no buttons, and a snapshot of yours that offers them before you replace this shows "Not sent" |
-| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info`, without a `timeZone` that is not a name in `pg_timezone_names`, and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object, or is over 4 KB, is error `22023`, whatever the pair; a key not below is left out, and the rest stored. Signals nothing |
+| `realtime_push_report(p_topic, p_secret, p_info jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, stores `p_info` in `info`, without a `timeZone` that is not a string `at time zone` accepts, and the time in `reported_at`, and returns `true`, or `null` for a wrong pair. `p_info` that is not an object, or is over 4 KB, is error `22023`, whatever the pair; a key not below is left out, and the rest stored. Signals nothing |
 | `realtime_push_device_health` | admins, `service_role` only (a view; `anon` and `authenticated` are revoked) | Every device: `user_id`, `seen_at`, `info`, `reported_at`, `problem` and `topic` (what `p_device` takes; never the secret). `problem` is `null` when nothing is wrong, or a comma-separated list of `unseen for 2 days` (no snapshot read in 2 days; Android only), `no push subscription` (a web device without one), `not exempt` (`exempt` false), `notifications off` (`notifications` false) and `channel off` (a `supabase_realtime_push_messages` channel in `mutedChannels`). Values of the wrong type flag nothing and never make it fail |
-| `realtime_push_deliveries` | admins, `service_role` (RLS on, no policies, revoked from `anon` and `authenticated`) | One row per delivery receipt: `topic` (references `realtime_push_devices.topic` on delete cascade), `user_id`, `id`, `revision` and `delivered_at` (the database's `now()` at the insert). Nothing trims it but the cascade |
-| `realtime_push_delivered(p_topic, p_secret, p_items jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, inserts one `realtime_push_deliveries` row per item of `p_items`, `[{"id": "...", "revision": 1017}]`, and returns `true`, or `null` for a wrong pair. `p_items` that is not an array, has more than 50 items or is over 64 KB is error `22023`, whatever the pair; an item without an `id` or a whole-number `revision` fails the call and stores none. Signals nothing |
+| `realtime_push_deliveries` | admins, `service_role` (RLS on, no policies, revoked from `anon` and `authenticated`) | One row per device, `id` and `revision` received: `topic` (references `realtime_push_devices.topic` on delete cascade), `user_id`, `id`, `revision` and `delivered_at` (the database's `now()` at the first receipt); primary key `(topic, id, revision)`. Nothing trims it but the cascade |
+| `realtime_push_delivered(p_topic, p_secret, p_items jsonb)` | the service, `anon` (also `authenticated`) | Checks the pair, sets `realtime_push.device`, inserts a `realtime_push_deliveries` row for each item of `p_items`, `[{"id": "...", "revision": 1017}]`, that `realtime_push_snapshot_for(user)` lists now at that `id` and `revision`, unless the row is there already, and returns `true`, or `null` for a wrong pair. Any other item, one without an `id` or a whole-number `revision` included, is skipped. `p_items` that is not an array, has more than 50 items or is over 64 KB is error `22023`, whatever the pair. Signals nothing |
 | `realtime_push_signal(p_users uuid[], p_devices text[] default null)` | your triggers, `service_role` | `realtime.send('{}', 'changed', 'push:' \|\| topic, private_channels)` (from `realtime_push_config`, `false` without its row) to every Android device of those users, and to those of the `p_devices` topics, seen in the last 60 days (a device that comes back reads the snapshot when it joins), and `realtime_push_wake_web` with the endpoints of all those web devices with a subscription, seen or not: a browser reads the snapshot only when woken. Each half fails apart from the other, and errors become warnings: a push must never fail the write that caused it |
 | `realtime_push_signal_due()` | a `pg_cron` job every minute (`select cron.schedule('realtime-push-due', '* * * * *', 'select public.realtime_push_signal_due()')`), `service_role` | `realtime_push_signal` to the users with unread inbox rows whose `send_at` fell since its last run (in the last minute on its first run), or for a row with a `device`, to that device only. So a late or skipped run is made up by the next one; a row whose transaction commits after its `send_at`, once a run has covered that time, is not. The script does not need `pg_cron`: without the job, those rows show at the phone's next periodic check (section 5), and in a browser at its next push |
 | `realtime_push_due` | `realtime_push_signal_due` only (RLS on, no policies, revoked from `anon` and `authenticated`) | One row: `signalled_until`, where the last run of `realtime_push_signal_due` stopped |

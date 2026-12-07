@@ -824,11 +824,21 @@ begin
                            where k <> all (array['exempt', 'notifications', 'mutedChannels', 'foregroundService',
                                                  'sdk', 'appVersion', 'locale', 'timeZone']));
 
+  -- A time zone this database does not know is left out, so at time zone with it never fails a
+  -- snapshot_for. Tried, not looked up: pg_timezone_names reads every zone file on each call. Only a
+  -- string: a JSON 7 would read as '7', a POSIX offset.
+  if jsonb_typeof(p_info -> 'timeZone') = 'string' then
+    begin
+      perform now() at time zone (p_info ->> 'timeZone');
+    exception when invalid_parameter_value then
+      p_info := p_info - 'timeZone';
+    end;
+  else
+    p_info := p_info - 'timeZone';
+  end if;
+
   update public.realtime_push_devices
-     -- A time zone this database does not know is left out, so at time zone with it never fails a
-     -- snapshot_for. Checked here, once per report: pg_timezone_names reads every zone on each call.
-     set info = case when p_info ->> 'timeZone' in (select name from pg_catalog.pg_timezone_names) then p_info
-                     else p_info - 'timeZone' end,
+     set info = p_info,
          reported_at = now()
    where topic = p_topic
      and secret_hash = sha256(convert_to(p_secret, 'UTF8'));
@@ -872,31 +882,32 @@ grant select on table public.realtime_push_device_health to service_role;
 -- Delivery receipts
 -- =============================================================================
 
--- With start(deliveryReceipts: true), a row each time an Android phone posted
--- a revision new to it: which device showed which notification, and when. Its
--- own table, not a column of the inbox: an update there signals every device
--- of the user. A row goes with its device; nothing else trims it (README
+-- With start(deliveryReceipts: true), a row for each revision an Android
+-- phone posted: which device showed which notification, and when. Its own
+-- table, not a column of the inbox: an update there signals every device of
+-- the user. A row goes with its device; nothing else trims it (README
 -- "Delivery receipts").
 create table if not exists public.realtime_push_deliveries (
   topic        text not null references public.realtime_push_devices (topic) on delete cascade,
   user_id      uuid not null,
   id           text not null,
   revision     bigint not null,
-  delivered_at timestamptz not null default now()
+  delivered_at timestamptz not null default now(),
+  -- Deleting a device deletes its rows by the first column. Without a key, a publication for all
+  -- tables (sync and CDC tools) makes Postgres refuse that delete, and with it sign-out and unregister.
+  primary key (topic, id, revision)
 );
-
--- Deleting a device deletes its rows by this column.
-create index if not exists realtime_push_deliveries_topic
-  on public.realtime_push_deliveries (topic);
 
 -- No policies on purpose: only the function below writes it.
 alter table public.realtime_push_deliveries enable row level security;
 revoke all on table public.realtime_push_deliveries from public, anon, authenticated;
 
--- Called by the device without a session, like the report: true once stored,
--- null for a wrong pair. p_items comes from the phone, so anything but an
--- array of at most 50 items, at most 64 KB, is error 22023; an item without an
--- id or a whole-number revision fails the call. It inserts and signals nothing.
+-- Called by the device without a session, like the report: true for the
+-- right pair, null for a wrong one. p_items comes from the phone, so anything
+-- but an array of at most 50 items, at most 64 KB, is error 22023, and only an
+-- item the user's snapshot lists now, at that id and revision, is stored,
+-- once: the table holds no more than what was sent. Any other item is
+-- skipped. It signals nothing.
 create or replace function public.realtime_push_delivered(p_topic text, p_secret text, p_items jsonb)
 returns boolean
 language plpgsql
@@ -906,6 +917,7 @@ set search_path = ''
 as $$
 declare
   v_user uuid;
+  v_snapshot jsonb;
 begin
   if jsonb_typeof(p_items) is distinct from 'array' or jsonb_array_length(p_items) > 50
      or octet_length(p_items::text) > 65536 then
@@ -923,9 +935,15 @@ begin
     return null;
   end if;
 
+  perform set_config('realtime_push.device', p_topic, true);
+  v_snapshot := public.realtime_push_snapshot_for(v_user);
   insert into public.realtime_push_deliveries (topic, user_id, id, revision)
-  select p_topic, v_user, i ->> 'id', (i ->> 'revision')::bigint
-    from jsonb_array_elements(p_items) i;
+  select p_topic, v_user, n ->> 'id', (n ->> 'revision')::bigint
+    from jsonb_array_elements(p_items) i
+    join jsonb_array_elements(case when jsonb_typeof(v_snapshot -> 'notifications') = 'array'
+                                   then v_snapshot -> 'notifications' end) n
+      on n ->> 'id' = i ->> 'id' and n -> 'revision' = i -> 'revision'
+  on conflict do nothing;
   return true;
 end;
 $$;
@@ -963,7 +981,9 @@ revoke all on table public.realtime_push_config from public, anon, authenticated
 
 -- Lets a device join its private channel with the publishable key: the topic
 -- stays its credential, as on a public channel. No insert policy, so no client
--- can send into these topics; realtime.send below needs none.
+-- can send into these topics, while no other insert policy on realtime.messages
+-- covers them: policies add up, so add (select realtime.topic()) !~ '^push:'
+-- to yours (README "Private channels"). realtime.send below needs none.
 drop policy if exists realtime_push_listen on realtime.messages;
 create policy realtime_push_listen on realtime.messages
   for select to anon
