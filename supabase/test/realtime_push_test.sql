@@ -1654,11 +1654,21 @@ begin
 end
 $$;
 
-\echo '== a delivery receipt needs the right pair, takes at most 50 items, stores a row each, and signals nothing'
+\echo '== a delivery receipt needs the right pair, takes at most 50 items, stores once each item the snapshot lists, and signals nothing'
 do $$
 declare
-  v_items jsonb := '[{"id": "a", "revision": 7}, {"id": "b", "revision": 1017}]';
+  v_a     bigint;
+  v_b     bigint;
+  v_c     bigint;
+  v_items jsonb;
 begin
+  delete from public.realtime_push_notifications;
+  perform test.act_as('service_role');
+  v_a := public.realtime_push_send(md5('alice')::uuid, 'a', 'A');
+  v_b := public.realtime_push_send(md5('alice')::uuid, 'b', 'B', p_device => test.pad43('alice-phone'));
+  v_c := public.realtime_push_send(md5('alice')::uuid, 'c', 'C', p_device => test.pad43('alice-tablet'));
+  perform test.act_as('postgres');
+  v_items := jsonb_build_array(jsonb_build_object('id', 'a', 'revision', v_a), jsonb_build_object('id', 'b', 'revision', v_b));
   truncate realtime.sent;
   perform test.act_as('anon');
   assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-1'), v_items) is null,
@@ -1676,13 +1686,26 @@ begin
   assert not exists (select 1 from public.realtime_push_deliveries), 'a refused receipt stores nothing';
 
   perform test.act_as('anon');
+  assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-2'),
+           jsonb_build_array(jsonb_build_object('id', 'a', 'revision', v_a - 1),
+                             jsonb_build_object('id', 'x', 'revision', v_a),
+                             jsonb_build_object('id', 'c', 'revision', v_c),
+                             jsonb_build_object('id', 'a'), 'null'::jsonb)) is true,
+         'items the snapshot does not list are no refusal';
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_deliveries),
+         'but an old revision, an unknown id, another device''s row or an item without a revision stores nothing';
+
+  perform test.act_as('anon');
   assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-2'), v_items) is true,
          'the right pair answers true';
+  assert public.realtime_push_delivered(test.pad43('alice-phone'), test.pad43('alice-secret-2'), v_items) is true,
+         'and again for the same receipt';
   perform test.act_as('postgres');
   assert (select array_agg(id || '@' || revision order by id) from public.realtime_push_deliveries
            where topic = test.pad43('alice-phone') and user_id = md5('alice')::uuid and delivered_at = now())
-         = array['a@7', 'b@1017'], 'a row per item, with its device, its user and the time';
-  assert (select count(*) from public.realtime_push_deliveries) = 2, 'and no other';
+         = array['a@' || v_a, 'b@' || v_b], 'a row per item, with its device, its user and the time';
+  assert (select count(*) from public.realtime_push_deliveries) = 2, 'once, and no other';
   assert (select count(*) from realtime.sent) = 0, 'and nobody is signalled';
   assert (select confdeltype from pg_constraint
            where conrelid = 'public.realtime_push_deliveries'::regclass and contype = 'f') = 'c',
@@ -1908,6 +1931,30 @@ begin
          'a device without a session is left alone';
   assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('alice-phone')),
          'and so is everybody else''s';
+end
+$$;
+
+\echo '== with a publication for all tables, register, unregister and ending a session still delete devices'
+do $$
+declare
+  s uuid := md5('dave-session-4')::uuid;
+begin
+  -- Postgres refuses a delete on a published table without a key, even when no row matches. Its warning
+  -- that wal_level is not logical says nothing here.
+  perform set_config('client_min_messages', 'error', true);
+  create publication test_all for all tables;
+  insert into auth.sessions (id, user_id) values (s, md5('dave')::uuid);
+  perform test.act_as('authenticated', md5('dave')::uuid, s);
+  perform public.realtime_push_register(test.pad43('dave-phone'), test.pad43('dave-secret-1'));
+  perform public.realtime_push_register(test.pad43('dave-tablet'), test.pad43('dave-secret-2'));
+  perform public.realtime_push_unregister(test.pad43('dave-phone'));
+  perform test.act_as('postgres');
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-phone')),
+         'unregister deleted the phone';
+  delete from auth.sessions where id = s;
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('dave-tablet')),
+         'ending the session deleted the tablet';
+  drop publication test_all;
 end
 $$;
 
