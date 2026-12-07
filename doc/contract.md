@@ -388,7 +388,7 @@ MethodChannel `supabase_realtime_push`.
 | `openFullScreenIntentSettings` | — | `null`. Opens `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT` for the app on Android 14+; below, what `openNotificationSettings` opens |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
 | `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
-| `onBackgroundSnapshot` | `{dispatcher, handler}`: `PluginUtilities.getCallbackHandle` of the package's dispatcher and of the app's top-level handler, as ints | `null`. Kept in `SharedPreferences` until the next call. Dart sends nothing on the web, and throws `ArgumentError` for a handler with no callback handle (a closure, an instance method) |
+| `onBackgroundSnapshot` | `{dispatcher, handler}`: `PluginUtilities.getCallbackHandle` of the package's dispatcher and of the app's top-level handler, as ints; `{handler: null}` turns it off | `null`. Kept in `SharedPreferences` until the next call; `{handler: null}` removes both, so no engine starts. Dart sends nothing on the web, and throws `ArgumentError` for a handler with no callback handle (a closure, an instance method) |
 
 Dart sets its handler on the app's first call to the package, or first use of
 `taps` or `snapshots`. Until then Flutter holds the latest message from Android

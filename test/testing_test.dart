@@ -212,7 +212,12 @@ void main() {
     },
     'onBackgroundSnapshot': () async {
       await SupabaseRealtimePush.onBackgroundSnapshot(_onBackgroundSnapshot);
-      expect(push.calls.single.method, 'onBackgroundSnapshot');
+      await SupabaseRealtimePush.onBackgroundSnapshot(null);
+      expect(push.calls.map((c) => c.method), [
+        'onBackgroundSnapshot',
+        'onBackgroundSnapshot',
+      ]);
+      expect(push.calls.last.arguments, {'handler': null});
     },
   };
 
