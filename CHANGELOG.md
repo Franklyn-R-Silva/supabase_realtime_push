@@ -130,6 +130,10 @@
   API, in an installed web app (Chrome and Edge on Windows, macOS and
   ChromeOS, Safari for a web app added to the home screen or the Dock). 0,
   `stop` and a rejected device clear it.
+- Android: a reply or button whose call fails after a sign-out
+  (`stop(forgetDevice: true)`) and another user's `start` on the same phone
+  no longer posts the previous user's notification, with the typed text and
+  "Not sent", in the new user's shade.
 
 ## 0.2.0 - 2026-12-02
 
