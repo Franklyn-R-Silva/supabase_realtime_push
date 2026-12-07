@@ -149,12 +149,19 @@ async function sync() {
     await failed(`snapshot failed: HTTP ${response.status}${code ? ` (${code})` : ''}`);
     return response.status >= 500 || response.status === 408 || response.status === 429;
   }
-  const snapshot = await response.json();
+  const snapshot = await response.json().catch((error) => error);
+  if (snapshot instanceof Error) {
+    // A 200 that is not JSON, from a proxy say: SyntaxError.
+    await failed(`snapshot failed: ${snapshot.name}`);
+    return;
+  }
   if (snapshot === null) {
     // Not registered: clear, and stop until the next start.
     await closeAll();
     await idb('put', { ...state, status: 'rejected' }, 'state');
-    await unsubscribe();
+    // As on Android: the next user, registered again with this pair, must not get these revisions.
+    await idb('delete', 'memory');
+    await unsubscribe().catch(() => {});
     return;
   }
 
@@ -174,6 +181,9 @@ async function sync() {
   const focus = await idb('get', 'focus');
   const looked = (await windows()).some((w) => w.focused && w.id === focus?.client) ? focus.id : undefined;
   const memory = (await idb('get', 'memory')) ?? { alerted: {}, dismissed: {} };
+  // Woken by a push, so granted, unless the user blocked it since and the browser kept the subscription:
+  // showNotification would throw, so nothing shows, and the rest goes on, as on Android.
+  const granted = (self.Notification?.permission ?? 'granted') === 'granted';
   const shown = await self.registration.getNotifications();
   for (const n of shown) if (!listed.has(n.tag)) n.close();
   for (const e of entries) {
@@ -193,7 +203,7 @@ async function sync() {
     if (old?.data?.key === JSON.stringify(e)) continue;
     const alert = !e.silent && e.revision > (memory.alerted[e.id] ?? -Infinity);
     memory.alerted[e.id] = Math.max(e.revision, memory.alerted[e.id] ?? e.revision);
-    await show(e, alert);
+    if (granted) await show(e, alert);
   }
   prune(memory.alerted, listed);
   prune(memory.dismissed, listed);
@@ -212,8 +222,7 @@ async function sync() {
       data: JSON.stringify(e.data ?? {}),
     })),
   });
-  // Woken by a push, so granted, unless the user blocked it since and the browser kept the subscription.
-  await report(state, (self.Notification?.permission ?? 'granted') === 'granted').catch(() => {});
+  await report(state, granted).catch(() => {});
 }
 
 // What the browser tells device health (doc/contract.md §7), sent when it differs from the last one
@@ -323,6 +332,8 @@ async function command(message, source) {
       // A subscription left behind wakes a worker that is stopped, which shows nothing.
       if (message.forgetDevice) {
         for (const key of ['state', 'memory', 'launchTap', 'reported', 'lastError', 'focus']) await idb('delete', key);
+        // And the tap each tab keeps for its launchTap (lib/src/web.dart): the previous user's too.
+        for (const client of await windows()) client.postMessage({ supabaseRealtimePushForget: true });
       } else if (state) {
         await idb('put', { ...state, status: 'stopped' }, 'state');
       }

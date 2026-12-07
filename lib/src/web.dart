@@ -106,6 +106,13 @@ abstract final class SupabaseRealtimePushWeb {
               .ignore();
           return;
         }
+        if (data.containsKey('supabaseRealtimePushForget')) {
+          // stop(forgetDevice: true) in any tab, this one included: the tap
+          // kept here, and one Dart refuses after it, are the previous user's.
+          _forgets++;
+          _tap = null;
+          return;
+        }
         final tap = data['supabaseRealtimePushTap'];
         if (tap is! Map) return;
         // Dart refuses it while nothing listens to taps: keep it, as Android does.

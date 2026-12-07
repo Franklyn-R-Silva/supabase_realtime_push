@@ -135,6 +135,20 @@
   (`stop(forgetDevice: true)`) and another user's `start` on the same phone
   no longer posts the previous user's notification, with the typed text and
   "Not sent", in the new user's shade.
+- Web: a rejected device forgets which notifications it alerted and which
+  the user dismissed, as on Android. Before, the next user registered again
+  in that browser with the same pair got them: an entry whose id the
+  previous user also had stayed hidden, or came without ringing.
+- Web: a push no longer fails on a snapshot read that answers 200 with
+  something that is not JSON (`lastError()` says
+  `snapshot failed: SyntaxError`, and `start` does not fail), on a push
+  service that errs while a rejected device unsubscribes, or on
+  notifications the user blocked after subscribing. Then nothing shows, the
+  rest of the snapshot applies, and device health gets `notifications off`.
+  Before, the push stopped at the first notification.
+- Web: `stop(forgetDevice: true)` in one tab also forgets the tap another
+  tab of the app kept for `launchTap()`. Before, the next user to sign in in
+  that tab could get the previous user's tap.
 
 ## 0.2.0 - 2026-12-02
 
