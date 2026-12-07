@@ -1327,7 +1327,8 @@ void main() {
   off. Compare with what you kept and return early when nothing is new.
 - A top-level or static function marked `@pragma('vm:entry-point')`, or a
   release build drops it; anything else throws an `ArgumentError`. Android
-  keeps the latest one across restarts.
+  keeps the latest one across restarts, until
+  `SupabaseRealtimePush.onBackgroundSnapshot(null)` turns it off.
 - Memory: the first such snapshot starts a second Flutter engine, without
   UI, in the app's process, which takes a second or so and tens of MB on top
   of the service's few. It stays while the process lives, so the next run

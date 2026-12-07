@@ -16,7 +16,8 @@
   with the app closed (README "With the app closed"). It runs in a Flutter
   engine without UI that starts with the first such snapshot and stays while
   the process lives, and each run keeps the phone awake for 20 seconds at
-  most. Without a handler nothing changes. Ignored on the web.
+  most. Without a handler nothing changes; pass `null` to turn it off.
+  Ignored on the web.
 - Android: `PushImportance.urgent`, for an urgent dispatch or an on-call
   alert. Its channel pops up and rings like a `high` one, and its
   notifications are posted as alarms, which Do Not Disturb lets through by

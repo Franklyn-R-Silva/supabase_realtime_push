@@ -168,8 +168,13 @@ class SupabaseRealtimePushPlugin :
                 }
                 "lastSnapshot" -> result.success(LastSnapshot.get())
                 "onBackgroundSnapshot" -> {
-                    // Dart's ints arrive as Integer or Long, by size.
-                    Store(context).saveBackgroundHandles(call.argument<Number>("dispatcher")!!.toLong(), call.argument<Number>("handler")!!.toLong())
+                    // Dart's ints arrive as Integer or Long, by size. A null handler turns it off.
+                    val handler = call.argument<Number>("handler")
+                    if (handler == null) {
+                        Store(context).clearBackgroundHandles()
+                    } else {
+                        Store(context).saveBackgroundHandles(call.argument<Number>("dispatcher")!!.toLong(), handler.toLong())
+                    }
                     result.success(null)
                 }
                 else -> result.notImplemented()

@@ -200,6 +200,10 @@ internal class Store(context: Context) {
         prefs.edit().putLong(BACKGROUND_DISPATCHER, dispatcher).putLong(BACKGROUND_HANDLER, handler).apply()
     }
 
+    fun clearBackgroundHandles() {
+        prefs.edit().remove(BACKGROUND_DISPATCHER).remove(BACKGROUND_HANDLER).apply()
+    }
+
     private fun <T> readMap(key: String, value: (JSONObject, String) -> T): Map<String, T> {
         val json = try {
             JSONObject(prefs.getString(key, null) ?: return emptyMap())

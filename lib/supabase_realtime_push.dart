@@ -773,14 +773,17 @@ abstract final class SupabaseRealtimePush {
   /// such snapshot and keeps while the process lives. The service reads the
   /// next snapshot once it returns, or after 20 seconds, when it also stops
   /// keeping the phone awake for it. Call this in `main()`; Android keeps the
-  /// latest handler across restarts. README "With the app closed" says what it
-  /// costs. Ignored on the web: a service worker cannot run Dart.
+  /// latest handler across restarts, and `null` turns it off. README "With the
+  /// app closed" says what it costs. Ignored on the web: a service worker
+  /// cannot run Dart.
   static Future<void> onBackgroundSnapshot(
-    Future<void> Function(PushSnapshot snapshot) handler,
+    Future<void> Function(PushSnapshot snapshot)? handler,
   ) async {
     if (kIsWeb) return;
-    final callback = PluginUtilities.getCallbackHandle(handler);
-    if (callback == null) {
+    final callback = handler == null
+        ? null
+        : PluginUtilities.getCallbackHandle(handler);
+    if (handler != null && callback == null) {
       throw ArgumentError.value(
         handler,
         'handler',
@@ -790,10 +793,11 @@ abstract final class SupabaseRealtimePush {
     if (!isSupported) return;
     _listen();
     await _channel.invokeMethod<void>('onBackgroundSnapshot', {
-      'dispatcher': PluginUtilities.getCallbackHandle(
-        _backgroundDispatcher,
-      )!.toRawHandle(),
-      'handler': callback.toRawHandle(),
+      if (callback != null)
+        'dispatcher': PluginUtilities.getCallbackHandle(
+          _backgroundDispatcher,
+        )!.toRawHandle(),
+      'handler': callback?.toRawHandle(),
     });
   }
 

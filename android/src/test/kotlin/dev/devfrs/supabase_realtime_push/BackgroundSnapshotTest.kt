@@ -20,6 +20,7 @@ import org.robolectric.shadows.ShadowPowerManager
 import java.lang.reflect.Proxy
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -63,8 +64,8 @@ internal class BackgroundSnapshotTest {
         }.build(),
     )
 
-    private fun register() = plugin.onMethodCall(
-        MethodCall("onBackgroundSnapshot", mapOf("dispatcher" to 7L, "handler" to 9)),
+    private fun register(arguments: Map<String, Any?> = mapOf("dispatcher" to 7L, "handler" to 9)) = plugin.onMethodCall(
+        MethodCall("onBackgroundSnapshot", arguments),
         object : MethodChannel.Result {
             override fun success(result: Any?) = Unit
 
@@ -93,6 +94,15 @@ internal class BackgroundSnapshotTest {
         register()
         read()
         assertEquals(listOf(9L to mapOf<String, Any?>("badge" to 2, "notifications" to emptyList<Any?>())), sent)
+    }
+
+    @Test
+    fun aNullHandlerTurnsItOff() {
+        register()
+        register(mapOf("handler" to null))
+        assertNull(Store(context).backgroundHandles())
+        read()
+        assertTrue(sent.isEmpty())
     }
 
     @Test
