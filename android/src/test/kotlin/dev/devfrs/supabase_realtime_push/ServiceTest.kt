@@ -249,6 +249,31 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aSnapshotOfAPairASignOutReplacedDuringItsPicturesGoesNowhere() {
+        running(foregroundService = false)
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+        val icon = "https://x/previous-user.png"
+        // While the avatar downloads, the app signs the user out and starts the next one: running, a new pair.
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val picture = chain.request().url.toString() == icon
+            if (picture) {
+                plugin.call("stop", mapOf("forgetDevice" to true))
+                store.credentialsOrCreate()
+                store.status = Store.RUNNING
+            }
+            val body = if (picture) "a picture" else """{"notifications":[{"id":"a","revision":1,"title":"Hi","largeIcon":"$icon"}]}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("").body(body.toResponseBody()).build()
+        }.build()
+
+        RealtimePushService.readWithoutService(context, http)
+
+        // Neither the shade nor Dart get the previous user's entries, and no report with their pair marks the next one's sent.
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertNull(LastSnapshot.get())
+        assertNull(store.reported)
+    }
+
+    @Test
     fun theLastSnapshotIsForgottenForARejectedPairAndOnStop() {
         running(foregroundService = false)
         val plugin = SupabaseRealtimePushPlugin().also { it.context = context }

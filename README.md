@@ -1118,7 +1118,7 @@ await SupabaseRealtimePush.start(
   of that server learns each recipient's IP address and when the notification
   arrived, and a URL to a private address makes the phone send requests
   inside its own network. The device skips a host that is a private, loopback
-  or link-local IP address.
+  or link-local IP address, and follows no redirect.
 - Android keeps a channel's sound and importance as the user set them, and
   the importance, sound and vibration it was created with: raising the
   importance later does nothing, lowering it works only until the user changes

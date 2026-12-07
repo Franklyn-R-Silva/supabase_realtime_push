@@ -62,6 +62,7 @@ internal open class Shade(private val context: Context) {
         const val EXTRA_TITLE = "dev.devfrs.supabase_realtime_push.TITLE"
         const val EXTRA_BODY = "dev.devfrs.supabase_realtime_push.BODY"
         const val EXTRA_CHANNEL = "dev.devfrs.supabase_realtime_push.CHANNEL"
+        /** Like [EXTRA_IMAGE]: on a posted notification, set only when its icon is there; on the reply intent, the URL. */
         const val EXTRA_LARGE_ICON = "dev.devfrs.supabase_realtime_push.LARGE_ICON"
         const val EXTRA_TIME = "dev.devfrs.supabase_realtime_push.TIME"
         const val EXTRA_LOCK_SCREEN = "dev.devfrs.supabase_realtime_push.LOCK_SCREEN"
@@ -215,19 +216,23 @@ internal open class Shade(private val context: Context) {
             .setContentIntent(openApp(null))
             .build()
 
-    /** Returns what it posted at a revision new to this phone, for [sendReceipts]: not quiet updates, nor reposts after a reboot. */
-    fun apply(snapshot: Snapshot, config: Config): List<SnapshotNotification> = synchronized(LOCK) {
-        // A stop() that ran while this snapshot was in flight wins.
-        if (store.status != Store.RUNNING) return emptyList()
+    /**
+     * Returns what it posted at a revision new to this phone, for [sendReceipts]: not quiet updates, nor reposts after a reboot.
+     * [credentials]: the pair the snapshot was read with.
+     */
+    fun apply(snapshot: Snapshot, config: Config, credentials: Credentials): List<SnapshotNotification> = synchronized(LOCK) {
+        // A stop() that ran while this snapshot was in flight wins, and so does a sign-out and another user's start.
+        if (store.status != Store.RUNNING || store.credentials() != credentials) return emptyList()
         createChannels(config)
         // An icon not downloaded yet leaves its URL out of the signature: posted without it now, posted
         // again (quietly, same revision) once a later snapshot has it. An image too, with BigTextStyle meanwhile.
+        // Unless the shade shows that picture already: a repost takes it from there.
+        val iconed = shownIcons()
         val pictured = shownImages()
         val ready = snapshot.copy(
             notifications = snapshot.notifications.map { n ->
-                if (n.largeIcon != null && LargeIcons.get(n.largeIcon) == null) n.copy(largeIcon = null) else n
+                if (n.largeIcon != null && LargeIcons.get(n.largeIcon) == null && iconed[n.id] != n.largeIcon) n.copy(largeIcon = null) else n
             }.map { n ->
-                // Unless the shade shows it with that picture already: a repost takes the picture from there.
                 if (n.image != null && LargeIcons.image(n.image) == null && pictured[n.id] != n.image) n.copy(image = null) else n
             },
         )
@@ -239,7 +244,7 @@ internal open class Shade(private val context: Context) {
         // A decreasing `when` keeps the snapshot's order among what is posted together, first on top.
         plan.post.forEachIndexed { i, post ->
             // A stop() waiting on the lock gets in within one gap.
-            if (i > 0 && store.status != Store.RUNNING) return emptyList()
+            if (i > 0 && (store.status != Store.RUNNING || store.credentials() != credentials)) return emptyList()
             val n = post.notification
             // Every revision listed before is remembered in alerted, silent or not.
             if (notify(post, config, now - i, clockOffset = snapshot.clockOffset, posted = signature(post)) &&
@@ -315,9 +320,14 @@ internal open class Shade(private val context: Context) {
         manager.activeNotifications.filter { it.id == NOTIFICATION_ID && it.tag != null }.map { it.tag }.toSet()
 
     /** By id, the image whose picture each shown notification has: Android keeps it, no download or cache needed. */
-    fun shownImages(): Map<String, String> = manager.activeNotifications
+    fun shownImages(): Map<String, String> = shownUrls(EXTRA_IMAGE)
+
+    /** Likewise the large icon. */
+    fun shownIcons(): Map<String, String> = shownUrls(EXTRA_LARGE_ICON)
+
+    private fun shownUrls(extra: String): Map<String, String> = manager.activeNotifications
         .filter { it.id == NOTIFICATION_ID && it.tag != null }
-        .mapNotNull { s -> s.notification.extras.getString(EXTRA_IMAGE)?.let { s.tag to it } }
+        .mapNotNull { s -> s.notification.extras.getString(extra)?.let { s.tag to it } }
         .toMap()
 
     /** The picture of [image] that [id] shows already. */
@@ -325,7 +335,7 @@ internal open class Shade(private val context: Context) {
         .firstOrNull { it.id == NOTIFICATION_ID && it.tag == id && it.notification.extras.getString(EXTRA_IMAGE) == image }
         ?.let { BundleCompat.getParcelable(it.notification.extras, Notification.EXTRA_PICTURE, Bitmap::class.java) }
 
-    /** The large icon [id] shows now. Only a repost needs it: [apply] leaves out an icon not cached. */
+    /** The large icon [id] shows now: a repost needs it once the cache no longer has it. */
     private fun shownIcon(id: String): Icon? = manager.activeNotifications
         .firstOrNull { it.id == NOTIFICATION_ID && it.tag == id }?.notification?.getLargeIcon()
 
@@ -456,6 +466,7 @@ internal open class Shade(private val context: Context) {
                 Bundle().apply {
                     putLong(EXTRA_REVISION, n.revision)
                     if (picture != null) putString(EXTRA_IMAGE, n.image)
+                    if (icon != null) putString(EXTRA_LARGE_ICON, n.largeIcon)
                 },
             )
             // Alerting re-alerts an already shown notification; anything else is a quiet update,
@@ -598,6 +609,8 @@ internal open class Shade(private val context: Context) {
             .setAction(ACTION_DISMISS)
             // The data makes each id its own PendingIntent; extras do not count.
             .setData(Uri.fromParts("supabase-realtime-push", n.id, null))
+            // A swipe of the previous pair's notification is not the next user's dismissal.
+            .putExtra(EXTRA_KEY, store.tapKey())
             .putExtra(EXTRA_ID, n.id)
             .putExtra(EXTRA_REVISION, n.revision),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -659,6 +672,7 @@ internal open class Shade(private val context: Context) {
             .setAction(ACTION_READ)
             // The data makes each id its own PendingIntent; extras do not count.
             .setData(Uri.fromParts("supabase-realtime-push", n.id, null))
+            .putExtra(EXTRA_KEY, store.tapKey())
             .putExtra(EXTRA_ID, n.id)
             .putExtra(EXTRA_REVISION, n.revision)
         val read = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

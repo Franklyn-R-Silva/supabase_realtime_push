@@ -89,9 +89,16 @@ internal class Store(context: Context) {
         device.read() ?: Credentials(randomToken(), randomToken()).also { device.write(it) }
     }
 
-    fun forgetDevice() = synchronized(LOCK) { device.delete() }
+    /** The tap key too: an intent of the previous pair that outlived its notification (a Wear OS copy, say) then fails its check. */
+    fun forgetDevice() = synchronized(LOCK) {
+        device.delete()
+        prefs.edit().remove(TAP_KEY).commit()
+    }
 
-    /** A per-install key on every tap intent: the launch activity is exported, so anyone can send it extras. */
+    /**
+     * A per-pair key on every intent of a notification: the launch activity is exported, so anyone can send it
+     * extras, and the Reply intent is mutable. A new one after [forgetDevice].
+     */
     fun tapKey(): String = synchronized(LOCK) {
         prefs.getString(TAP_KEY, null) ?: randomToken().also { prefs.edit().putString(TAP_KEY, it).commit() }
     }

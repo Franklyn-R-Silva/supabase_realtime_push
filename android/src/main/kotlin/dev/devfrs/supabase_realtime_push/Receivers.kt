@@ -59,6 +59,8 @@ internal class WatchReceiver : BroadcastReceiver() {
 /** The user swiped a notification away: it stays away until its revision grows. */
 internal class DismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // From before stop(forgetDevice: true): the previous user's.
+        if (intent.getStringExtra(Shade.EXTRA_KEY) != Store(context).tapKey()) return
         val id = intent.getStringExtra(Shade.EXTRA_ID) ?: return
         val revision = intent.getLongExtra(Shade.EXTRA_REVISION, Long.MIN_VALUE)
         // Off the main thread: it waits for a snapshot being posted, which can take seconds.
@@ -161,6 +163,8 @@ internal fun repliedTo(intent: Intent): SnapshotNotification? {
  */
 internal class ReadReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        // From before stop(forgetDevice: true): not the next user's to dismiss or read.
+        if (intent.getStringExtra(Shade.EXTRA_KEY) != Store(context).tapKey()) return
         val id = intent.getStringExtra(Shade.EXTRA_ID) ?: return
         val revision = intent.getLongExtra(Shade.EXTRA_REVISION, Long.MIN_VALUE)
         val pending = goAsync()

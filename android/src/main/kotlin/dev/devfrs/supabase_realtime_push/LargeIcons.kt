@@ -64,9 +64,18 @@ internal object LargeIcons {
 
     /**
      * Blocking, off the main thread: fetches what [notifications] need and the caches lack, icons
-     * first. [shown] is the image each shown notification already has the picture of, by id ([Shade.shownImages]).
+     * first. [shown] is the image each shown notification already has the picture of, by id ([Shade.shownImages]);
+     * [shownIcons], likewise its large icon ([Shade.shownIcons]).
      */
-    fun prefetch(client: OkHttpClient, notifications: List<SnapshotNotification>, sizePx: Int, shown: Map<String, String> = emptyMap()) {
+    fun prefetch(
+        client: OkHttpClient,
+        notifications: List<SnapshotNotification>,
+        sizePx: Int,
+        shown: Map<String, String> = emptyMap(),
+        shownIcons: Map<String, String> = emptyMap(),
+    ) {
+        // No redirect: only the snapshot's URL passed the https and private address checks, not where it leads.
+        val direct = client.newBuilder().followRedirects(false).build()
         val deadline = SystemClock.elapsedRealtime() + BUDGET_MS
         fun fetch(urls: List<String>, into: LruCache<String, Bitmap>, px: Int) {
             for (url in urls.distinct()) {
@@ -74,11 +83,11 @@ internal object LargeIcons {
                 if (failed.get(url)?.let { SystemClock.elapsedRealtime() - it < RETRY_MS } == true) continue
                 val left = deadline - SystemClock.elapsedRealtime()
                 if (left <= 0) return
-                val picture = download(client, url, left)?.let { decodeIcon(it, px) }
+                val picture = download(direct, url, left)?.let { decodeIcon(it, px) }
                 if (picture != null) into.put(url, picture) else failed.put(url, SystemClock.elapsedRealtime())
             }
         }
-        fetch(notifications.mapNotNull { it.largeIcon }, cache, sizePx)
+        fetch(notifications.mapNotNull { n -> n.largeIcon?.takeIf { shownIcons[n.id] != it } }, cache, sizePx)
         fetch(notifications.mapNotNull { n -> n.image?.takeIf { shown[n.id] != it } }, images, IMAGE_PX)
     }
 

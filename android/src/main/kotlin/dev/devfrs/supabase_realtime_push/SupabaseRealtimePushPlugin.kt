@@ -60,6 +60,8 @@ class SupabaseRealtimePushPlugin :
     private var binding: ActivityPluginBinding? = null
     private var launchTap: Map<String, String?>? = null
     private var tapFromIntent: Map<String, String?>? = null
+    /** The focus this engine's Dart set last. */
+    private var focus: String? = null
     /** Every call waiting for the permission dialog: one dialog answers them all. */
     private val pendingPermission = mutableListOf<Result>()
 
@@ -77,6 +79,11 @@ class SupabaseRealtimePushPlugin :
         LastSnapshot.unlisten(toDart)
         channel?.setMethodCallHandler(null)
         channel = null
+        // An engine destroyed during a configuration change never gets onDetachedFromActivity.
+        BackgroundSnapshot.activities -= this
+        // Gone without Dart's setFocus(null) (swiped from recents, say): the next launch must not keep that id out.
+        // Only this engine's own focus: the background engine's must not clear the app's.
+        if (Focus.id == focus) Focus.id = null
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
@@ -88,12 +95,16 @@ class SupabaseRealtimePushPlugin :
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = attach(binding)
 
     override fun onDetachedFromActivityForConfigChanges() {
-        // This instance stays: an unread launchTap is still a tap for Dart.
+        // This instance stays: an unread launchTap is still a tap for Dart. And in BackgroundSnapshot.activities: the
+        // app is still on screen, its engine gets the snapshots.
         tapFromIntent = null
         detach()
     }
 
-    override fun onDetachedFromActivity() = detach()
+    override fun onDetachedFromActivity() {
+        BackgroundSnapshot.activities -= this
+        detach()
+    }
 
     private fun attach(binding: ActivityPluginBinding) {
         this.binding = binding
@@ -108,7 +119,6 @@ class SupabaseRealtimePushPlugin :
         binding?.removeRequestPermissionsResultListener(this)
         binding?.removeOnSaveStateListener(this)
         binding = null
-        BackgroundSnapshot.activities -= this
         answerPermission(false)
     }
 
@@ -134,6 +144,7 @@ class SupabaseRealtimePushPlugin :
                 "setFocus" -> {
                     val id = call.argument<String>("id")
                     Focus.id = id
+                    focus = id
                     // Off the main thread: it waits for a snapshot being posted, which can take seconds.
                     if (id != null && Focus.onScreen) thread { Shade(context).focused(id) }
                     result.success(null)
@@ -263,8 +274,9 @@ class SupabaseRealtimePushPlugin :
         store.clearMemory()
         if (forgetDevice) {
             store.forgetDevice()
-            // The previous user's: the next user's launchTap must not return it.
+            // The previous user's: the next user's launchTap must not return it, nor their shade keep that id out.
             launchTap = null
+            Focus.id = null
         }
     }
 
