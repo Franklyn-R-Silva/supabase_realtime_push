@@ -20,6 +20,8 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.os.BundleCompat
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -34,6 +36,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayOutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
@@ -44,6 +48,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.fail
 
 /** Real bitmaps: the large icon tests decode and scale PNGs. */
 @RunWith(RobolectricTestRunner::class)
@@ -81,7 +86,7 @@ internal class ShadeTest {
 
     /** As the reply receiver does: the entry, and the signature of what was posted, come back from [intent]. */
     private fun Shade.replyFailed(intent: Intent, text: CharSequence) =
-        replyFailed(repliedTo(intent)!!, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE))
+        replyFailed(repliedTo(intent)!!, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE), store.credentials()!!)
 
     /** Answers every request with [code] and [body], without a network, after [delay]. */
     private fun client(code: Int, body: ByteArray, delay: Duration = Duration.ZERO) = OkHttpClient.Builder().addInterceptor { chain ->
@@ -379,11 +384,11 @@ internal class ShadeTest {
 
         // Shade reads the real clock (ShadowSystemClock does not reach it), so the expiry moves back instead.
         // 30 s on: 30 s left on the phone's clock, the intent's. Against the server's, an hour ahead, it would look expired.
-        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 30_000), "on my way", config, null)
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 30_000), "on my way", config, null, store.credentials()!!)
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
 
         // 61 s on: expired, so it goes instead of alerting again.
-        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 61_000), "on my way", config, null)
+        shade.replyFailed(replied.copy(expiresAt = replied.expiresAt!! - 61_000), "on my way", config, null, store.credentials()!!)
         assertNull(shown()["chat"])
     }
 
@@ -792,7 +797,7 @@ internal class ShadeTest {
         assertNull(shown().getValue("a").fullScreenIntent)
 
         // Nor a reply or button that failed, posted again alerting.
-        shade.replyFailed(n("a", channel = "alarms"), "on my way", urgent, null)
+        shade.replyFailed(n("a", channel = "alarms"), "on my way", urgent, null, store.credentials()!!)
         assertNull(shown().getValue("a").fullScreenIntent)
     }
 
@@ -854,7 +859,7 @@ internal class ShadeTest {
         val orange = 0xFFFF6D00.toInt()
         assertEquals(List(6) { orange }, colors(config.copy(color = orange)))
         // And a failed reply's "Not sent" repost.
-        shade.replyFailed(n("a"), "on my way", config.copy(color = orange), null)
+        shade.replyFailed(n("a"), "on my way", config.copy(color = orange), null, store.credentials()!!)
         assertEquals(orange, shown().getValue("a").color)
         assertEquals(List(6) { Notification.COLOR_DEFAULT }, colors(config))
     }
@@ -914,12 +919,12 @@ internal class ShadeTest {
         val shade = Shade(context)
         shade.apply(Snapshot(3, listOf(chat)), config)
 
-        shade.replyFailed(chat, "on my way", config, null)
+        shade.replyFailed(chat, "on my way", config, null, store.credentials()!!)
         assertEquals(3, shown().getValue("chat").number)
 
         // While the reply was in flight, a snapshot moved the badge to a newer notification.
         shade.apply(Snapshot(4, listOf(n("offer"), chat)), config)
-        shade.replyFailed(chat, "on my way", config, null)
+        shade.replyFailed(chat, "on my way", config, null, store.credentials()!!)
 
         assertEquals(0, shown().getValue("chat").number)
         assertEquals(4, shown().getValue("offer").number)
@@ -1067,17 +1072,75 @@ internal class ShadeTest {
         store.config = config.copy(supabaseUrl = "http://127.0.0.1:9")
         val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
         Shade(context).apply(Snapshot(null, listOf(chat)), config)
-        val typed = Intent(replyIntent("chat")).also {
-            RemoteInput.addResultsToIntent(
-                arrayOf(RemoteInput.Builder(Shade.KEY_REPLY_TEXT).build()),
-                it,
-                Bundle().apply { putCharSequence(Shade.KEY_REPLY_TEXT, "on my way") },
-            )
-        }
 
         // Android's limit for the shade's Reply, a foreground broadcast, is 10 s.
-        assertTrue(endedWithin8SecondsWhileTheShadeWasHeld(typed, chat))
+        assertTrue(endedWithin8SecondsWhileTheShadeWasHeld(typed("chat"), chat))
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    }
+
+    /** [id]'s Reply intent with "on my way" typed, as the shade sends it. */
+    private fun typed(id: String) = Intent(replyIntent(id)).also {
+        RemoteInput.addResultsToIntent(
+            arrayOf(RemoteInput.Builder(Shade.KEY_REPLY_TEXT).build()),
+            it,
+            Bundle().apply { putCharSequence(Shade.KEY_REPLY_TEXT, "on my way") },
+        )
+    }
+
+    /** Sends [intent] to the receiver; once its call reaches the server, runs [meanwhile] and fails the call. */
+    private fun failsAfter(intent: Intent, meanwhile: () -> Unit) {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 10_000
+            store.config = config.copy(supabaseUrl = "http://127.0.0.1:${server.localPort}")
+            context.sendBroadcast(intent)
+            shadowOf(Looper.getMainLooper()).idle()
+            val call = server.accept()
+            meanwhile()
+            // The server first, so OkHttp's retry is refused instead of waiting for an answer.
+            server.close()
+            call.close()
+        }
+        Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" }.forEach { it.join(5_000) }
+    }
+
+    @Test
+    fun aReplyThatFailsAfterASignOutAndAnotherUsersStartPostsNothing() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        Shade(context).apply(Snapshot(null, listOf(chat)), config)
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+
+        failsAfter(typed("chat")) {
+            plugin.onMethodCall(
+                MethodCall("stop", mapOf("forgetDevice" to true)),
+                object : MethodChannel.Result {
+                    override fun success(result: Any?) = Unit
+
+                    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                        fail(errorCode)
+                    }
+
+                    override fun notImplemented() {
+                        fail("stop not implemented")
+                    }
+                },
+            )
+            // The next user's device() and start: running again, with a new pair.
+            store.credentialsOrCreate()
+            store.status = Store.RUNNING
+        }
+
+        // Not the previous user's notification and text, in the next user's shade.
+        assertTrue(shown().isEmpty())
+    }
+
+    @Test
+    fun aReplyThatFailsWithThePairItWasSentWithStillPostsNotSent() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        Shade(context).apply(Snapshot(null, listOf(chat)), config)
+
+        failsAfter(typed("chat")) {}
+
+        assertEquals("Not sent", notSent())
     }
 
     @Test
