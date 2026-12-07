@@ -8,15 +8,17 @@
   `update public.realtime_push_config set private_channels = true` the
   database signals private. The new `realtime_push_listen` policy on
   `realtime.messages` lets the publishable key receive on device topics and
-  nobody send into them. Off by default; release the app first, then switch
-  the project (README "Private channels"). Run the script again to get it.
+  nobody send into them, while no insert policy of yours covers them. Off by
+  default; release the app first, then switch the project (README "Private
+  channels"). Run the script again to get it.
 - Android: `SupabaseRealtimePush.onBackgroundSnapshot(handler)` runs a
   top-level Dart function for each snapshot the service applies while the app
   has no Flutter screen, so an offline-first app can refresh its local data
   with the app closed (README "With the app closed"). It runs in a Flutter
   engine without UI that starts with the first such snapshot and stays while
   the process lives, and each run keeps the phone awake for 20 seconds at
-  most. Without a handler nothing changes. Ignored on the web.
+  most. Without a handler nothing changes; pass `null` to turn it off.
+  Ignored on the web.
 - Android: `PushImportance.urgent`, for an urgent dispatch or an on-call
   alert. Its channel pops up and rings like a `high` one, and its
   notifications are posted as alarms, which Do Not Disturb lets through by
@@ -38,8 +40,9 @@
 - Delivery receipts: with `start(deliveryReceipts: true)`, each time an
   Android phone posts a notification at a revision new to it, it calls the new
   `realtime_push_delivered`, which adds a row (device, user, id, revision,
-  time) to the new `realtime_push_deliveries` table, so you can tell which
-  phone showed what, and when (README "Delivery receipts"). Off by default.
+  time) to the new `realtime_push_deliveries` table, once, if the device's
+  snapshot still lists that revision, so you can tell which phone showed
+  what, and when (README "Delivery receipts"). Off by default.
   Rows go with their device; trim the rest on a schedule. Run the script again
   to get it, before turning it on.
 - Android: `start(keepAliveWhileCharging: true)` keeps the connection open

@@ -710,6 +710,14 @@ void main() {
       },
     );
 
+    test('null sends no handle, which turns it off', () async {
+      await SupabaseRealtimePush.onBackgroundSnapshot(null);
+
+      final [call] = calls;
+      expect(call.method, 'onBackgroundSnapshot');
+      expect(call.arguments, {'handler': null});
+    });
+
     test('a closure throws, and nothing is sent', () async {
       await expectLater(
         SupabaseRealtimePush.onBackgroundSnapshot((_) async {}),

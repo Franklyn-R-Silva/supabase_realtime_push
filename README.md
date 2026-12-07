@@ -1327,7 +1327,8 @@ void main() {
   off. Compare with what you kept and return early when nothing is new.
 - A top-level or static function marked `@pragma('vm:entry-point')`, or a
   release build drops it; anything else throws an `ArgumentError`. Android
-  keeps the latest one across restarts.
+  keeps the latest one across restarts, until
+  `SupabaseRealtimePush.onBackgroundSnapshot(null)` turns it off.
 - Memory: the first such snapshot starts a second Flutter engine, without
   UI, in the app's process, which takes a second or so and tens of MB on top
   of the service's few. It stays while the process lives, so the next run
@@ -1563,8 +1564,9 @@ select topic, revision, delivered_at
 
 A quiet update, a repost after a reboot and an entry the app shows on screen
 instead add no row. A receipt is never retried: no row means "not known", not
-"not shown". `stop()` makes the phone forget what it showed, so after the next
-`start` a revision it had shown can get a second row. It says the phone
+"not shown". The database keeps one row per device, `id` and `revision`, and
+only for a revision the device's snapshot still lists: a receipt that arrives
+after a newer revision replaced it is dropped. It says the phone
 posted the notification, whatever the user's settings: `problem` above says
 whether its notifications are off.
 Off, the default, the phone sends nothing. Browsers send none. Turned on
@@ -1605,6 +1607,16 @@ only your database can signal a phone. The setting is one for the whole
 project, off by default, and running the script again keeps it. Android only:
 a browser is woken by Web Push, not Realtime.
 
+That holds while no other insert policy on `realtime.messages` covers device
+topics: policies add up, and one such as `for insert to authenticated with
+check (true)` lets any signed-in user who knows a topic send into it. Keep
+`push:` topics out of yours:
+
+```sql
+alter policy "<your insert policy>" on realtime.messages
+  with check ((select realtime.topic()) !~ '^push:' and <its condition>);
+```
+
 The two must agree: a phone that joins private gets no signal sent public,
 and the reverse. It still shows notifications, but only when it reads the
 snapshot on its own: when it reconnects, and at the periodic check, every 5
@@ -1626,7 +1638,8 @@ minutes or more. So, for an app already in use:
 - Knowing a topic lets you listen on it, on a public or a private channel,
   and the signal carries nothing: it tells you only that *something* changed
   for that device. On a private channel, no client can send into the topic
-  either.
+  either, unless an insert policy of yours lets it
+  ([Private channels](#private-channels)).
 - Content needs the secret, which is 256 random bits; the database stores only
   its sha256.
 - The service never uses the user's session. Sharing the app's refresh token
