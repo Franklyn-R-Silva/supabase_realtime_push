@@ -138,6 +138,20 @@ internal class TapTest {
     }
 
     @Test
+    fun aTapFromBeforeASignOutIsNoTapForTheNextUser() {
+        Store(context).credentialsOrCreate()
+        // A copy that outlived its notification, on a watch say.
+        val old = tapIntent()
+        val plugin = plugin()
+        plugin.stop(forgetDevice = true)
+        Store(context).credentialsOrCreate()
+
+        plugin.onAttachedToActivity(binding(old))
+
+        assertNull(plugin.launchTap())
+    }
+
+    @Test
     fun aTapDartRefusesOnlyAfterSignOutIsNotKept() {
         Store(context).credentialsOrCreate()
         val dart = PendingReplies()

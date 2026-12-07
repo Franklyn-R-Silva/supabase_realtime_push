@@ -2,6 +2,7 @@ package dev.devfrs.supabase_realtime_push
 
 import android.app.Activity
 import android.content.Context
+import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -103,6 +104,22 @@ internal class BackgroundSnapshotTest {
         assertTrue(sent.isEmpty())
 
         plugin.onDetachedFromActivity()
+        read()
+        assertEquals(1, sent.size)
+    }
+
+    @Test
+    fun duringAConfigurationChangeTheAppIsStillOnScreenUntilItsEngineGoes() {
+        register()
+        plugin.onAttachedToActivity(binding())
+        plugin.onDetachedFromActivityForConfigChanges()
+        read()
+        assertTrue(sent.isEmpty())
+
+        // A FlutterActivity's own engine goes with the activity it was detached from, without onDetachedFromActivity.
+        // The plugin reads nothing from the binding.
+        val engine = FlutterPlugin.FlutterPluginBinding::class.java.constructors.single().newInstance(context, null, null, null, null, null, null)
+        plugin.onDetachedFromEngine(engine as FlutterPlugin.FlutterPluginBinding)
         read()
         assertEquals(1, sent.size)
     }

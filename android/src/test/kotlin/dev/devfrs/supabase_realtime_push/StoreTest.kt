@@ -72,10 +72,13 @@ internal class StoreTest {
     fun forgettingTheDeviceMakesTheNextPairNew() {
         val first = store.credentialsOrCreate()
         assertEquals(first, store.credentialsOrCreate())
+        val key = store.tapKey()
 
         store.forgetDevice()
         assertNull(store.credentials())
         assertNotEquals(first, store.credentialsOrCreate())
+        // And the key of its notifications' intents: one that outlived its notification no longer passes.
+        assertNotEquals(key, store.tapKey())
     }
 
     @Test

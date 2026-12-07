@@ -132,6 +132,28 @@
   (`stop(forgetDevice: true)`) and another user's `start` on the same phone
   no longer posts the previous user's notification, with the typed text and
   "Not sent", in the new user's shade.
+- Android: a snapshot read for the previous user, still downloading its
+  pictures when the app signed them out (`stop(forgetDevice: true)`) and
+  started the next user, no longer posts its notifications in the new user's
+  shade or hands them to `snapshots` and `lastSnapshot()`. Nor does its
+  device report make the new user's device skip its own.
+- Android: `stop(forgetDevice: true)` also replaces the key that each
+  notification's tap, Reply, button, "Mark as read" and swipe intents carry.
+  Before, one that outlived its notification (a copy on a watch, say) still
+  worked for the next user: a tap reached their app, and a reply or "Mark as
+  read" went out with their pair.
+- Android: a `setFocus` id no longer outlives the Flutter engine that set it
+  (the app swiped away from recents while the service kept the process
+  alive), nor `stop(forgetDevice: true)`. Before, that notification stayed
+  out of the shade, and did not ring, whenever the app was open again, until
+  the process died.
+- Android: a notification keeps the `largeIcon` it shows when the icon is no
+  longer in memory (a new process, or more than about 24 icons), as it
+  already kept its `image`. Before, each read downloaded the icons again, and
+  one that failed or ran out of time reposted its notification without it.
+- Android: `largeIcon` and `image` downloads no longer follow redirects. Only
+  the snapshot's URL is checked against private, loopback and link-local
+  addresses, so a redirect could lead the phone to one inside its network.
 
 ## 0.2.0 - 2026-12-02
 

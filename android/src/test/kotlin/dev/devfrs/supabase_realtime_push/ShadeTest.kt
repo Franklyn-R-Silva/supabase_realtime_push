@@ -36,6 +36,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.time.Duration
@@ -71,6 +72,9 @@ internal class ShadeTest {
 
     private fun n(id: String, revision: Long = 1, channel: String? = null, largeIcon: String? = null) =
         SnapshotNotification(id, revision, "title $id", null, false, null, channel = channel, largeIcon = largeIcon)
+
+    /** As read with the stored pair. */
+    private fun Shade.apply(snapshot: Snapshot, config: Config) = apply(snapshot, config, store.credentials()!!)
 
     private fun Shade.apply(vararg notifications: SnapshotNotification) = apply(Snapshot(null, notifications.toList()), config)
 
@@ -1103,34 +1107,55 @@ internal class ShadeTest {
         Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" }.forEach { it.join(5_000) }
     }
 
+    /** The plugin's stop(forgetDevice: true), then the next user's device() and start: running again, with a new pair. */
+    private fun nextUser() {
+        SupabaseRealtimePushPlugin().also { it.context = context }.onMethodCall(
+            MethodCall("stop", mapOf("forgetDevice" to true)),
+            object : MethodChannel.Result {
+                override fun success(result: Any?) = Unit
+
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+                    fail(errorCode)
+                }
+
+                override fun notImplemented() {
+                    fail("stop not implemented")
+                }
+            },
+        )
+        store.credentialsOrCreate()
+        store.status = Store.RUNNING
+    }
+
     @Test
     fun aReplyThatFailsAfterASignOutAndAnotherUsersStartPostsNothing() {
         val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
         Shade(context).apply(Snapshot(null, listOf(chat)), config)
-        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
 
-        failsAfter(typed("chat")) {
-            plugin.onMethodCall(
-                MethodCall("stop", mapOf("forgetDevice" to true)),
-                object : MethodChannel.Result {
-                    override fun success(result: Any?) = Unit
-
-                    override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
-                        fail(errorCode)
-                    }
-
-                    override fun notImplemented() {
-                        fail("stop not implemented")
-                    }
-                },
-            )
-            // The next user's device() and start: running again, with a new pair.
-            store.credentialsOrCreate()
-            store.status = Store.RUNNING
-        }
+        failsAfter(typed("chat")) { nextUser() }
 
         // Not the previous user's notification and text, in the next user's shade.
         assertTrue(shown().isEmpty())
+    }
+
+    @Test
+    fun theReplyReadAndSwipeIntentsOfAPairASignOutReplacedDoNothing() {
+        store.config = config.copy(supabaseUrl = "http://127.0.0.1:9")
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true, markRead = true)
+        Shade(context).apply(chat)
+        // Copies: they can outlive the notification, on a watch say.
+        val reply = typed("chat")
+        val read = Intent(shadowOf(shown().getValue("chat").actions.single { it.remoteInputs == null }.actionIntent).savedIntent)
+        val swipe = Intent(shadowOf(shown().getValue("chat").deleteIntent).savedIntent)
+
+        nextUser()
+        listOf(reply, read, swipe).forEach { context.sendBroadcast(it) }
+        shadowOf(Looper.getMainLooper()).idle()
+        Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" || it.name == "supabase-realtime-push-read" }.forEach { it.join(5_000) }
+
+        // No "Not sent" with the previous user's text, nor their dismissal in the next user's memory.
+        assertTrue(shown().isEmpty())
+        assertEquals(Memory(), store.memory())
     }
 
     @Test
@@ -1276,6 +1301,64 @@ internal class ShadeTest {
         val reply = shadowOf(shown().getValue("chat").actions.single { it.remoteInputs != null }.actionIntent).savedIntent
         shade.replyFailed(reply, "on my way")
         assertNotNull(shown().getValue("chat").picture())
+    }
+
+    @Test
+    fun aShownIconOutlivesTheCacheWithoutAnotherDownloadOrARepost() {
+        val url = "https://x/kept-icon.png"
+        val chat = n("chat", largeIcon = url)
+        val posted = mutableListOf<String?>()
+        val shade = object : Shade(context) {
+            override fun openApp(n: SnapshotNotification?): PendingIntent? = super.openApp(n).also { posted += n?.id }
+        }
+        LargeIcons.prefetch(client(200, png(256, 256)), listOf(chat), 256)
+        shade.apply(chat)
+        // As in a new process: 24 other icons fill the 6 MB cache.
+        LargeIcons.prefetch(client(200, png(256, 256)), (1..24).map { n("$it", largeIcon = "https://x/evict-$it.png") }, 256)
+        assertNull(LargeIcons.get(url))
+
+        var requests = 0
+        val failing = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(404).message("").body(ByteArray(0).toResponseBody()).build()
+        }.build()
+        LargeIcons.prefetch(failing, listOf(chat), 256, shade.shownImages(), shade.shownIcons())
+        shade.apply(chat)
+
+        assertEquals(0, requests)
+        // Not reposted without the icon it shows.
+        assertEquals(listOf<String?>("chat"), posted)
+        assertNotNull(shown().getValue("chat").getLargeIcon())
+    }
+
+    @Test
+    fun aPictureThatRedirectsIsNotFollowed() {
+        ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 10_000
+            val requests = mutableListOf<String>()
+            val host = thread {
+                try {
+                    while (true) {
+                        server.accept().use { socket ->
+                            val lines = socket.getInputStream().bufferedReader().let { r -> generateSequence { r.readLine()?.takeIf(String::isNotEmpty) }.toList() }
+                            requests += lines.first()
+                            // Only the snapshot's URL was checked: a redirect could lead inside the phone's network.
+                            socket.getOutputStream().write("HTTP/1.1 302 Found\r\nLocation: /inside\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        }
+                    }
+                } catch (e: IOException) {
+                    // Closed.
+                }
+            }
+            val url = "http://127.0.0.1:${server.localPort}/avatar.png"
+
+            LargeIcons.prefetch(OkHttpClient(), listOf(n("a", largeIcon = url)), 256)
+            server.close()
+            host.join()
+
+            assertEquals(listOf("GET /avatar.png HTTP/1.1"), requests)
+            assertNull(LargeIcons.get(url))
+        }
     }
 
     @Test
