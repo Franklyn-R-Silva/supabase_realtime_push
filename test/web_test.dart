@@ -198,6 +198,9 @@ void main() {
       globalThis.tap = (id) => workers.dispatchEvent(
         new MessageEvent('message', { data: { supabaseRealtimePushTap: { id, data: '{"chat":7}' } } }),
       );
+      globalThis.forget = () => workers.dispatchEvent(
+        new MessageEvent('message', { data: { supabaseRealtimePushForget: true } }),
+      );
     })()''');
     SupabaseRealtimePushWeb.registerWith(webPluginRegistrar);
     final taps = SupabaseRealtimePush.taps;
@@ -220,6 +223,13 @@ void main() {
     _eval('tap("d")');
     await _call('stop', {'forgetDevice': true});
     await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(await _call('launchTap'), isNull);
+
+    // And a stop(forgetDevice: true) in another tab, which the worker posts
+    // every tab.
+    _eval('tap("e")');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    _eval('forget()');
     expect(await _call('launchTap'), isNull);
   });
 

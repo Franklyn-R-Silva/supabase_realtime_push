@@ -464,7 +464,9 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   to 3 times, each after 1 to 3 s at random and only while it starts within
   10 s of the push, all inside the push's `waitUntil`; each read queues on
   its own, so a page's call can run between them. `null` closes them all,
-  unsubscribes, clears the app badge and sets `rejected`. Otherwise section 4
+  deletes `memory` (as Android forgets it, section 3), unsubscribes (a push
+  service that errs there changes nothing), clears the app badge and sets
+  `rejected`. Otherwise section 4
   with these differences: notifications are the worker registration's own
   (`getNotifications()`), tag = `id`; an entry without a non-empty string
   `id`, a number `revision` or a string `title`, or with a repeated `id`, is
@@ -474,7 +476,10 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   `renotify` and without `silent`, otherwise `silent: true`. Fields used:
   `title`, `body`, `time` (`timestamp`), `largeIcon` (`icon`) and `image`,
   both only `https://`, `data`, `actions` and `markRead` (buttons, below);
-  the rest of section 3 is ignored. Then a
+  the rest of section 3 is ignored. While `Notification.permission` is not
+  `granted` (blocked since the subscription, which the browser kept), it
+  shows nothing and does the rest as if it had: `memory`, the badge, the
+  post below and the report (section 7). Then a
   number `badge` above 0 is `navigator.setAppBadge(badge)`, and anything else
   `navigator.clearAppBadge()`, skipped where the browser has no Badging API;
   a rejection (`NotAllowedError` without the notification permission)
@@ -494,7 +499,8 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   snapshot.
 - A failed read stores `lastError`: `snapshot failed: HTTP <status>`, with
   PostgREST's `code` in brackets as on Android, or `snapshot failed: <name>`
-  of the error (`TypeError` for a network error, `TimeoutError`). A
+  of the error (`TypeError` for a network error, `TimeoutError`,
+  `SyntaxError` for a 200 that is not JSON, which is not read again). A
   subscription `realtime_push_subscribe` refuses at `start` stores
   `subscribe failed: HTTP <status>`, the call's error too. `lastError` answers
   it, or `null`.
@@ -528,8 +534,9 @@ page's `document.baseURI`), `memory` (alerted and dismissed revisions),
   longer `running` or `state` has another topic (a sign-out and the next
   user's `start` while the call was in flight), nor past `expiresAt`.
 - `stop`: `forgetDevice` deletes `state`, `memory`, `launchTap`, `reported`,
-  `lastError` and `focus`, and the plugin forgets the tap it keeps and one
-  Dart refuses after it, as on Android; otherwise the status becomes
+  `lastError` and `focus`, and posts `{supabaseRealtimePushForget: true}` to
+  every window, whose plugin forgets the tap it keeps and one Dart refuses
+  after it, as on Android; otherwise the status becomes
   `stopped`. Then it closes every
   notification, clears the app badge and unsubscribes. A push service that
   errs while unsubscribing does not fail the stop: a worker without a running
