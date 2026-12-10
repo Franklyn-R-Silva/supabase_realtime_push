@@ -23,6 +23,7 @@ internal class StoreTest {
             channelImportance = mapOf("offers" to NotificationManager.IMPORTANCE_LOW), channelSound = mapOf("offers" to "offer"),
             channelVibration = mapOf("offers" to listOf(0L, 400L, 200L, 400L)), foregroundService = false,
             color = 0xFFFF6D00.toInt(), keepAliveWhileCharging = true, deliveryReceipts = true, privateChannel = true,
+            silentOnScreen = true, replyTimeout = 7_000,
         )
 
         store.config = config

@@ -1,5 +1,6 @@
 package dev.devfrs.supabase_realtime_push
 
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,6 +30,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -474,6 +476,28 @@ internal class ShadeTest {
         shade.clear()
 
         assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun silentOnScreenPostsNothingNewWhileAnActivityIsStarted() {
+        Focus.follow(RuntimeEnvironment.getApplication())
+        val silent = config.copy(silentOnScreen = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(n("a"))), silent)
+        val listed = Snapshot(null, listOf(n("a", revision = 2), n("b")), more = 3)
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
+        shade.apply(listed, silent)
+        // Neither "b" nor "+3 more": only "a", updated quietly.
+        assertEquals(setOf("a"), shown().keys)
+        val a = shown().getValue("a")
+        assertEquals(2L, a.extras.getLong(Shade.EXTRA_REVISION))
+        assertTrue((a.flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
+
+        activity.stop()
+        shade.apply(listed, silent)
+        assertEquals(setOf("a", "b", null), shown().keys)
+        assertTrue((shown().getValue("b").flags and Notification.FLAG_ONLY_ALERT_ONCE) != 0)
     }
 
     @Test
@@ -1080,6 +1104,21 @@ internal class ShadeTest {
         // Android's limit for the shade's Reply, a foreground broadcast, is 10 s.
         assertTrue(endedWithin8SecondsWhileTheShadeWasHeld(typed("chat"), chat))
         assertEquals("Not sent", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    }
+
+    @Test
+    fun aReplyGivesUpAfterTheTimeoutStartSet() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        Shade(context).apply(Snapshot(null, listOf(chat)), config)
+        // A server that takes the request and never answers: only the timeout ends the call.
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            store.config = config.copy(supabaseUrl = "http://127.0.0.1:${server.localPort}", replyTimeout = 1_000)
+            context.sendBroadcast(typed("chat"))
+            shadowOf(Looper.getMainLooper()).idle()
+            // Well before the default 5 s.
+            Thread.getAllStackTraces().keys.filter { it.name == "supabase-realtime-push-reply" }.forEach { it.join(3_000) }
+            assertEquals("Not sent", notSent())
+        }
     }
 
     /** [id]'s Reply intent with "on my way" typed, as the shade sends it. */

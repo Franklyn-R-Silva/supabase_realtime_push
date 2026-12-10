@@ -485,9 +485,13 @@ internal class ServiceTest {
                 "keepAliveWhileCharging" to true,
                 "deliveryReceipts" to true,
                 "privateChannel" to true,
+                "onScreen" to "silent",
+                "replyTimeout" to 7_000,
             ),
         )
 
+        assertEquals(true, store.config?.silentOnScreen)
+        assertEquals(7_000L, store.config?.replyTimeout)
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)

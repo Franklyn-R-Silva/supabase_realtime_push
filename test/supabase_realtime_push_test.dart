@@ -132,6 +132,8 @@ void main() {
         'keepAliveWhileCharging': false,
         'deliveryReceipts': false,
         'privateChannel': false,
+        'onScreen': 'alert',
+        'replyTimeout': 5000,
         'allowCleartext': false,
       });
     });
@@ -179,6 +181,46 @@ void main() {
         privateChannel: true,
       );
       expect((calls.single.arguments as Map)['privateChannel'], true);
+    });
+
+    test('sends onScreen by name', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        onScreen: PushOnScreen.silent,
+      );
+      expect((calls.single.arguments as Map)['onScreen'], 'silent');
+    });
+
+    test('sends replyTimeout in milliseconds, from 1 to 7 seconds', () async {
+      for (final timeout in [
+        Duration.zero,
+        const Duration(milliseconds: 999),
+        const Duration(milliseconds: 7001),
+      ]) {
+        await expectLater(
+          SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: 'anon',
+            replyTimeout: timeout,
+          ),
+          throwsArgumentError,
+          reason: '$timeout',
+        );
+      }
+      expect(calls, isEmpty);
+
+      for (final seconds in [1, 7]) {
+        await SupabaseRealtimePush.start(
+          supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+          publishableKey: 'anon',
+          replyTimeout: Duration(seconds: seconds),
+        );
+      }
+      expect(
+        [for (final call in calls) (call.arguments as Map)['replyTimeout']],
+        [1000, 7000],
+      );
     });
 
     test('sends the extra channels and rejects empty ids or names', () async {

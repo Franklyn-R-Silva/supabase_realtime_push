@@ -324,6 +324,22 @@ internal class ReconcileTest {
     }
 
     @Test
+    fun quietPostsNothingNewRingsForNothingAndUpdatesWhatIsShown() {
+        val before = planFor(snapshot(n("shown", 1), n("gone", 1)), shown = emptySet())
+        val listed = snapshot(n("shown", 2, title = "changed"), n("new", 1))
+        val quiet = reconcile(listed, before.memory.posted.keys, before.memory, quiet = true)
+
+        assertEquals(setOf("gone"), quiet.cancel)
+        assertEquals(listOf("shown"), quiet.posts())
+        assertTrue(quiet.alerts().isEmpty())
+
+        // The app left the screen: the rest comes, without ringing for what the app already alerted.
+        val after = next(quiet, listed)
+        assertEquals(listOf("new"), after.posts())
+        assertTrue(after.alerts().isEmpty())
+    }
+
+    @Test
     fun anEntryPastItsExpiryIsSkippedAndCancelledIfShown() {
         val listed = snapshot(n("expired", 1).copy(expiresAt = 1_000), n("later", 1).copy(expiresAt = 1_001), n("never", 1), badge = 2)
         val plan = reconcile(listed, shown = setOf("expired"), memory = Memory(), now = 1_000)

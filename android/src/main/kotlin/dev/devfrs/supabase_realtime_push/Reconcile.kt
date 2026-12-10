@@ -28,15 +28,17 @@ internal fun signature(post: Post): String = post.notification.run {
  * @param focus the id the user is looking at in the app: kept out of the shade, and its revision
  *   remembered as alerted, so it comes back quietly once the user leaves that screen.
  * @param now the server's clock: an entry whose `expiresAt` has passed is skipped, and cancelled if shown.
+ * @param quiet the app is on screen with `onScreen: silent`: only what [shown] has is posted, and nothing alerts.
+ *   Every revision is still remembered as alerted, so the rest comes back quietly once the app leaves the screen.
  */
-internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, focus: String? = null, now: Long = System.currentTimeMillis()): Plan {
+internal fun reconcile(snapshot: Snapshot, shown: Set<String>, memory: Memory, focus: String? = null, now: Long = System.currentTimeMillis(), quiet: Boolean = false): Plan {
     val wanted = snapshot.notifications
-        .filter { n -> n.id != focus && (n.expiresAt ?: Long.MAX_VALUE) > now && memory.dismissed[n.id]?.let { n.revision > it } ?: true }
+        .filter { n -> n.id != focus && (!quiet || n.id in shown) && (n.expiresAt ?: Long.MAX_VALUE) > now && memory.dismissed[n.id]?.let { n.revision > it } ?: true }
         .fitting()
         .mapIndexed { i, n ->
             Post(
                 notification = n,
-                alert = !n.silent && (memory.alerted[n.id]?.let { n.revision > it } ?: true),
+                alert = !quiet && !n.silent && (memory.alerted[n.id]?.let { n.revision > it } ?: true),
                 // Launchers that show a number add up every notification's, so only one carries the badge.
                 badge = if (i == 0) snapshot.badge else null,
             )

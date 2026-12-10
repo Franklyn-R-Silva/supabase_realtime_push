@@ -12,11 +12,16 @@ internal const val REPLY_FUNCTION = "realtime_push_reply"
 /** A button or Mark as read is sent from a receiver, where the service's client may not exist: the snapshot's timeout. */
 internal val actionHttp = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
+/** A reply's timeout unless `start` sets another (contract §9). */
+internal const val REPLY_TIMEOUT_MS = 5_000L
+
 /**
- * The shade sends a Reply as a foreground broadcast, which Android calls not responding past 10 s: this leaves
- * time for the repost. A button's intent is immutable, so its broadcast is a background one, with 60 s.
+ * The shade sends a Reply as a foreground broadcast, which Android calls not responding past 10 s: at most 7 s
+ * leaves time for the repost. A button's intent is immutable, so its broadcast is a background one, with 60 s.
  */
-private val replyHttp = actionHttp.newBuilder().callTimeout(5, TimeUnit.SECONDS).build()
+internal val REPLY_TIMEOUTS_MS = 1_000L..7_000L
+
+internal fun replyHttp(timeoutMs: Long): OkHttpClient = actionHttp.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
 
 internal fun replyRequest(config: Config, credentials: Credentials, id: String, text: String): Request = rpcRequest(
     config,
@@ -28,7 +33,7 @@ internal fun replyRequest(config: Config, credentials: Credentials, id: String, 
  * Blocking: call it off the main thread. `true` only when the server answered `true`; a wrong
  * pair (`null`), an HTTP error or a timeout is `false`. Never log the text or the response body.
  */
-internal fun sendReply(request: Request, http: OkHttpClient = replyHttp, what: String = "reply"): Boolean = try {
+internal fun sendReply(request: Request, http: OkHttpClient, what: String = "reply"): Boolean = try {
     http.newCall(request).execute().use { response ->
         val sent = response.isSuccessful && response.body?.string()?.trim() == "true"
         if (!sent) Log.w(TAG, "$what not sent: ${failureReason(response)}")

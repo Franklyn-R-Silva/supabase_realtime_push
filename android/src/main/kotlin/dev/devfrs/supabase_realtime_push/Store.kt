@@ -36,6 +36,10 @@ internal data class Config(
     val deliveryReceipts: Boolean = false,
     /** Join the topic as a private channel (contract §2); the project must signal it private too. */
     val privateChannel: Boolean = false,
+    /** `onScreen: silent`: while the app is on screen, nothing new is posted and nothing alerts (contract §4). */
+    val silentOnScreen: Boolean = false,
+    /** How long a reply waits for the server, in milliseconds (contract §9). */
+    val replyTimeout: Long = REPLY_TIMEOUT_MS,
 )
 
 internal data class Credentials(val topic: String, val secret: String)
@@ -125,6 +129,8 @@ internal class Store(context: Context) {
                 keepAliveWhileCharging = prefs.getBoolean("keepAliveWhileCharging", false),
                 deliveryReceipts = prefs.getBoolean("deliveryReceipts", false),
                 privateChannel = prefs.getBoolean("privateChannel", false),
+                silentOnScreen = prefs.getBoolean("silentOnScreen", false),
+                replyTimeout = prefs.getLong("replyTimeout", REPLY_TIMEOUT_MS),
             )
         }
         set(value) {
@@ -146,6 +152,8 @@ internal class Store(context: Context) {
                 .putBoolean("keepAliveWhileCharging", value?.keepAliveWhileCharging ?: false)
                 .putBoolean("deliveryReceipts", value?.deliveryReceipts ?: false)
                 .putBoolean("privateChannel", value?.privateChannel ?: false)
+                .putBoolean("silentOnScreen", value?.silentOnScreen ?: false)
+                .putLong("replyTimeout", value?.replyTimeout ?: REPLY_TIMEOUT_MS)
                 .commit()
         }
 

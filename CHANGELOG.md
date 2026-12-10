@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0 - Unreleased
+
+- `start(onScreen: PushOnScreen.silent)`: while the app is on screen, Android
+  posts nothing new and rings for nothing; a notification already in the
+  shade is only updated, quietly. For an app that alerts on its own from
+  `snapshots`. The default, `PushOnScreen.alert`, keeps today's behavior.
+  Ignored on the web.
+- `start(replyTimeout: ...)`: how long a reply from the notification waits
+  for `realtime_push_reply` before it says "Not sent", from 1 to 7 seconds,
+  5 by default. Behind a slow gateway, a reply saved after the phone gave up
+  was sent twice when the user tried again. Ignored on the web.
+
 ## 0.3.0 - 2026-12-07
 
 ### Breaking changes

@@ -224,6 +224,19 @@ class PushChannel {
   final List<int>? vibration;
 }
 
+/// What a snapshot does while the app is on screen, in
+/// [SupabaseRealtimePush.start]'s `onScreen`.
+enum PushOnScreen {
+  /// The same as with the app closed: new notifications show and ring.
+  alert,
+
+  /// Nothing new shows and nothing rings: notifications already in the shade
+  /// are only updated, quietly. For an app that alerts on its own while it is
+  /// open, from [SupabaseRealtimePush.snapshots]. Once the app leaves the
+  /// screen, the next snapshot shows what it still lists, without ringing.
+  silent,
+}
+
 /// The service's latest failure, from [SupabaseRealtimePush.lastError].
 @immutable
 class PushError {
@@ -387,6 +400,15 @@ abstract final class SupabaseRealtimePush {
   ///   project must send private too (README "Private channels"): until both
   ///   agree, notifications wait for the next periodic check. Ignored on the
   ///   web.
+  /// - [onScreen]: what a snapshot does while the app is on screen (one of
+  ///   its activities started). [PushOnScreen.silent] shows nothing new and
+  ///   rings for nothing, for an app that alerts on its own from [snapshots].
+  ///   Ignored on the web.
+  /// - [replyTimeout]: how long a reply typed in a notification waits for
+  ///   your database before the notification says "Not sent", from 1 to 7
+  ///   seconds; anything else throws an [ArgumentError]. Raise it behind a
+  ///   slow gateway: a reply saved after the phone gave up is sent again when
+  ///   the user retries. Ignored on the web, which has no Reply.
   /// - [allowCleartext]: accepts an `http://` [supabaseUrl] to any host.
   ///   Insecure: anyone on the same network reads the device secret, every
   ///   notification and the topic. Put TLS in front of your gateway instead.
@@ -410,6 +432,8 @@ abstract final class SupabaseRealtimePush {
     bool keepAliveWhileCharging = false,
     bool deliveryReceipts = false,
     bool privateChannel = false,
+    PushOnScreen onScreen = PushOnScreen.alert,
+    Duration replyTimeout = const Duration(seconds: 5),
     bool allowCleartext = false,
     String? webPushPublicKey,
   }) async {
@@ -509,6 +533,16 @@ abstract final class SupabaseRealtimePush {
         vibration[key] = [...pattern];
       }
     }
+    // Android calls the shade's Reply not responding past 10 s, and the
+    // "Not sent" repost needs some of them.
+    if (replyTimeout < const Duration(seconds: 1) ||
+        replyTimeout > const Duration(seconds: 7)) {
+      throw ArgumentError.value(
+        replyTimeout,
+        'replyTimeout',
+        'must be from 1 to 7 seconds',
+      );
+    }
     if ((kIsWeb || webPushPublicKey != null) &&
         !_isVapidKey(webPushPublicKey)) {
       throw ArgumentError.value(
@@ -536,6 +570,8 @@ abstract final class SupabaseRealtimePush {
       'keepAliveWhileCharging': keepAliveWhileCharging,
       'deliveryReceipts': deliveryReceipts,
       'privateChannel': privateChannel,
+      'onScreen': onScreen.name,
+      'replyTimeout': replyTimeout.inMilliseconds,
       'allowCleartext': allowCleartext,
       if (kIsWeb) 'webPushPublicKey': webPushPublicKey,
     });
