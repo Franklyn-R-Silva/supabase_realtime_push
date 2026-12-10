@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 - 2026-12-10
+
+### New features
 
 - `PushChannel(playSound: false)`: a channel that never makes a sound, such
   as one that only vibrates. Without it, a channel with no `sound` keeps the
@@ -16,16 +18,19 @@
   without `PushOnScreen.silent`, and on the web.
 - `PushNotification.silent`: the entry's `silent` from the snapshot, such as
   a progress update, so an app that alerts on its own can skip it too.
-- An activity that was already started when the plugin attached, such as a
-  native splash screen that opens the Flutter activity, no longer makes the
-  app count as off screen when it stops. Until now the shade then showed the
-  `setFocus` id, and with `onScreen: PushOnScreen.silent` rang over the app.
 - A reply or button refused by your `realtime_push_reply_for` or
   `realtime_push_action_for` with `raise exception '<reason>' using errcode =
   'RP001'` says "Not sent: <reason>" on the phone, so the user knows whether
   to wait or give up. Any other error still says "Not sent" alone, and the
   script needs no change. The header is the Android string
   `supabase_realtime_push_reply_refused`, overridable like "Not sent".
+
+### Fixes
+
+- An activity that was already started when the plugin attached, such as a
+  native splash screen that opens the Flutter activity, no longer makes the
+  app count as off screen when it stops. Until now the shade then showed the
+  `setFocus` id, and with `onScreen: PushOnScreen.silent` rang over the app.
 - The boot receiver also takes the quick boot actions
   (`android.intent.action.QUICKBOOT_POWERON` and
   `com.htc.intent.action.QUICKBOOT_POWERON`) that some phones send in place of
@@ -33,6 +38,9 @@
   them to the package's receiver, and on Android 12+ they allow no foreground
   service, so a non-exempt app gets the periodic check until it opens. Until
   now these phones waited for the app to open.
+
+### Documentation
+
 - README "Channels and pictures" shows a complete `res/raw/keep.xml` for the
   icons and sounds `start` names, which a release build that shrinks
   resources removes. The device already logged each one it could not find
