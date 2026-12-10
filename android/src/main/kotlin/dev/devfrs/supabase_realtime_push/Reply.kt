@@ -3,6 +3,7 @@ package dev.devfrs.supabase_realtime_push
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -29,19 +30,34 @@ internal fun replyRequest(config: Config, credentials: Credentials, id: String, 
     JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret).put("p_id", id).put("p_text", text),
 )
 
+/** The error an app's reply or action function raises to refuse with a reason the phone shows (contract §9). */
+internal const val REFUSED = "RP001"
+
+/** What the server said to a reply or button. [reason]: only for a refusal with [REFUSED]. */
+internal data class ReplyAnswer(val sent: Boolean, val reason: String? = null)
+
+/** The message of a [REFUSED] error, or null: any other error's could show the app's internals to the user. */
+internal fun refusal(response: Response): String? = try {
+    // The first KB only, as failureReason reads it.
+    val error = JSONObject(response.peekBody(1024).string())
+    (error.opt("message") as? String)?.trim()?.takeIf { error.opt("code") == REFUSED && it.isNotEmpty() }
+} catch (e: Exception) {
+    null
+}
+
 /**
- * Blocking: call it off the main thread. `true` only when the server answered `true`; a wrong
- * pair (`null`), an HTTP error or a timeout is `false`. Never log the text or the response body.
+ * Blocking: call it off the main thread. Sent only when the server answered `true`; a wrong
+ * pair (`null`), an HTTP error or a timeout is not. Never log the text or the response body.
  */
-internal fun sendReply(request: Request, http: OkHttpClient, what: String = "reply"): Boolean = try {
+internal fun sendReply(request: Request, http: OkHttpClient, what: String = "reply"): ReplyAnswer = try {
     http.newCall(request).execute().use { response ->
         val sent = response.isSuccessful && response.body?.string()?.trim() == "true"
         if (!sent) Log.w(TAG, "$what not sent: ${failureReason(response)}")
-        sent
+        ReplyAnswer(sent, if (response.isSuccessful) null else refusal(response))
     }
 } catch (e: Exception) {
     Log.w(TAG, "$what not sent: ${e.javaClass.simpleName}")
-    false
+    ReplyAnswer(false)
 }
 
 /** The SQL function behind the snapshot's action buttons (contract §11). Sent and answered like a reply. */

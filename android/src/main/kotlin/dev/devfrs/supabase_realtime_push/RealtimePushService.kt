@@ -479,12 +479,12 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
             LargeIcons.prefetch(http, result.snapshot.notifications, iconSize, shade.shownImages(), shade.shownIcons())
             // A sign-out and another user's start during the download: the shade and Dart get nothing of this pair's.
-            val delivered = shade.apply(result.snapshot, config, credentials)
+            val (delivered, silenced) = shade.apply(result.snapshot, config, credentials)
             // Legs 2 and 3 of a delivery's time (CONTRIBUTING "Measuring delivery time"), pictures' download included.
             if (signalAt != 0L) {
                 Log.d(TAG, "timing signal→response=${answeredAt - signalAt}ms response→posted=${SystemClock.elapsedRealtime() - answeredAt}ms")
             }
-            val applied = LastSnapshot.applied(result.snapshot, store, credentials)
+            val applied = LastSnapshot.applied(result.snapshot, store, credentials, silenced)
             // After the shade, and only for a pair the server just accepted and still the one stored: a late report
             // would set `reported` for the next user's device, which then skips its own.
             if (store.status == Store.RUNNING && store.credentials() == credentials) {

@@ -66,6 +66,8 @@
 --     your realtime_push_snapshot_for, and replace realtime_push_reply_for
 --     (it gets the user id, the notification id and the text) the same way.
 --     The id comes from the phone: check that the user may reply there.
+--     Raise to refuse; with errcode 'RP001' the phone shows the message
+--     after "Not sent" (a button's function too).
 --   - "Mark as read" from the notification: the inbox offers it. With your
 --     own data, add 'markRead', true and replace realtime_push_read_for (it
 --     gets the user id and the notification id) the same way.

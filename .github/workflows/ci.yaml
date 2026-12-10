@@ -130,12 +130,16 @@ jobs:
 
       # The Kotlin side builds inside the host app, with that app's Android
       # Gradle plugin and Kotlin. The example pins its own, so a fresh app from
-      # this SDK's template is what a user on the floor actually builds.
+      # this SDK's template is what a user on the floor actually builds, with
+      # the oldest Kotlin the plugin supports in place of the template's: 0.4.0
+      # did not compile on 2.2, and the 3.44 template already has 2.3.
       - name: Build a new app that depends on the plugin
         working-directory: ${{ runner.temp }}
         run: |
           flutter create --platforms=android --project-name min_app min_app
           cd min_app
+          sed -i -E 's/(id\("org\.jetbrains\.kotlin\.android"\) version )"[^"]+"/\1"2.2.20"/' android/settings.gradle.kts
+          grep -q 'id("org.jetbrains.kotlin.android") version "2.2.20"' android/settings.gradle.kts
           flutter pub add "supabase_realtime_push:{\"path\":\"$GITHUB_WORKSPACE\"}"
           flutter build apk --debug
 

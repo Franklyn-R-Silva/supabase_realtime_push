@@ -28,19 +28,24 @@ internal object LastSnapshot {
 
     /**
      * Called once the shade applied [snapshot], read with [credentials]. The map Dart gets, or null once a stop() set the
-     * status or a sign-out replaced the pair.
+     * status or a sign-out replaced the pair. [silenced]: the ids `onScreen: silent` kept from alerting ([Shade.Applied]),
+     * flagged for the listeners and the returned map only: [get] keeps them unflagged.
      */
     @Synchronized
-    fun applied(snapshot: Snapshot, store: Store, credentials: Credentials): Map<String, Any?>? {
+    fun applied(snapshot: Snapshot, store: Store, credentials: Credentials, silenced: Set<String> = emptySet()): Map<String, Any?>? {
         // Under the lock clear() takes: a stop() sets the status before it clears, so its clear wins.
         if (store.status != Store.RUNNING || store.credentials() != credentials) return null
-        val map = mapOf(
+        fun build(flagged: Set<String>) = mapOf(
             "badge" to snapshot.badge,
             "notifications" to snapshot.notifications.map {
-                mapOf("id" to it.id, "revision" to it.revision, "title" to it.title, "body" to it.body, "data" to it.data)
+                // `silencedOnScreen` only when true: without `onScreen: silent` the key never appears.
+                mapOf("id" to it.id, "revision" to it.revision, "title" to it.title, "body" to it.body, "data" to it.data, "silent" to it.silent) +
+                    (if (it.id in flagged) mapOf("silencedOnScreen" to true) else emptyMap())
             },
         )
-        value = map
+        // lastSnapshot() is read again later, after a relaunch say: the app alerted for these already.
+        value = build(emptySet())
+        val map = build(silenced)
         val main = Handler(Looper.getMainLooper())
         for (listener in listeners) main.post { listener(map) }
         return map

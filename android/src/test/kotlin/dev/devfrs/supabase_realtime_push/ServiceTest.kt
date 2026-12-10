@@ -80,6 +80,26 @@ internal class ServiceTest {
     }.build()
 
     @Test
+    fun aRebootAQuickBootOrAnUpdateStartsTheServiceAndNothingElseDoes() {
+        running(foregroundService = false)
+        val app = shadowOf(RuntimeEnvironment.getApplication())
+        fun starts(action: String): Boolean {
+            BootReceiver().onReceive(context, Intent(action))
+            return app.nextStartedService?.component?.className == RealtimePushService::class.java.name
+        }
+
+        for (action in BootReceiver.ACTIONS) {
+            assertTrue(starts(action), action)
+            // The manifest's filter lists it too, or Android never delivers it.
+            val receivers = context.packageManager.queryBroadcastReceivers(Intent(action).setPackage(context.packageName), 0)
+            assertTrue(receivers.any { it.activityInfo.name == BootReceiver::class.java.name }, action)
+        }
+        assertFalse(starts(Intent.ACTION_SCREEN_ON))
+        store.status = Store.STOPPED
+        assertFalse(starts(Intent.ACTION_BOOT_COMPLETED))
+    }
+
+    @Test
     fun notExemptItRunsInTheForegroundWithTheConnectedNotification() {
         running(foregroundService = true)
         assertTrue(startsForeground())
@@ -242,10 +262,35 @@ internal class ServiceTest {
 
         val applied = mapOf(
             "badge" to 3,
-            "notifications" to listOf(mapOf("id" to "a", "revision" to 1L, "title" to "Hi", "body" to null, "data" to """{"k":"v"}""")),
+            "notifications" to listOf(mapOf("id" to "a", "revision" to 1L, "title" to "Hi", "body" to null, "data" to """{"k":"v"}""", "silent" to true)),
         )
         assertEquals(listOf<Map<String, Any?>>(applied), handed)
         assertEquals(applied, SupabaseRealtimePushPlugin().also { it.context = context }.call("lastSnapshot"))
+    }
+
+    @Test
+    fun onlyTheIdsSilentOnScreenKeptFromRingingAreMarkedForDart() {
+        running(foregroundService = false)
+        val snapshot = Snapshot(null, listOf(SnapshotNotification("a", 1, "A", null, false, null), SnapshotNotification("b", 1, "B", null, false, null)))
+
+        val handed = mutableListOf<Map<String, Any?>>()
+        val listener: (Map<String, Any?>) -> Unit = { handed += it }
+        LastSnapshot.listen(listener)
+        val map = try {
+            LastSnapshot.applied(snapshot, store, store.credentials()!!, silenced = setOf("a")).also { shadowOf(Looper.getMainLooper()).idle() }
+        } finally {
+            LastSnapshot.unlisten(listener)
+        }
+
+        fun entries(map: Map<String, Any?>?) = (map!!["notifications"] as List<*>).map { it as Map<*, *> }
+        for (sent in listOf(map, handed.single())) {
+            val (a, b) = entries(sent)
+            assertEquals(true, a["silencedOnScreen"])
+            // Absent, not false: without onScreen: silent the key never appears.
+            assertFalse("silencedOnScreen" in b)
+        }
+        // lastSnapshot() after a relaunch must not alert again for what already alerted.
+        assertTrue(entries(LastSnapshot.get()).none { "silencedOnScreen" in it })
     }
 
     @Test

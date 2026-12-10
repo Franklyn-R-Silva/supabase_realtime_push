@@ -172,6 +172,8 @@ class FakeSupabaseRealtimePush {
           'title': n.title,
           'body': n.body,
           'data': jsonEncode(n.data),
+          'silent': n.silent,
+          if (n.silencedOnScreen) 'silencedOnScreen': true,
         },
     ],
   };

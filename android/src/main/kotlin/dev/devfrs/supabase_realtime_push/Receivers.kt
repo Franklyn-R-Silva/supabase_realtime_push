@@ -17,10 +17,22 @@ import kotlin.concurrent.thread
  * Both broadcasts may start a foreground service from the background, and remoteMessaging
  * is not among the types Android 15 forbids from BOOT_COMPLETED. A background one may not
  * start (`foregroundService: false`, not exempt): the watch then reads the snapshot without it.
+ * A quick boot action is taken where it arrives, with no promise: Android 8+ may not deliver it to a manifest
+ * receiver, and on Android 12+ it allows no foreground service, so a non-exempt app gets the watch.
  */
 internal class BootReceiver : BroadcastReceiver() {
+    companion object {
+        /** What the manifest's filter lists: phones with a fast power-on send a quick boot action in place of BOOT_COMPLETED. */
+        val ACTIONS = setOf(
+            Intent.ACTION_BOOT_COMPLETED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            "android.intent.action.QUICKBOOT_POWERON",
+            "com.htc.intent.action.QUICKBOOT_POWERON",
+        )
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        if (intent.action !in ACTIONS) return
         if (Store(context).status != Store.RUNNING) return
         try {
             RealtimePushService.start(context)
@@ -107,15 +119,15 @@ internal class ReplyReceiver : BroadcastReceiver() {
                 val credentials = store.credentials() ?: return@thread
                 val shade = Shade(context)
                 // Sent counts as a dismissal, like a tap: the user has read it, and the next snapshot would put it back.
-                val sent = if (action != null) {
+                val answer = if (action != null) {
                     sendReply(actionRequest(config, credentials, n.id, action), actionHttp, what = "action")
                 } else {
                     sendReply(replyRequest(config, credentials, n.id, text.toString()), replyHttp(config.replyTimeout))
                 }
-                if (sent) {
+                if (answer.sent) {
                     shade.dismissed(n.id, n.revision)
                 } else {
-                    shade.replyFailed(n, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE), credentials)
+                    shade.replyFailed(n, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE), credentials, answer.reason)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "reply not handled: ${e.javaClass.simpleName}")

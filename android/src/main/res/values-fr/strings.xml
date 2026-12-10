@@ -2,6 +2,7 @@
 <resources>
     <string name="supabase_realtime_push_reply">Répondre</string>
     <string name="supabase_realtime_push_reply_failed">Non envoyée</string>
+    <string name="supabase_realtime_push_reply_refused">Non envoyée : %1$s</string>
     <string name="supabase_realtime_push_mark_read">Marquer comme lu</string>
     <string name="supabase_realtime_push_channel">Notifications</string>
     <string name="supabase_realtime_push_connected_title">Connecté</string>

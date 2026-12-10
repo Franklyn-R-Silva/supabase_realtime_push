@@ -334,6 +334,44 @@ void main() {
       expect(calls, hasLength(1));
     });
 
+    test('sends a channel without sound or vibration as an empty sound and '
+        'pattern, and rejects one that also names them', () async {
+      await SupabaseRealtimePush.start(
+        supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+        publishableKey: 'anon',
+        channels: {
+          'vibrate_only': const PushChannel(
+            'Vibrate only',
+            playSound: false,
+            vibration: [0, 180],
+          ),
+          'sound_only': const PushChannel('Sound only', enableVibration: false),
+        },
+      );
+
+      final arguments = calls.single.arguments as Map;
+      expect(arguments['channelSound'], {'vibrate_only': ''});
+      expect(arguments['channelVibration'], {
+        'vibrate_only': [0, 180],
+        'sound_only': isEmpty,
+      });
+
+      for (final channel in [
+        const PushChannel('Tasks', playSound: false, sound: 'new_task'),
+        const PushChannel('Tasks', enableVibration: false, vibration: [0, 400]),
+      ]) {
+        await expectLater(
+          SupabaseRealtimePush.start(
+            supabaseUrl: Uri.parse('https://xyz.supabase.co'),
+            publishableKey: 'anon',
+            channels: {'tasks': channel},
+          ),
+          throwsArgumentError,
+        );
+      }
+      expect(calls, hasLength(1));
+    });
+
     test('rejects a URL that is not http or https', () async {
       for (final url in ['wss://xyz.supabase.co', 'xyz.supabase.co', '']) {
         await expectLater(
@@ -706,6 +744,9 @@ void main() {
       );
       expect(chat.data, {'route': '/chat/42'});
       expect([x.id, x.body, x.data], ['x', null, isEmpty]);
+      // Without onScreen: silent the service never sets it.
+      expect([chat.silencedOnScreen, x.silencedOnScreen], [false, false]);
+      expect([chat.silent, x.silent], [false, false]);
     }
 
     test('lastSnapshot decodes the last one, null when none', () async {
@@ -732,6 +773,30 @@ void main() {
       expect(received.last.badge, isNull);
       expect(received.last.notifications, isEmpty);
     });
+
+    test(
+      'marks a silent entry and what onScreen: silent kept from ringing',
+      () async {
+        final received = <PushSnapshot>[];
+        final subscription = SupabaseRealtimePush.snapshots.listen(
+          received.add,
+        );
+
+        await fromAndroid('snapshot', {
+          'badge': null,
+          'notifications': [
+            {'id': 'a', 'revision': 2, 'title': 'A', 'silencedOnScreen': true},
+            {'id': 'b', 'revision': 1, 'title': 'B', 'silent': true},
+          ],
+        });
+        await pumpEventQueue();
+        await subscription.cancel();
+
+        final [a, b] = received.single.notifications;
+        expect([a.silencedOnScreen, b.silencedOnScreen], [true, false]);
+        expect([a.silent, b.silent], [false, true]);
+      },
+    );
   });
 
   group('onBackgroundSnapshot', () {

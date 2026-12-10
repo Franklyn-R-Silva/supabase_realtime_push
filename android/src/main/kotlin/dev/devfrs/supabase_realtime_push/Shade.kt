@@ -171,7 +171,9 @@ internal open class Shade(private val context: Context) {
             val channel = messages(channelId(id), name, importance.coerceAtMost(NotificationManager.IMPORTANCE_HIGH))
             // Android keeps it only for an app with Do Not Disturb access (README "Urgent notifications").
             if (importance == NotificationManager.IMPORTANCE_MAX) channel.setBypassDnd(true)
+            if (muted(id, config)) channel.setSound(null, null)
             sound(id, config)?.let { channel.setSound(it, Notification.AUDIO_ATTRIBUTES_DEFAULT) }
+            if (still(id, config)) channel.enableVibration(false)
             vibration(id, config)?.let(channel::setVibrationPattern)
             manager.createNotificationChannel(channel)
         }
@@ -217,12 +219,15 @@ internal open class Shade(private val context: Context) {
             .build()
 
     /**
-     * Returns what it posted at a revision new to this phone, for [sendReceipts]: not quiet updates, nor reposts after a reboot.
-     * [credentials]: the pair the snapshot was read with.
+     * What [apply] did. [delivered]: what it posted at a revision new to this phone, for [sendReceipts]: not quiet updates,
+     * nor reposts after a reboot. [silenced]: the ids that would have alerted but for `onScreen: silent`, for Dart.
      */
-    fun apply(snapshot: Snapshot, config: Config, credentials: Credentials): List<SnapshotNotification> = synchronized(LOCK) {
+    data class Applied(val delivered: List<SnapshotNotification> = emptyList(), val silenced: Set<String> = emptySet())
+
+    /** [credentials]: the pair the snapshot was read with. */
+    fun apply(snapshot: Snapshot, config: Config, credentials: Credentials): Applied = synchronized(LOCK) {
         // A stop() that ran while this snapshot was in flight wins, and so does a sign-out and another user's start.
-        if (store.status != Store.RUNNING || store.credentials() != credentials) return emptyList()
+        if (store.status != Store.RUNNING || store.credentials() != credentials) return Applied()
         createChannels(config)
         // An icon not downloaded yet leaves its URL out of the signature: posted without it now, posted
         // again (quietly, same revision) once a later snapshot has it. An image too, with BigTextStyle meanwhile.
@@ -239,14 +244,21 @@ internal open class Shade(private val context: Context) {
         val memory = store.memory()
         // `onScreen: silent`: the app alerts on its own while on screen, from Dart's `snapshots`.
         val quiet = config.silentOnScreen && Focus.onScreen
-        val plan = reconcile(ready, shown(), memory, Focus.current(), System.currentTimeMillis() + snapshot.clockOffset, quiet)
+        val shown = shown()
+        val focus = Focus.current()
+        val serverNow = System.currentTimeMillis() + snapshot.clockOffset
+        val plan = reconcile(ready, shown, memory, focus, serverNow, quiet)
+        // What `onScreen: alert` would ring for in the same snapshot: the app alerts for it now.
+        val silenced = if (!quiet) emptySet() else {
+            reconcile(ready, shown, memory, focus, serverNow).post.filter { it.alert }.map { it.notification.id }.toSet()
+        }
         for (id in plan.cancel) manager.cancel(id, NOTIFICATION_ID)
         val now = System.currentTimeMillis()
         val delivered = mutableListOf<SnapshotNotification>()
         // A decreasing `when` keeps the snapshot's order among what is posted together, first on top.
         plan.post.forEachIndexed { i, post ->
             // A stop() waiting on the lock gets in within one gap.
-            if (i > 0 && (store.status != Store.RUNNING || store.credentials() != credentials)) return emptyList()
+            if (i > 0 && (store.status != Store.RUNNING || store.credentials() != credentials)) return Applied()
             val n = post.notification
             // Every revision listed before is remembered in alerted, silent or not.
             if (notify(post, config, now - i, clockOffset = snapshot.clockOffset, posted = signature(post)) &&
@@ -259,7 +271,7 @@ internal open class Shade(private val context: Context) {
         more(snapshot.more, config, quiet)
         summaries(ready.notifications.filter { it.id in plan.memory.posted }.mapNotNull { it.group }.groupingBy { it }.eachCount(), config)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
-        delivered
+        Applied(delivered, silenced)
     }
 
     /** The app now shows [id] on screen: its notification leaves the shade at once. */
@@ -289,8 +301,9 @@ internal open class Shade(private val context: Context) {
      * again. Posted even if a snapshot removed or changed [n] meanwhile: the next snapshot takes it away or
      * puts the change back, the text is not lost silently. Not if [n] expired meanwhile: it is removed, as
      * reconciling does. [posted]: the intent's [EXTRA_SIGNATURE]. [credentials]: the pair the call was sent with.
+     * [reason]: why the app's function refused it ([refusal]), shown after "Not sent".
      */
-    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config, posted: String?, credentials: Credentials): Unit = synchronized(LOCK) {
+    fun replyFailed(n: SnapshotNotification, text: CharSequence, config: Config, posted: String?, credentials: Credentials, reason: String? = null): Unit = synchronized(LOCK) {
         // After stop(), or a sign-out and another user's start during the call, nothing of the previous user's goes back in the shade.
         if (store.status != Store.RUNNING || store.credentials() != credentials) return
         // On the phone's clock, as the Reply intent keeps it. Reposted, it would alert and vanish at once.
@@ -309,7 +322,7 @@ internal open class Shade(private val context: Context) {
         val changed = if (posted == null) shownRevision > n.revision else memory.posted[n.id] != posted
         if (changed) store.saveMemory(memory.copy(posted = memory.posted - n.id))
         // What this repost shows is what [posted] describes, so a failure from its own intents compares the same way.
-        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text, posted = posted)
+        notify(Post(n, alert = true, badge = badge), config, System.currentTimeMillis(), unsent = text, posted = posted, reason = reason)
     }
 
     fun clear() = synchronized(LOCK) {
@@ -402,8 +415,8 @@ internal open class Shade(private val context: Context) {
         }
     }
 
-    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null, clockOffset: Long = 0, posted: String?) =
-        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent, clockOffset, posted) }
+    private fun notify(post: Post, config: Config, `when`: Long, unsent: CharSequence? = null, clockOffset: Long = 0, posted: String?, reason: String? = null) =
+        notify(post.notification.id, NOTIFICATION_ID) { build(post, config, `when`, unsent, clockOffset, posted, reason) }
 
     /** `false` when it could not be built or Android refused it. */
     private fun notify(tag: String?, id: Int, make: () -> Notification): Boolean {
@@ -427,7 +440,7 @@ internal open class Shade(private val context: Context) {
         return posted
     }
 
-    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?, clockOffset: Long, posted: String?): Notification {
+    private fun build(post: Post, config: Config, `when`: Long, unsent: CharSequence?, clockOffset: Long, posted: String?, reason: String?): Notification {
         val n = post.notification
         val declared = n.channel?.takeIf { it in config.channels }
         val importance = declared?.let { config.channelImportance[it] } ?: NotificationManager.IMPORTANCE_HIGH
@@ -480,6 +493,8 @@ internal open class Shade(private val context: Context) {
             // A default flag would play the phone's sound or vibration in place of the channel's own.
             // Android 8+ takes them from the channel: no need to open the file for each notification.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                if (declared != null && muted(declared, config)) defaults = defaults and NotificationCompat.DEFAULT_SOUND.inv()
+                if (declared != null && still(declared, config)) defaults = defaults and NotificationCompat.DEFAULT_VIBRATE.inv()
                 declared?.let { sound(it, config) }?.let {
                     builder.setSound(it)
                     defaults = defaults and NotificationCompat.DEFAULT_SOUND.inv()
@@ -532,8 +547,9 @@ internal open class Shade(private val context: Context) {
             )
         }
         if (unsent != null) {
-            builder.setSubText(context.getString(R.string.supabase_realtime_push_reply_failed))
-                .setRemoteInputHistory(arrayOf(unsent).takeIf { unsent.isNotEmpty() })
+            val header = if (reason == null) context.getString(R.string.supabase_realtime_push_reply_failed)
+            else context.getString(R.string.supabase_realtime_push_reply_refused, reason)
+            builder.setSubText(header).setRemoteInputHistory(arrayOf(unsent).takeIf { unsent.isNotEmpty() })
         }
         return builder.build()
     }
@@ -701,9 +717,15 @@ internal open class Shade(private val context: Context) {
         return if (found) id else context.applicationInfo.icon
     }
 
+    /** `start`'s `playSound: false`, sent as an empty sound name. */
+    private fun muted(id: String, config: Config) = config.channelSound[id] == ""
+
+    /** `start`'s `enableVibration: false`, sent as an empty pattern. */
+    private fun still(id: String, config: Config) = config.channelVibration[id]?.isEmpty() == true
+
     /** The [channels][Config.channels] id's own sound, or null for the default, also when `res/raw` has no such file. */
     private fun sound(id: String, config: Config): Uri? {
-        val name = config.channelSound[id] ?: return null
+        val name = config.channelSound[id]?.takeIf { it.isNotEmpty() } ?: return null
         val res = context.resources
         // A bare name only: getIdentifier also finds "raw/new_task", which the URI below would not play.
         val raw = if (RAW_NAME.matches(name)) res.getIdentifier(name, "raw", context.packageName) else 0
@@ -724,7 +746,7 @@ internal open class Shade(private val context: Context) {
 
     /** The id's own vibration pattern, or null for the default, also for one Android would not play. */
     private fun vibration(id: String, config: Config): LongArray? {
-        val pattern = config.channelVibration[id] ?: return null
+        val pattern = config.channelVibration[id]?.takeIf { it.isNotEmpty() } ?: return null
         // Android waits for the 1st, 3rd… value and vibrates for the 2nd, 4th…: [500] never vibrates.
         if (pattern.any { it < 0 } || pattern.filterIndexed { i, _ -> i % 2 == 1 }.none { it > 0 }) {
             Log.w(TAG, "vibration of channel '$id' has a negative value or no 'on' value above 0, using the default vibration")

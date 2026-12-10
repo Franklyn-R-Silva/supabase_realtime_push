@@ -11,7 +11,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.shadows.ShadowLog
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -59,17 +58,35 @@ internal class ReplyTest {
     fun sentOnlyWhenTheServerAnswersTrue() {
         val request = replyRequest(config, credentials, "chat:42", "hi")
 
-        assertTrue(sendReply(request, answering(200, "true")))
-        assertFalse(sendReply(request, answering(200, "null")))
+        assertEquals(ReplyAnswer(true), sendReply(request, answering(200, "true")))
+        assertEquals(ReplyAnswer(false), sendReply(request, answering(200, "null")))
     }
 
     @Test
     fun aRefusedReplyLogsTheStatusAndTheErrorCodeButNeverTheMessageOrTheText() {
         val error = """{"code":"42501","details":null,"hint":null,"message":"not a member"}"""
 
-        assertFalse(sendReply(replyRequest(config, credentials, "chat:42", "See you at 3"), answering(401, error)))
+        // Nor shows it: only a refusal with RP001 has a reason for the user.
+        assertEquals(ReplyAnswer(false), sendReply(replyRequest(config, credentials, "chat:42", "See you at 3"), answering(401, error)))
 
         assertEquals(listOf("reply not sent: HTTP 401 (42501)"), ShadowLog.getLogsForTag(TAG).map { it.msg })
+    }
+
+    @Test
+    fun aRefusalWithRP001CarriesItsMessageAsTheReasonButNeverLogsIt() {
+        val request = replyRequest(config, credentials, "chat:42", "See you at 3")
+        fun answer(body: String) = sendReply(request, answering(400, body))
+
+        assertEquals(
+            ReplyAnswer(false, "Wait a minute"),
+            answer("""{"code":"RP001","details":null,"hint":null,"message":" Wait a minute "}"""),
+        )
+        // Without a message, or not JSON (a gateway's error page): "Not sent" alone.
+        assertEquals(ReplyAnswer(false), answer("""{"code":"RP001","message":null}"""))
+        assertEquals(ReplyAnswer(false), answer("""{"code":"RP001","message":"  "}"""))
+        assertEquals(ReplyAnswer(false), answer("<html>Bad Gateway</html>"))
+
+        assertTrue(ShadowLog.getLogsForTag(TAG).none { "Wait" in it.msg })
     }
 
     @Test
@@ -94,7 +111,7 @@ internal class ReplyTest {
     fun aRefusedActionLogsAsAnAction() {
         val error = """{"code":"22023","message":"realtime_push_action: not an action the snapshot offers"}"""
 
-        assertFalse(sendReply(actionRequest(config, credentials, "leave:7", "approve"), answering(400, error), what = "action"))
+        assertEquals(ReplyAnswer(false), sendReply(actionRequest(config, credentials, "leave:7", "approve"), answering(400, error), what = "action"))
 
         assertEquals(listOf("action not sent: HTTP 400 (22023)"), ShadowLog.getLogsForTag(TAG).map { it.msg })
     }
