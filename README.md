@@ -1307,8 +1307,13 @@ await SupabaseRealtimePush.start(
 
   Fill `seen` from `lastSnapshot()` too, or the first snapshot after a launch
   counts as all new.
-- Once the app leaves the screen, the next snapshot shows what it still
-  lists, without ringing: the app already alerted for it.
+- Alert in every `AppLifecycleState`, not only `resumed`. Any started
+  activity of the app counts as on screen, which Flutter reports as
+  `inactive` in split screen and `hidden` under another activity of the app
+  (an image cropper, say): the shade stays quiet then too, and an app that
+  alerts only when `resumed` never alerts.
+- When the app leaves the screen, the service reads the snapshot at once and
+  shows what it still lists, without ringing: the app already alerted for it.
 - The default, `PushOnScreen.alert`, posts and rings as with the app closed.
   Ignored on the web.
 

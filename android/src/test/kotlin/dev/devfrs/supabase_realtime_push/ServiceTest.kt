@@ -501,6 +501,19 @@ internal class ServiceTest {
     }
 
     @Test
+    fun startClampsTheReplyTimeoutAndDefaultsTheNewOptions() {
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+        val required = mapOf("supabaseUrl" to "https://x.supabase.co", "publishableKey" to "key", "snapshotFunction" to "snap")
+
+        plugin.call("start", required + ("replyTimeout" to 60_000))
+        assertEquals(7_000L, store.config?.replyTimeout)
+
+        plugin.call("start", required)
+        assertEquals(5_000L, store.config?.replyTimeout)
+        assertEquals(false, store.config?.silentOnScreen)
+    }
+
+    @Test
     fun aFailedReportIsLoggedOnceAndLeavesTheShadeAndTheLastErrorAlone() {
         running(foregroundService = false)
         val reports = mutableListOf<JSONObject>()

@@ -282,9 +282,11 @@ With `onScreen: "silent"` (section 6), while the app is on screen nothing new
 is posted and nothing alerts: an `id` the shade does not show is skipped, one
 it shows is updated quietly if it changed, and every listed revision is
 remembered as alerted, as above. A "+N more" not shown is not posted either.
-Once the app leaves the screen, a snapshot that still lists the rest posts it
-quietly. The app learns what arrived from `snapshot` (section 6), which goes
-out either way.
+When the last started activity stops (not for a configuration change), the
+plugin sends `WatchReceiver` the watch's broadcast (section 5), so the snapshot
+is read at once and posts the rest quietly, instead of at the next signal or
+watch. The app learns what arrived from `snapshot` (section 6), which goes out
+either way.
 
 Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, image, time, lockScreen, publicTitle, expiresAt, group, progress, ongoing, actions, sender, conversationTitle, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
@@ -779,7 +781,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   snapshot. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
-  send it twice.
+  send it twice: the request carries no id of its own for the reply, so
+  `realtime_push_reply_for` should tolerate the same text arriving again.
 - After `stop` (or a `rejected` status), a reply still in flight posts
   nothing: the shade was cleared for a reason.
 - The Reply intent must be mutable for Android to add the typed text, so any

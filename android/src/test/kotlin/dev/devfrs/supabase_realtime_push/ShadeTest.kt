@@ -501,6 +501,16 @@ internal class ShadeTest {
     }
 
     @Test
+    fun byDefaultTheAppOnScreenStillGetsNewEntriesThatRing() {
+        Focus.follow(RuntimeEnvironment.getApplication())
+        Robolectric.buildActivity(Activity::class.java).create().start()
+
+        Shade(context).apply(n("b"))
+
+        assertEquals(0, shown().getValue("b").flags and Notification.FLAG_ONLY_ALERT_ONCE)
+    }
+
+    @Test
     fun oneQuietSummaryTellsWhatTheSnapshotLeftOutAndStaysOutOfReconciling() {
         val opened = mutableListOf<String?>()
         val shade = object : Shade(context) {

@@ -232,8 +232,11 @@ enum PushOnScreen {
 
   /// Nothing new shows and nothing rings: notifications already in the shade
   /// are only updated, quietly. For an app that alerts on its own while it is
-  /// open, from [SupabaseRealtimePush.snapshots]. Once the app leaves the
-  /// screen, the next snapshot shows what it still lists, without ringing.
+  /// open, from [SupabaseRealtimePush.snapshots], in every `AppLifecycleState`
+  /// and not only `resumed`: any started activity of the app counts as on
+  /// screen, which Flutter reports as `inactive` in split screen and `hidden`
+  /// under another activity of the app. Once the app leaves the screen, the
+  /// service reads the snapshot and shows what it still lists, quietly.
   silent,
 }
 
