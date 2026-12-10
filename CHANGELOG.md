@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 - Unreleased
+
+- The Android code compiles again with Kotlin 2.2: 0.4.0 used a `return`
+  inside an expression body, which only Kotlin 2.3 accepts, and an app on
+  Kotlin 2.2 failed to build.
+
 ## 0.4.0 - 2026-12-10
 
 ### New features

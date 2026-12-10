@@ -189,7 +189,10 @@ internal class Store(context: Context) {
     }
 
     /** The latest failure, or null once a snapshot worked. */
-    fun lastError(): LastError? = LastError(prefs.getString(LAST_ERROR, null) ?: return null, prefs.getLong(LAST_ERROR_AT, 0))
+    fun lastError(): LastError? {
+        val reason = prefs.getString(LAST_ERROR, null) ?: return null
+        return LastError(reason, prefs.getLong(LAST_ERROR_AT, 0))
+    }
 
     /** [reason] reaches Dart: only the short reasons the service logs, never a key, the secret or what a notification says. */
     fun saveError(reason: String) {
