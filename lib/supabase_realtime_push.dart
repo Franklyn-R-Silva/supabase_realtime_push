@@ -173,8 +173,9 @@ class PushNotification {
   /// `revision`, but [PushOnScreen.silent] kept the shade quiet because the
   /// app was on screen: the app alerts for it on its own. Each revision is
   /// told once, never for the id passed to [SupabaseRealtimePush.setFocus],
-  /// nor for a `silent` one. Always `false` without [PushOnScreen.silent], and
-  /// on the web.
+  /// nor for a `silent` one. Always `false` without [PushOnScreen.silent], on
+  /// the web, and from [SupabaseRealtimePush.lastSnapshot], which a relaunch
+  /// reads again.
   final bool silencedOnScreen;
 
   // Keeps what it says out of logs and error reports.

@@ -273,12 +273,24 @@ internal class ServiceTest {
         running(foregroundService = false)
         val snapshot = Snapshot(null, listOf(SnapshotNotification("a", 1, "A", null, false, null), SnapshotNotification("b", 1, "B", null, false, null)))
 
-        val map = LastSnapshot.applied(snapshot, store, store.credentials()!!, silenced = setOf("a"))
+        val handed = mutableListOf<Map<String, Any?>>()
+        val listener: (Map<String, Any?>) -> Unit = { handed += it }
+        LastSnapshot.listen(listener)
+        val map = try {
+            LastSnapshot.applied(snapshot, store, store.credentials()!!, silenced = setOf("a")).also { shadowOf(Looper.getMainLooper()).idle() }
+        } finally {
+            LastSnapshot.unlisten(listener)
+        }
 
-        val (a, b) = (map!!["notifications"] as List<*>).map { it as Map<*, *> }
-        assertEquals(true, a["silencedOnScreen"])
-        // Absent, not false: the map of an app without onScreen: silent stays as it was.
-        assertFalse("silencedOnScreen" in b)
+        fun entries(map: Map<String, Any?>?) = (map!!["notifications"] as List<*>).map { it as Map<*, *> }
+        for (sent in listOf(map, handed.single())) {
+            val (a, b) = entries(sent)
+            assertEquals(true, a["silencedOnScreen"])
+            // Absent, not false: without onScreen: silent the key never appears.
+            assertFalse("silencedOnScreen" in b)
+        }
+        // lastSnapshot() after a relaunch must not alert again for what already alerted.
+        assertTrue(entries(LastSnapshot.get()).none { "silencedOnScreen" in it })
     }
 
     @Test
