@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The Reply and Mark as read actions on notifications that offer them, and the header
-         shown when a reply from the notification failed. Translated in values-pt, -es, -fr,
+         shown when a reply from the notification failed, alone or with the reason the app's
+         function gave (error RP001). Translated in values-pt, -es, -fr,
          -de and -it; every locale needs every name, or lint fails. An app overrides them, or
          adds another language, by defining the same names in its own
          res/values-<language>/strings.xml. -->
     <string name="supabase_realtime_push_reply">Reply</string>
     <string name="supabase_realtime_push_reply_failed">Not sent</string>
+    <string name="supabase_realtime_push_reply_refused">Not sent: %1$s</string>
     <string name="supabase_realtime_push_mark_read">Mark as read</string>
     <!-- What start's channelName, connectedTitle and connectedText default to. -->
     <string name="supabase_realtime_push_channel">Notifications</string>

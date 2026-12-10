@@ -220,6 +220,7 @@ async function sync() {
       title: e.title,
       body: typeof e.body === 'string' ? e.body : null,
       data: JSON.stringify(e.data ?? {}),
+      silent: e.silent === true,
     })),
   });
   await report(state, granted).catch(() => {});

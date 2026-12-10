@@ -2245,6 +2245,30 @@ begin
 end
 $$;
 
+\echo '== a reply refused with error RP001 reaches the phone with that code and its message, its reason'
+create or replace function public.realtime_push_reply_for(p_user uuid, p_id text, p_text text)
+returns void language plpgsql as $$
+begin
+  raise exception 'Wait a minute' using errcode = 'RP001';
+end
+$$;
+
+do $$
+declare
+  v_state text;
+  v_message text;
+begin
+  perform test.act_as('anon');
+  begin
+    perform public.realtime_push_reply(test.pad43('alice-phone'), test.pad43('alice-secret-2'), 'chat:42', 'hi');
+  exception when others then
+    get stacked diagnostics v_state = returned_sqlstate, v_message = message_text;
+  end;
+  perform test.act_as('postgres');
+  assert v_state = 'RP001' and v_message = 'Wait a minute', format('got %s: %s', v_state, v_message);
+end
+$$;
+
 \echo '== a replacement that returns null is an empty shade, not a rejection'
 create or replace function public.realtime_push_snapshot_for(p_user uuid)
 returns jsonb language sql stable as $$

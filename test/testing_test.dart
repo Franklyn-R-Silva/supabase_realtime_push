@@ -187,14 +187,29 @@ void main() {
               body: 'Hi',
               data: {'route': '/c/42'},
             ),
+            PushNotification(
+              id: 'chat:43',
+              revision: 1,
+              title: 'Bia',
+              silent: true,
+              silencedOnScreen: true,
+            ),
           ],
         ),
       );
       await subscription.cancel();
       final snapshot = received.single;
-      final n = snapshot.notifications.single;
+      final [n, silenced] = snapshot.notifications;
       expect(
-        [snapshot.badge, n.id, n.revision, n.title, n.body, n.data],
+        [
+          snapshot.badge,
+          n.id,
+          n.revision,
+          n.title,
+          n.body,
+          n.data,
+          n.silencedOnScreen,
+        ],
         [
           3,
           'chat:42',
@@ -202,7 +217,12 @@ void main() {
           'Ana',
           'Hi',
           {'route': '/c/42'},
+          false,
         ],
+      );
+      expect(
+        [silenced.id, silenced.silent, silenced.silencedOnScreen],
+        ['chat:43', true, true],
       );
     },
     'lastSnapshot': () async {

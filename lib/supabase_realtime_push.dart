@@ -124,6 +124,8 @@ class PushSnapshot {
               title: n['title'] as String,
               body: n['body'] as String?,
               data: _decodeData(n['data']),
+              silent: n['silent'] == true,
+              silencedOnScreen: n['silencedOnScreen'] == true,
             ),
       ],
     );
@@ -144,6 +146,8 @@ class PushNotification {
     required this.title,
     this.body,
     this.data = const {},
+    this.silent = false,
+    this.silencedOnScreen = false,
   });
 
   /// Its `id` in the snapshot.
@@ -160,6 +164,18 @@ class PushNotification {
 
   /// Its `data` in the snapshot.
   final Map<String, Object?> data;
+
+  /// Its `silent` in the snapshot: shown without ringing, such as a progress
+  /// update. An app that alerts on its own skips it too.
+  final bool silent;
+
+  /// `true` when this snapshot would have made it ring, as new or at a higher
+  /// `revision`, but [PushOnScreen.silent] kept the shade quiet because the
+  /// app was on screen: the app alerts for it on its own. Each revision is
+  /// told once, never for the id passed to [SupabaseRealtimePush.setFocus],
+  /// nor for a `silent` one. Always `false` without [PushOnScreen.silent], and
+  /// on the web.
+  final bool silencedOnScreen;
 
   // Keeps what it says out of logs and error reports.
   @override
@@ -199,6 +215,8 @@ class PushChannel {
     this.importance = PushImportance.high,
     this.sound,
     this.vibration,
+    this.playSound = true,
+    this.enableVibration = true,
   });
 
   /// The name users see in settings.
@@ -222,6 +240,18 @@ class PushChannel {
   /// [ArgumentError]. The phone's default when null. Android keeps it once the
   /// channel exists, like [importance].
   final List<int>? vibration;
+
+  /// `false` for a channel that never makes a sound, such as one that only
+  /// vibrates. It names no [sound], or [SupabaseRealtimePush.start] throws an
+  /// [ArgumentError]. Android keeps it once the channel exists, like
+  /// [importance].
+  final bool playSound;
+
+  /// `false` for a channel that never vibrates, such as one that only makes a
+  /// sound. It has no [vibration], or [SupabaseRealtimePush.start] throws an
+  /// [ArgumentError]. Android keeps it once the channel exists, like
+  /// [importance].
+  final bool enableVibration;
 }
 
 /// What a snapshot does while the app is on screen, in
@@ -232,7 +262,8 @@ enum PushOnScreen {
 
   /// Nothing new shows and nothing rings: notifications already in the shade
   /// are only updated, quietly. For an app that alerts on its own while it is
-  /// open, from [SupabaseRealtimePush.snapshots], in every `AppLifecycleState`
+  /// open, from [SupabaseRealtimePush.snapshots], for each notification with
+  /// [PushNotification.silencedOnScreen], in every `AppLifecycleState`
   /// and not only `resumed`: any started activity of the app counts as on
   /// screen, which Flutter reports as `inactive` in split screen and `hidden`
   /// under another activity of the app. Once the app leaves the screen, the
@@ -405,7 +436,8 @@ abstract final class SupabaseRealtimePush {
   ///   web.
   /// - [onScreen]: what a snapshot does while the app is on screen (one of
   ///   its activities started). [PushOnScreen.silent] shows nothing new and
-  ///   rings for nothing, for an app that alerts on its own from [snapshots].
+  ///   rings for nothing, for an app that alerts on its own from [snapshots]:
+  ///   [PushNotification.silencedOnScreen] marks what would have rung.
   ///   Ignored on the web.
   /// - [replyTimeout]: how long a reply typed in a notification waits for
   ///   your database before the notification says "Not sent", from 1 to 7
@@ -519,6 +551,28 @@ abstract final class SupabaseRealtimePush {
           );
         }
         sound[key] = file;
+      }
+      if (!value.playSound) {
+        if (value.sound != null) {
+          throw ArgumentError.value(
+            channels,
+            'channels',
+            'a channel without sound names no sound',
+          );
+        }
+        // An empty name: Android's side reads it as no sound.
+        sound[key] = '';
+      }
+      if (!value.enableVibration) {
+        if (value.vibration != null) {
+          throw ArgumentError.value(
+            channels,
+            'channels',
+            'a channel without vibration has no vibration pattern',
+          );
+        }
+        // An empty pattern: Android's side reads it as no vibration.
+        vibration[key] = [];
       }
       if (value.vibration case final pattern?) {
         // Android waits for the 1st, 3rd… value and vibrates for the 2nd,

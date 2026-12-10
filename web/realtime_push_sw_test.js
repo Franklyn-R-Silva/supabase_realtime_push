@@ -471,7 +471,7 @@ Deno.test("every window gets the snapshot applied, and null once a stop or a rej
       notifications: [{ id: "x", revision: 1, title: "X", data: { chat: 7 } }, { id: "y", title: "no revision" }],
     }));
   await push();
-  const applied = { badge: 2, notifications: [{ id: "x", revision: 1, title: "X", body: null, data: '{"chat":7}' }] };
+  const applied = { badge: 2, notifications: [{ id: "x", revision: 1, title: "X", body: null, data: '{"chat":7}', silent: false }] };
   for (const { posted } of tabs) {
     check(JSON.stringify(posted) === JSON.stringify([{ supabaseRealtimePushSnapshot: applied }]), JSON.stringify(posted));
   }

@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * The snapshot id the app shows on screen right now (`setFocus`), held in memory: the service
@@ -15,6 +17,12 @@ internal object Focus {
 
     // Lifecycle callbacks run on the main thread; the service only reads it.
     @Volatile private var started = 0
+
+    /**
+     * The activities [started] counts. One already started when [follow] ran, such as a native splash that opens
+     * the Flutter activity, was never counted, so its stop must not uncount the activity on screen.
+     */
+    private val counted = Collections.newSetFromMap(WeakHashMap<Activity, Boolean>())
     private var followed: Application? = null
 
     val onScreen: Boolean get() = started > 0
@@ -28,13 +36,15 @@ internal object Focus {
         if (followed === application) return
         followed = application
         started = 0
+        counted.clear()
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                started++
+                if (counted.add(activity)) started++
             }
 
             override fun onActivityStopped(activity: Activity) {
-                started = (started - 1).coerceAtLeast(0)
+                if (!counted.remove(activity)) return
+                started--
                 // `onScreen: silent` kept what arrived out of the shade: read now, not at the next signal or watch (5 min).
                 // The watch's own way in, which starts the service or reads without it. A rotation comes right back.
                 if (started == 0 && !activity.isChangingConfigurations && Store(application).config?.silentOnScreen == true) {

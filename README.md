@@ -969,10 +969,22 @@ end $$;
   says "Not sent", and is saved twice if the user tries again. Behind a slow
   gateway, give it up to 7:
   `start(replyTimeout: const Duration(seconds: 7))`.
-- Raise to refuse a reply; it reaches the phone as "Not sent".
+- Raise to refuse a reply; it reaches the phone as "Not sent". To tell the
+  user why, so they know whether to wait or give up, raise with error
+  `RP001`: its message follows "Not sent" in the notification's header, so
+  keep it to a few words.
+
+  ```sql
+  if (select count(*) from chat_messages
+       where sender_id = p_user and created_at > now() - interval '1 minute') >= 20 then
+    raise exception 'Wait a minute' using errcode = 'RP001';
+  end if;
+  ```
+
+  Any other error shows "Not sent" alone: its message may name your tables.
 - The ready-made inbox is one-way: it never offers Reply, and the default
   `realtime_push_reply_for` refuses every reply until you replace it.
-- "Reply" and "Not sent" are Android strings, shipped in English, Portuguese,
+- "Reply", "Not sent" and "Not sent: %1$s" are Android strings, shipped in English, Portuguese,
   Spanish, French, German and Italian; they follow the phone's language. So
   are the names `start` uses when it gets none:
   `supabase_realtime_push_channel`, `supabase_realtime_push_connected_title`
@@ -985,6 +997,7 @@ end $$;
   <resources>
       <string name="supabase_realtime_push_reply">Beantwoorden</string>
       <string name="supabase_realtime_push_reply_failed">Niet verzonden</string>
+      <string name="supabase_realtime_push_reply_refused">Niet verzonden: %1$s</string>
   </resources>
   ```
 
@@ -1058,7 +1071,8 @@ end $$;
   and refuses anything else. A button on a request decided elsewhere fails.
 - The phone removes the notification once your function returns. If it does
   not (offline, an error, a refusal), the notification says "Not sent" and
-  keeps its buttons to try again. Raise to refuse.
+  keeps its buttons to try again. Raise to refuse, with error `RP001` to show
+  why, as for [Reply](#reply-from-the-notification).
 - The ready-made inbox offers no buttons (it has "Mark as read"), and the
   default `realtime_push_action_for` refuses every action until you replace it.
 
@@ -1078,6 +1092,7 @@ await SupabaseRealtimePush.start(
     'chat': 'Chat',
     'offers': PushChannel('Offers', importance: PushImportance.low),
     'tasks': PushChannel('Tasks', sound: 'new_task', vibration: [0, 400, 200, 400]),
+    'quiet_chat': PushChannel('Chat (vibrate only)', playSound: false),
   },
 );
 ```
@@ -1104,8 +1119,14 @@ await SupabaseRealtimePush.start(
   `vibration` is in milliseconds: off, on, off, on and
   so on; one with a negative value, or no "on" value (2nd, 4th…) above 0,
   makes `start` throw an `ArgumentError`. If your release build shrinks
-  resources, keep that file (`tools:keep="@raw/new_task"` in
-  `res/raw/keep.xml`), or the channel gets the default sound.
+  resources, keep that file ([below](#keep-what-start-names-by-name)), or the
+  channel gets the default sound.
+- `playSound: false` makes a channel that never makes a sound, such as one
+  that only vibrates; `enableVibration: false`, one that never vibrates, such
+  as one that only makes a sound. Without them a channel rings and vibrates,
+  in its own way or the phone's. Naming a `sound` with `playSound: false`, or
+  a `vibration` with `enableVibration: false`, makes `start` throw an
+  `ArgumentError`.
 - `largeIcon` is a picture beside the text, such as the sender's avatar:
   `https://` only, at most 1 MB. It is downloaded before the notification
   shows, 5 seconds at most for all of them; if it fails, the notification
@@ -1124,7 +1145,8 @@ await SupabaseRealtimePush.start(
   inside its own network. The device skips a host that is a private, loopback
   or link-local IP address, and follows no redirect.
 - Android keeps a channel's sound and importance as the user set them, and
-  the importance, sound and vibration it was created with: raising the
+  the importance, sound (or `playSound: false`) and vibration (or
+  `enableVibration: false`) it was created with: raising the
   importance later does nothing, lowering it works only until the user changes
   that channel's settings, and a new sound or vibration is ignored. To change
   them, give the channel a new id. A channel you stop declaring is deleted
@@ -1134,6 +1156,23 @@ await SupabaseRealtimePush.start(
   it, as FCM apps set `default_notification_color`. Without it, Android's
   default grey. It is one color for the app, not per notification.
 - The ready-made inbox sets none of them.
+
+### Keep what start names by name
+
+`smallIcon` and each channel's `sound` name a resource only from Dart, so a
+release build that shrinks resources (`isShrinkResources = true`) removes
+them: the status bar then falls back to the app icon and the channel to the
+default sound, and the device logs `small icon '<name>' not found` or
+`sound '<name>' not found in res/raw`. Keep them in
+`android/app/src/main/res/raw/keep.xml`, one comma-separated list:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_stat_push,@raw/new_task" />
+```
+
+Each new name you pass to `start` goes in that list too.
 
 ## Urgent notifications
 
@@ -1291,22 +1330,18 @@ await SupabaseRealtimePush.start(
 
 - While any screen of the app shows, nothing new reaches the shade and
   nothing rings. A notification already there is only updated, quietly.
-- [`snapshots`](#in-the-app) still brings each snapshot. What arrived is an
-  `id` you have not seen, or a higher `revision`:
+- [`snapshots`](#in-the-app) still brings each snapshot, and
+  `silencedOnScreen` marks each notification the shade would have rung for:
 
   ```dart
-  var seen = <String, int>{};
   SupabaseRealtimePush.snapshots.listen((s) {
-    final arrived = s.notifications.any(
-      (n) => !seen.containsKey(n.id) || n.revision > seen[n.id]!,
-    );
-    seen = {for (final n in s.notifications) n.id: n.revision};
-    if (arrived) playYourSound();
+    if (s.notifications.any((n) => n.silencedOnScreen)) playYourSound();
   });
   ```
 
-  Fill `seen` from `lastSnapshot()` too, or the first snapshot after a launch
-  counts as all new.
+  The service decides it as it would have rung: once per revision, never for
+  a `silent` one nor for the id given to [`setFocus`](#the-screen-the-user-is-looking-at),
+  and not again after a relaunch.
 - Alert in every `AppLifecycleState`, not only `resumed`. Any started
   activity of the app counts as on screen, which Flutter reports as
   `inactive` in split screen and `hidden` under another activity of the app
@@ -1333,7 +1368,8 @@ if (last != null) setState(() => unread = last.badge);
   and the second connection every open app held with it (see the
   [connection limit](#self-hosted-supabase-raise-the-realtime-connection-limit-first)).
 - A `PushSnapshot` is the snapshot as the service applied it: its `badge` and
-  its `notifications` (`id`, `revision`, `title`, `body`, `data`), only what
+  its `notifications` (`id`, `revision`, `title`, `body`, `data`, `silent`,
+  and `silencedOnScreen` with [`onScreen`](#quiet-while-the-app-is-open)), only what
   the snapshot lists (the inbox's newest 20). It says "something changed, here
   is the count"; an inbox screen still reads its own table.
 - Snapshots arrive while the app's Flutter engine runs; on the web, to every
@@ -1530,9 +1566,9 @@ if (!await SupabaseRealtimePush.openAutostartSettings()) {
   for the exemption is not, for example digests or reminders. Chat needs the
   exemption.
 
-`smallIcon` is looked up by name. If your release build shrinks resources,
-keep that drawable (`tools:keep="@drawable/<name>"` in `res/raw/keep.xml`), or
-the status bar falls back to the app icon.
+`smallIcon` is looked up by name: if your release build shrinks resources,
+[keep it](#keep-what-start-names-by-name), or the status bar falls back to the
+app icon.
 
 ## Device health
 
@@ -1811,6 +1847,7 @@ there is one; never the error's message.
 | `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
 | `snapshot failed: TypeError` or `TimeoutError` | Web: the browser could not reach Supabase, or the read took over 10 s |
 | `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
+| `small icon '<name>' not found, using the app icon` or `sound '<name>' not found in res/raw, using the default sound` | No such resource, or a release build that shrinks resources removed it: [keep it](#keep-what-start-names-by-name) |
 | Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |
 
 ## Feedback and contributing

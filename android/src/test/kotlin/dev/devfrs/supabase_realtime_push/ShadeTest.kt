@@ -35,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.util.ReflectionHelpers
 import java.io.ByteArrayOutputStream
@@ -351,6 +352,17 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aRefusalShowsItsReasonAfterNotSent() {
+        val chat = SnapshotNotification("chat", 1, "Ana", "Hi", false, null, reply = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(chat)), config)
+
+        shade.replyFailed(chat, "on my way", config, null, store.credentials()!!, reason = "Wait a minute")
+
+        assertEquals("Not sent: Wait a minute", shown().getValue("chat").extras.getCharSequence(Notification.EXTRA_SUB_TEXT).toString())
+    }
+
+    @Test
     fun theReplyAndButtonIntentsCarryEveryFieldOfTheEntry() {
         // Every field set, so a field the intent forgets fails here instead of vanishing from "Not sent".
         val offset = 5_000L
@@ -501,13 +513,39 @@ internal class ShadeTest {
     }
 
     @Test
+    fun silentOnScreenTellsDartWhatWouldHaveRungOnce() {
+        Focus.follow(RuntimeEnvironment.getApplication())
+        val silent = config.copy(silentOnScreen = true)
+        val shade = Shade(context)
+        shade.apply(Snapshot(null, listOf(n("a"), n("b"))), silent)
+        // A newer revision, one already alerted, a new one, the one on screen and a quiet one.
+        val listed = Snapshot(null, listOf(n("a", revision = 2), n("b"), n("c"), n("open"), n("quiet").copy(silent = true)))
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().start()
+        Focus.id = "open"
+        try {
+            assertEquals(setOf("a", "c"), shade.apply(listed, silent).silenced)
+            // Remembered as alerted: the next snapshot does not tell them again.
+            assertEquals(emptySet(), shade.apply(listed, silent).silenced)
+            assertEquals(setOf("a"), shade.apply(Snapshot(null, listOf(n("a", revision = 3))), silent).silenced)
+        } finally {
+            Focus.id = null
+        }
+
+        // Off screen the shade rings itself.
+        activity.stop()
+        assertEquals(emptySet(), shade.apply(Snapshot(null, listOf(n("d"))), silent).silenced)
+    }
+
+    @Test
     fun byDefaultTheAppOnScreenStillGetsNewEntriesThatRing() {
         Focus.follow(RuntimeEnvironment.getApplication())
         Robolectric.buildActivity(Activity::class.java).create().start()
 
-        Shade(context).apply(n("b"))
+        val applied = Shade(context).apply(n("b"))
 
         assertEquals(0, shown().getValue("b").flags and Notification.FLAG_ONLY_ALERT_ONCE)
+        assertEquals(Shade.Applied(listOf(n("b")), emptySet()), applied)
     }
 
     @Test
@@ -860,16 +898,38 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aChannelCanHaveNoSoundOrNoVibration() {
+        // start's playSound: false and enableVibration: false.
+        val quiet = config.copy(
+            channels = mapOf("vibrate_only" to "Vibrate only", "sound_only" to "Sound only"),
+            channelSound = mapOf("vibrate_only" to ""),
+            channelVibration = mapOf("vibrate_only" to listOf(0L, 180L), "sound_only" to emptyList()),
+        )
+
+        Shade(context).createChannels(quiet)
+
+        val vibrateOnly = manager.getNotificationChannel(Shade.channelId("vibrate_only"))
+        assertNull(vibrateOnly.sound)
+        assertTrue(vibrateOnly.shouldVibrate())
+        assertContentEquals(longArrayOf(0, 180), vibrateOnly.vibrationPattern)
+        val soundOnly = manager.getNotificationChannel(Shade.channelId("sound_only"))
+        assertEquals(Settings.System.DEFAULT_NOTIFICATION_URI, soundOnly.sound)
+        assertFalse(soundOnly.shouldVibrate())
+        // Asked for, so not logged as a sound or vibration that cannot play.
+        assertTrue(ShadowLog.getLogsForTag(TAG).none { "sound" in it.msg || "vibration" in it.msg })
+    }
+
+    @Test
     fun aSoundOrVibrationThatCannotPlayFallsBackToTheDefault() {
         val wrong = config.copy(
             channels = mapOf(
                 "missing" to "Missing", "path" to "Path", "shrunk" to "Shrunk",
-                "empty" to "Empty", "negative" to "Negative", "waits" to "Waits",
+                "zero" to "Zero", "negative" to "Negative", "waits" to "Waits",
             ),
             // shrunk.ogg is empty, as a release build that shrinks resources leaves a file nobody kept.
             channelSound = mapOf("missing" to "no_such_sound", "path" to "raw/new_task", "shrunk" to "shrunk"),
             // [500] only waits: the 1st, 3rd… values are pauses.
-            channelVibration = mapOf("empty" to emptyList(), "negative" to listOf(0L, 400L, -200L), "waits" to listOf(500L)),
+            channelVibration = mapOf("zero" to listOf(0L, 0L), "negative" to listOf(0L, 400L, -200L), "waits" to listOf(500L)),
         )
 
         Shade(context).createChannels(wrong)

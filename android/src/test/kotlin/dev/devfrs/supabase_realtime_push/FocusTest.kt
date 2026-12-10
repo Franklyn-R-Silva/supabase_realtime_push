@@ -38,6 +38,20 @@ internal class FocusTest {
         assertNull(Focus.current())
     }
 
+    @Test
+    fun anActivityStartedBeforeFollowDoesNotUncountTheOneOnScreen() {
+        // A native splash, started before the engine attaches, opens the Flutter activity and stops.
+        val splash = Robolectric.buildActivity(Activity::class.java).create().start()
+        Focus.follow(RuntimeEnvironment.getApplication())
+        val flutter = Robolectric.buildActivity(Activity::class.java).create().start()
+
+        splash.stop()
+        assertTrue(Focus.onScreen)
+
+        flutter.stop()
+        assertFalse(Focus.onScreen)
+    }
+
     /** Whether the app leaving the screen, started with [config], has the service read the snapshot at once. */
     private fun readsOnLeavingTheScreen(config: Config): Boolean {
         val app = RuntimeEnvironment.getApplication()
