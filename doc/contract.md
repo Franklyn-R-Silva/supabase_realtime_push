@@ -338,10 +338,8 @@ notification shown.
   (`supabase_realtime_push_connection`) hides it, and on Android 14+ a swipe
   dismisses it. The service keeps running either way, and the notification is
   not posted again until the service enters the foreground again.
-- `START_STICKY`, restarted after reboot (`BOOT_COMPLETED`, or the quick boot
-  `android.intent.action.QUICKBOOT_POWERON` and
-  `com.htc.intent.action.QUICKBOOT_POWERON` some phones send in its place) and
-  app update, and checked by a
+- `START_STICKY`, restarted after reboot (`BOOT_COMPLETED`) and app update,
+  and checked by a
   periodic watchdog: an inexact alarm allowed while idle, about every 5 min,
   that Android defers in Doze and by app standby bucket. The alarm is a
   broadcast to `WatchReceiver`, which hands it to the service when Android lets
@@ -354,6 +352,13 @@ notification shown.
   `publishableKey` OkHttp cannot send (saved by 0.1.0, before `start` checked
   them): the service stops with status `rejected`, so the app starts it again
   with the right ones.
+- Some phones with a fast power-on send `android.intent.action.QUICKBOOT_POWERON`
+  or `com.htc.intent.action.QUICKBOOT_POWERON` in place of `BOOT_COMPLETED`.
+  The boot receiver takes them too, but nothing promises they arrive: Android
+  8+ may not deliver such an implicit broadcast to a manifest receiver, and
+  Android 12+ lets an app start a foreground service from `BOOT_COMPLETED`, not
+  from these. A non-exempt app then sets the watchdog instead, which reads the
+  snapshot until the app opens.
 - Not exempt, on Android 12+: when the system kills the process, neither the
   `START_STICKY` restart nor the watchdog may start a foreground service from
   the background, so the service stays down until the app is opened, and the
@@ -400,7 +405,7 @@ MethodChannel `supabase_realtime_push`.
 | `canUseFullScreenIntent` | — | `bool`, never prompts. `true` when the **app's** manifest declares `USE_FULL_SCREEN_INTENT` and `NotificationManagerCompat.canUseFullScreenIntent()` (always below Android 10; the permission on 10–13; on 14+ what the user or Google Play allows). The plugin never declares that permission itself |
 | `openFullScreenIntentSettings` | — | `null`. Opens `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT` for the app on Android 14+; below, what `openNotificationSettings` opens |
 | `launchTap` | — | `{id, data}` or `null`: the tap that opened the app |
-| `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data, silent, silencedOnScreen?}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `silencedOnScreen` is `true`, and present only then, on an entry that section 4 would have alerted for with `onScreen` `"alert"` but did not because `onScreen` is `"silent"` and the app was on screen: once per revision (it is then remembered as alerted), never for the focus nor a `silent` entry. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
+| `lastSnapshot` | — | `{badge, notifications: [{id, revision, title, body, data, silent, silencedOnScreen?}]}` or `null`: the last snapshot (section 3) the service applied to the shade, held in memory only, never on disk. `silencedOnScreen` is never here, only in the `snapshot` call below: it is `true`, and present only then, on an entry that section 4 would have alerted for with `onScreen` `"alert"` but did not because `onScreen` is `"silent"` and the app was on screen: once per revision (it is then remembered as alerted), never for the focus nor a `silent` entry. `null` until one is applied in this process, and again after `stop` or a `null` snapshot (status `rejected`) |
 | `onBackgroundSnapshot` | `{dispatcher, handler}`: `PluginUtilities.getCallbackHandle` of the package's dispatcher and of the app's top-level handler, as ints; `{handler: null}` turns it off | `null`. Kept in `SharedPreferences` until the next call; `{handler: null}` removes both, so no engine starts. Dart sends nothing on the web, and throws `ArgumentError` for a handler with no callback handle (a closure, an instance method) |
 
 Dart sets its handler on the app's first call to the package, or first use of
@@ -414,7 +419,9 @@ nothing listens to `taps`. For that error or `notImplemented`, Android keeps
 the tap, and the next `launchTap` returns it. `stop` with `forgetDevice`
 forgets that tap, and one Dart refuses after it: the previous user's.
 
-Android → Dart: `snapshot` with the map `lastSnapshot` returns, after each
+Android → Dart: `snapshot` with the map `lastSnapshot` returns, plus
+`silencedOnScreen` where it applies (`lastSnapshot` itself never has it: read
+again after a relaunch, it would alert twice), after each
 snapshot the service applies to the shade, on the main thread, to every
 attached Flutter engine. None while no engine is attached, for a snapshot that
 failed, or once `stop` set the status or a sign-out replaced the pair. One that reaches Dart while nothing
@@ -423,7 +430,7 @@ second Realtime connection.
 
 Android → the app's background handler, on MethodChannel
 `supabase_realtime_push/background`: `snapshot` with `{handler, snapshot}`
-(the app's callback handle, and the map `lastSnapshot` returns) after each
+(the app's callback handle, and the map of the `snapshot` call above) after each
 snapshot the service applies, while a handler is registered and no plugin
 instance is attached to an activity (one detached for a configuration change still is, until its engine goes): the app has no Flutter screen, so
 `snapshots` cannot get it. The first one starts

@@ -26,10 +26,13 @@
   to wait or give up. Any other error still says "Not sent" alone, and the
   script needs no change. The header is the Android string
   `supabase_realtime_push_reply_refused`, overridable like "Not sent".
-- The service also comes back after a quick boot
+- The boot receiver also takes the quick boot actions
   (`android.intent.action.QUICKBOOT_POWERON` and
-  `com.htc.intent.action.QUICKBOOT_POWERON`), which some phones send in place
-  of `BOOT_COMPLETED`: until now it came back only once the app was opened.
+  `com.htc.intent.action.QUICKBOOT_POWERON`) that some phones send in place of
+  `BOOT_COMPLETED`, where Android delivers them: Android 8+ may not deliver
+  them to the package's receiver, and on Android 12+ they allow no foreground
+  service, so a non-exempt app gets the periodic check until it opens. Until
+  now these phones waited for the app to open.
 - README "Channels and pictures" shows a complete `res/raw/keep.xml` for the
   icons and sounds `start` names, which a release build that shrinks
   resources removes. The device already logged each one it could not find

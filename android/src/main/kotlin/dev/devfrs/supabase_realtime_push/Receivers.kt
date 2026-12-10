@@ -17,6 +17,8 @@ import kotlin.concurrent.thread
  * Both broadcasts may start a foreground service from the background, and remoteMessaging
  * is not among the types Android 15 forbids from BOOT_COMPLETED. A background one may not
  * start (`foregroundService: false`, not exempt): the watch then reads the snapshot without it.
+ * A quick boot action is taken where it arrives, with no promise: Android 8+ may not deliver it to a manifest
+ * receiver, and on Android 12+ it allows no foreground service, so a non-exempt app gets the watch.
  */
 internal class BootReceiver : BroadcastReceiver() {
     companion object {

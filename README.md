@@ -982,6 +982,10 @@ end $$;
   ```
 
   Any other error shows "Not sent" alone: its message may name your tables.
+  For the same reason, never pass `sqlerrm` or another error's text on as the
+  `RP001` message: the notification would show "duplicate key value violates
+  unique constraint …_pkey". Keep it short too: the phone reads the first
+  1 KB of the error, and past that it shows "Not sent" alone.
 - The ready-made inbox is one-way: it never offers Reply, and the default
   `realtime_push_reply_for` refuses every reply until you replace it.
 - "Reply", "Not sent" and "Not sent: %1$s" are Android strings, shipped in English, Portuguese,
@@ -1341,7 +1345,7 @@ await SupabaseRealtimePush.start(
 
   The service decides it as it would have rung: once per revision, never for
   a `silent` one nor for the id given to [`setFocus`](#the-screen-the-user-is-looking-at),
-  and not again after a relaunch.
+  and not again after a relaunch: `lastSnapshot()` never has it.
 - Alert in every `AppLifecycleState`, not only `resumed`. Any started
   activity of the app counts as on screen, which Flutter reports as
   `inactive` in split screen and `hidden` under another activity of the app
