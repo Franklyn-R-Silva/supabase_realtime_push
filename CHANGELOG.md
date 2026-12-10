@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.4.0 - Unreleased
+## 0.4.0 - 2026-12-10
+
+### New features
 
 - `start(onScreen: PushOnScreen.silent)`: while the app is on screen, Android
   posts nothing new and rings for nothing; a notification already in the
