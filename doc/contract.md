@@ -278,6 +278,16 @@ if shown, not posted, and its revision remembered as alerted. Once the focus is
 cleared or the app leaves the screen, a snapshot that still lists it posts it
 quietly. `setFocus` also cancels it at once, without waiting for a snapshot.
 
+With `onScreen: "silent"` (section 6), while the app is on screen nothing new
+is posted and nothing alerts: an `id` the shade does not show is skipped, one
+it shows is updated quietly if it changed, and every listed revision is
+remembered as alerted, as above. A "+N more" not shown is not posted either.
+When the last started activity stops (not for a configuration change), the
+plugin sends `WatchReceiver` the watch's broadcast (section 5), so the snapshot
+is read at once and posts the rest quietly, instead of at the next signal or
+watch. The app learns what arrived from `snapshot` (section 6), which goes out
+either way.
+
 Only what is new, changed (revision, title, body, silent, reply, markRead, channel, largeIcon, image, time, lockScreen, publicTitle, expiresAt, group, progress, ongoing, actions, sender, conversationTitle, data or badge) or
 missing from the shade is posted; the rest is left alone. Android drops
 notification updates past 5 per second per app, so reposting everything on
@@ -372,7 +382,7 @@ MethodChannel `supabase_realtime_push`.
 | Method | Arguments | Returns |
 |---|---|---|
 | `device` | — | `{topic, secret}` (creates them on first call) |
-| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, color?, channels, channelImportance, channelSound, channelVibration, foregroundService, keepAliveWhileCharging, deliveryReceipts, privateChannel, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `color`: an ARGB int, `setColor` on every notification the service posts (entries and their lock screen versions, group summaries, "+N more" and "connected"), Android's default (`COLOR_DEFAULT`) when null; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"`, `"low"` or `"urgent"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8; `"urgent"` is an `IMPORTANCE_HIGH` channel with `setBypassDnd(true)`, which Android keeps only for an app with Do Not Disturb access, whose notifications are `CATEGORY_ALARM` and `PRIORITY_MAX`, and, while alerting and when the **app's** manifest declares `USE_FULL_SCREEN_INTENT`, have the launch activity, without a tap, as their full-screen intent), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `keepAliveWhileCharging`: `true` keeps the socket while plugged in, section 5; `deliveryReceipts`: `true` sends `realtime_push_delivered`, section 7; `privateChannel`: `true` joins as a private channel, section 2; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
+| `start` | `{supabaseUrl, publishableKey, snapshotFunction, channelName?, connectedTitle?, connectedText?, smallIcon?, color?, channels, channelImportance, channelSound, channelVibration, foregroundService, keepAliveWhileCharging, deliveryReceipts, privateChannel, onScreen, replyTimeout, allowCleartext}` (`channelName`, `connectedTitle`, `connectedText`: `null` for the string resources of section 9; `color`: an ARGB int, `setColor` on every notification the service posts (entries and their lock screen versions, group summaries, "+N more" and "connected"), Android's default (`COLOR_DEFAULT`) when null; `channels`: id → name, Android channel id `supabase_realtime_push_messages.<id>`; `channelImportance`: id → `"high"`, `"medium"`, `"low"` or `"urgent"` (`IMPORTANCE_HIGH`, `IMPORTANCE_DEFAULT`, `IMPORTANCE_LOW`, and the matching priority before Android 8; `"urgent"` is an `IMPORTANCE_HIGH` channel with `setBypassDnd(true)`, which Android keeps only for an app with Do Not Disturb access, whose notifications are `CATEGORY_ALARM` and `PRIORITY_MAX`, and, while alerting and when the **app's** manifest declares `USE_FULL_SCREEN_INTENT`, have the launch activity, without a tap, as their full-screen intent), set when the channel is created, a missing id high; `channelSound`: id → the name of a file in the app's `res/raw`, without its extension, the channel's sound (`android.resource://<package>/raw/<name>`, notification audio attributes); a name that is not a bare resource name, or whose file is missing or empty (what shrinking resources leaves of one not kept), is logged and gets the default sound (Dart throws before sending a name that is not a bare resource name); `channelVibration`: id → a list of milliseconds, the channel's vibration pattern; one with a negative value, or no "on" value (2nd, 4th…) above 0, is logged and gets the default vibration (Dart throws before sending it); both set when the channel is created, a missing id the defaults, and before Android 8 put on each alerting notification of the channel in place of the default sound and vibration; `foregroundService`: `false` never enters the foreground, section 5; `keepAliveWhileCharging`: `true` keeps the socket while plugged in, section 5; `deliveryReceipts`: `true` sends `realtime_push_delivered`, section 7; `privateChannel`: `true` joins as a private channel, section 2; `onScreen`: `"alert"`, or `"silent"` for section 4's quiet shade while the app is on screen, anything else `"alert"`; `replyTimeout`: milliseconds a reply waits, section 9, from 1000 to 7000 (Dart throws outside them, Android clamps a value it gets outside them), 5000 when missing; `allowCleartext`: `true` accepts `http` to any host) | `null`. Errors: `bad_arguments`, also for a `supabaseUrl` OkHttp cannot parse (a port above 65535, say), for a secret key (`sb_secret_…`) or a JWT whose payload has `"role":"service_role"`, for an `http` URL whose host is not `localhost`, `127.0.0.1`, `::1` or `10.0.2.2` without `allowCleartext`, and for an `http` URL whose host Android's network security policy refuses cleartext to (Android 9+ blocks it unless the app allows that host; OkHttp would fail every request with `UnknownServiceException`); `start_failed` when Android refuses to start the service (from the background on Android 12+). The status stays `running`, so the next `start`, a reboot or an app update tries again |
 | `stop` | `{forgetDevice: bool}` | `null` |
 | `lastError` | — | `{reason, at}` or `null`. The latest failure as the service logs it, `at` in milliseconds since the epoch: a snapshot that failed (`snapshot failed: HTTP 404 (PGRST202)`), a socket dropped before it joined (`socket failed HTTP 429: …`, `join refused (error)`, `join unanswered`), or the foreground refused (`foreground not allowed from the background: …`). A drop after a join is not one. `null` again after the next snapshot that works, the watch's included. Only these short reasons: never a key, the secret or notification content |
 | `setFocus` | `{id: String?}` | `null`. The snapshot `id` the user is looking at in the app, `null` for none (section 4). Kept in memory only, until the Flutter engine that set it goes or `stop(forgetDevice: true)` |
@@ -697,7 +707,7 @@ service sends one delivery receipt for
 the entries it posted at a revision new to the phone, alerting or silent:
 those whose `revision` is above the one it remembers as alerted for that id
 (section 4). Not a quiet update of the same revision, a repost after a reboot
-or a cleared shade, an entry the app shows on screen instead (section 4), nor
+or a cleared shade, an entry kept out while the app is on screen (section 4), nor
 a post Android refused. `POST <supabaseUrl>/rest/v1/rpc/realtime_push_delivered`,
 the snapshot's headers, body
 `{"p_topic": "...", "p_secret": "...", "p_items": [{"id": "...", "revision": 1017}]}`,
@@ -753,9 +763,11 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   the next snapshot would otherwise put it back. It comes back when its
   revision grows, so a reply handler that bumps the revision without clearing
   the notification makes the user's own reply alert.
-- **Not sent**: anything else, an HTTP error, a timeout (5 s), or `null`
-  (the pair is not registered). The notification is posted again, alerting,
-  with "Not sent" in its header, its launcher badge number, the typed text under it
+- **Not sent**: anything else, an HTTP error, a timeout (`replyTimeout`
+  from `start`, 5 s unless set, at most 7 s: the shade sends a Reply as a
+  foreground broadcast, which Android calls not responding past 10 s, and the
+  repost needs some of them), or `null` (the pair is not registered). The
+  notification is posted again, alerting, with "Not sent" in its header, its launcher badge number, the typed text under it
   (`setRemoteInputHistory`) and the Reply action, so the user can try again,
   plus its buttons (section 11) and "Mark as read" if it had them.
   Its `lockScreen` and `publicTitle` stay: a hidden or redacted notification
@@ -769,7 +781,8 @@ function name is fixed; what a reply does is up to `realtime_push_reply_for`
   snapshot. Android
   cannot put the text back in the field. Nothing is retried on its
   own. A timeout can come after the server took the reply, so retrying can
-  send it twice.
+  send it twice: the request carries no id of its own for the reply, so
+  `realtime_push_reply_for` should tolerate the same text arriving again.
 - After `stop` (or a `rejected` status), a reply still in flight posts
   nothing: the shade was cleared for a reason.
 - The Reply intent must be mutable for Android to add the typed text, so any

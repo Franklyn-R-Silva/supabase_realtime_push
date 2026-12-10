@@ -237,7 +237,9 @@ internal open class Shade(private val context: Context) {
             },
         )
         val memory = store.memory()
-        val plan = reconcile(ready, shown(), memory, Focus.current(), System.currentTimeMillis() + snapshot.clockOffset)
+        // `onScreen: silent`: the app alerts on its own while on screen, from Dart's `snapshots`.
+        val quiet = config.silentOnScreen && Focus.onScreen
+        val plan = reconcile(ready, shown(), memory, Focus.current(), System.currentTimeMillis() + snapshot.clockOffset, quiet)
         for (id in plan.cancel) manager.cancel(id, NOTIFICATION_ID)
         val now = System.currentTimeMillis()
         val delivered = mutableListOf<SnapshotNotification>()
@@ -254,7 +256,7 @@ internal open class Shade(private val context: Context) {
             }
         }
         store.saveMemory(plan.memory)
-        more(snapshot.more, config)
+        more(snapshot.more, config, quiet)
         summaries(ready.notifications.filter { it.id in plan.memory.posted }.mapNotNull { it.group }.groupingBy { it }.eachCount(), config)
         Log.d(TAG, "shade: ${plan.post.size} posted, ${plan.cancel.size} removed")
         delivered
@@ -375,19 +377,18 @@ internal open class Shade(private val context: Context) {
 
     /**
      * One quiet "+[count] more" for what the snapshot left out, without the badge number. It opens the
-     * app with no tap for Dart, and a swipe hides it until the next snapshot.
+     * app with no tap for Dart, and a swipe hides it until the next snapshot. [quiet]: only one already shown is updated.
      */
-    private fun more(count: Int, config: Config) {
+    private fun more(count: Int, config: Config, quiet: Boolean) {
         if (count <= 0) {
             manager.cancel(MORE_ID)
             return
         }
         val title = context.getString(R.string.supabase_realtime_push_more, count)
+        val shown = manager.activeNotifications.filter { it.id == MORE_ID }
         // Reposting an unchanged one would only count against Android's 5 updates per second.
-        val unchanged = manager.activeNotifications.any {
-            it.id == MORE_ID && it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title
-        }
-        if (unchanged || store.status != Store.RUNNING) return
+        val unchanged = shown.any { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title }
+        if (unchanged || quiet && shown.isEmpty() || store.status != Store.RUNNING) return
         notify(null, MORE_ID) {
             NotificationCompat.Builder(context, MORE_CHANNEL)
                 .setSmallIcon(smallIcon(config))

@@ -965,6 +965,10 @@ end $$;
 - The phone removes the notification once the reply is saved. If it is not
   (offline, an error in your function), the notification says "Not sent",
   keeps the text under it and offers Reply again.
+- The phone waits 5 seconds for your function. A reply saved after that still
+  says "Not sent", and is saved twice if the user tries again. Behind a slow
+  gateway, give it up to 7:
+  `start(replyTimeout: const Duration(seconds: 7))`.
 - Raise to refuse a reply; it reaches the phone as "Not sent".
 - The ready-made inbox is one-way: it never offers Reply, and the default
   `realtime_push_reply_for` refuses every reply until you replace it.
@@ -1272,6 +1276,47 @@ await SupabaseRealtimePush.setFocus(null);
   call from any tab wins. The worker keeps it in IndexedDB, since the browser
   stops it between pushes; `stop(forgetDevice: true)` deletes it.
 
+### Quiet while the app is open
+
+An app that alerts on its own while it is open, with an in-app sound or a
+banner, does not want the shade to ring too:
+
+```dart
+await SupabaseRealtimePush.start(
+  supabaseUrl: Uri.parse(supabaseUrl),
+  publishableKey: publishableKey,
+  onScreen: PushOnScreen.silent,
+);
+```
+
+- While any screen of the app shows, nothing new reaches the shade and
+  nothing rings. A notification already there is only updated, quietly.
+- [`snapshots`](#in-the-app) still brings each snapshot. What arrived is an
+  `id` you have not seen, or a higher `revision`:
+
+  ```dart
+  var seen = <String, int>{};
+  SupabaseRealtimePush.snapshots.listen((s) {
+    final arrived = s.notifications.any(
+      (n) => !seen.containsKey(n.id) || n.revision > seen[n.id]!,
+    );
+    seen = {for (final n in s.notifications) n.id: n.revision};
+    if (arrived) playYourSound();
+  });
+  ```
+
+  Fill `seen` from `lastSnapshot()` too, or the first snapshot after a launch
+  counts as all new.
+- Alert in every `AppLifecycleState`, not only `resumed`. Any started
+  activity of the app counts as on screen, which Flutter reports as
+  `inactive` in split screen and `hidden` under another activity of the app
+  (an image cropper, say): the shade stays quiet then too, and an app that
+  alerts only when `resumed` never alerts.
+- When the app leaves the screen, the service reads the snapshot at once and
+  shows what it still lists, without ringing: the app already alerted for it.
+- The default, `PushOnScreen.alert`, posts and rings as with the app closed.
+  Ignored on the web.
+
 ## In the app
 
 The service reads every snapshot a second or two after a change, and hands it
@@ -1562,8 +1607,8 @@ select topic, revision, delivered_at
  order by delivered_at;
 ```
 
-A quiet update, a repost after a reboot and an entry the app shows on screen
-instead add no row. A receipt is never retried: no row means "not known", not
+A quiet update, a repost after a reboot and an entry kept out of the shade
+while the app is on screen add no row. A receipt is never retried: no row means "not known", not
 "not shown". The database keeps one row per device, `id` and `revision`, and
 only for a revision the device's snapshot still lists: a receipt that arrives
 after a newer revision replaced it is dropped. It says the phone

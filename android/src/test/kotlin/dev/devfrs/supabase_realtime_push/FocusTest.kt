@@ -1,6 +1,7 @@
 package dev.devfrs.supabase_realtime_push
 
 import android.app.Activity
+import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -10,8 +11,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 @RunWith(RobolectricTestRunner::class)
@@ -32,6 +36,28 @@ internal class FocusTest {
 
         activity.stop()
         assertNull(Focus.current())
+    }
+
+    /** Whether the app leaving the screen, started with [config], has the service read the snapshot at once. */
+    private fun readsOnLeavingTheScreen(config: Config): Boolean {
+        val app = RuntimeEnvironment.getApplication()
+        Store(app).run {
+            credentialsOrCreate()
+            this.config = config
+            status = Store.RUNNING
+        }
+        Focus.follow(app)
+        Robolectric.buildActivity(Activity::class.java).create().start().stop()
+        shadowOf(Looper.getMainLooper()).idle()
+        return shadowOf(app).nextStartedService?.action == RealtimePushService.ACTION_WATCH
+    }
+
+    @Test
+    fun withSilentOnScreenLeavingTheScreenReadsTheSnapshotAtOnce() {
+        val config = Config("https://x.supabase.co", "key", "snap", null, null, null, null)
+        // What arrived on screen would otherwise wait for the next signal or watch.
+        assertTrue(readsOnLeavingTheScreen(config.copy(silentOnScreen = true)))
+        assertFalse(readsOnLeavingTheScreen(config))
     }
 
     private fun plugin() = SupabaseRealtimePushPlugin().also { it.context = RuntimeEnvironment.getApplication() }

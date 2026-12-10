@@ -2,6 +2,7 @@ package dev.devfrs.supabase_realtime_push
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 
 /**
@@ -34,6 +35,11 @@ internal object Focus {
 
             override fun onActivityStopped(activity: Activity) {
                 started = (started - 1).coerceAtLeast(0)
+                // `onScreen: silent` kept what arrived out of the shade: read now, not at the next signal or watch (5 min).
+                // The watch's own way in, which starts the service or reads without it. A rotation comes right back.
+                if (started == 0 && !activity.isChangingConfigurations && Store(application).config?.silentOnScreen == true) {
+                    application.sendBroadcast(Intent(application, WatchReceiver::class.java).setAction(RealtimePushService.ACTION_WATCH))
+                }
             }
 
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit

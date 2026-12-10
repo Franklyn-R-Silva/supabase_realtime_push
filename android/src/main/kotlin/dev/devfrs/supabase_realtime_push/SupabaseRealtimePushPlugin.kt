@@ -225,6 +225,9 @@ class SupabaseRealtimePushPlugin :
             keepAliveWhileCharging = call.argument<Boolean>("keepAliveWhileCharging") == true,
             deliveryReceipts = call.argument<Boolean>("deliveryReceipts") == true,
             privateChannel = call.argument<Boolean>("privateChannel") == true,
+            silentOnScreen = call.argument<String>("onScreen") == "silent",
+            // Dart refuses anything outside the range: past it the repost would miss the shade's 10 s.
+            replyTimeout = call.argument<Number>("replyTimeout")?.toLong()?.coerceIn(REPLY_TIMEOUTS_MS) ?: REPLY_TIMEOUT_MS,
         )
         // Without the key in the message: it would reach Dart's logs.
         if (isSecretKey(config.publishableKey)) return bad("publishableKey is a secret or service_role key, which bypasses RLS")

@@ -485,15 +485,32 @@ internal class ServiceTest {
                 "keepAliveWhileCharging" to true,
                 "deliveryReceipts" to true,
                 "privateChannel" to true,
+                "onScreen" to "silent",
+                "replyTimeout" to 7_000,
             ),
         )
 
+        assertEquals(true, store.config?.silentOnScreen)
+        assertEquals(7_000L, store.config?.replyTimeout)
         assertEquals(mapOf("tasks" to "new_task"), store.config?.channelSound)
         assertEquals(mapOf("tasks" to listOf(0L, 400L, 5_000_000_000L)), store.config?.channelVibration)
         assertEquals(0xFFFF6D00.toInt(), store.config?.color)
         assertEquals(true, store.config?.keepAliveWhileCharging)
         assertEquals(true, store.config?.deliveryReceipts)
         assertEquals(true, store.config?.privateChannel)
+    }
+
+    @Test
+    fun startClampsTheReplyTimeoutAndDefaultsTheNewOptions() {
+        val plugin = SupabaseRealtimePushPlugin().also { it.context = context }
+        val required = mapOf("supabaseUrl" to "https://x.supabase.co", "publishableKey" to "key", "snapshotFunction" to "snap")
+
+        plugin.call("start", required + ("replyTimeout" to 60_000))
+        assertEquals(7_000L, store.config?.replyTimeout)
+
+        plugin.call("start", required)
+        assertEquals(5_000L, store.config?.replyTimeout)
+        assertEquals(false, store.config?.silentOnScreen)
     }
 
     @Test
