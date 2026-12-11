@@ -9,7 +9,8 @@
      If the Dart API, the service or the SQL now talk differently, update
      doc/contract.md in this PR. -->
 
-Closes #
+<!-- If an issue covers this, link it: "Closes #123". A small fix doesn't
+     need an issue; the description above is enough. -->
 
 ## How I checked it
 
