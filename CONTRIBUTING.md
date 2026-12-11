@@ -2,6 +2,12 @@
 
 Thanks for helping. Issues and PRs are welcome; a short report beats none.
 
+A small fix you make yourself (a bug, a typo, a missing test) doesn't need an
+issue first: open the pull request directly and describe the problem in it. A
+new feature or a change to the public API starts with an issue, so we can agree
+on the approach before you spend the time. Questions go to
+[Discussions](https://github.com/Franklyn-R-Silva/supabase_realtime_push/discussions/categories/q-a).
+
 ## Layout
 
 | Path | What |
@@ -258,14 +264,6 @@ total, with the phone, its Android version and the date.
 [Conventional Commits](https://www.conventionalcommits.org/): `feat: …`,
 `fix: …`, `docs: …`. The PR title becomes the squash commit, so it is the one
 that matters.
-
-## How I use AI
-
-- I use Claude Code to draft code, tests and docs.
-- I read and review every diff myself and run the tests before merging. Each PR
-  says where I checked it by hand, or that I didn't.
-- Commits made with AI help keep their `Co-Authored-By: Claude` trailer, so it
-  stays visible in the history.
 
 ## Behaviour that must not regress
 
