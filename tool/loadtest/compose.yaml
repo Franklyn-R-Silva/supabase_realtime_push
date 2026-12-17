@@ -1,0 +1,28 @@
+# The self-hosted docker-compose's limits on the devices' path, raised so the load
+# test finds those of Realtime, PostgREST and Postgres themselves (README.md).
+# Copy it next to docker-compose.yml and add it to COMPOSE_FILE in .env:
+#
+#   COMPOSE_FILE=docker-compose.yml:compose.yaml
+services:
+  realtime:
+    environment:
+      TENANT_MAX_CONCURRENT_USERS: "20000"
+      # JOINS_PER_SECOND=100, Realtime's default, measures a restart under it.
+      TENANT_MAX_JOINS_PER_SECOND: ${JOINS_PER_SECOND:-20000}
+      TENANT_MAX_EVENTS_PER_SECOND: "100000"
+      TENANT_MAX_BYTES_PER_SECOND: "100000000"
+      # The web server's connection limit, 1000 in Realtime's config/runtime.exs.
+      MAX_CONNECTIONS: "20000"
+      # Replaces the compose file's "10000". Realtime raises only the soft limit,
+      # so the hard one comes from ulimits below.
+      RLIMIT_NOFILE: "65536"
+    # Each socket is a file: a device's WebSocket and read pass through the
+    # gateway, then reach Realtime or PostgREST.
+    ulimits:
+      nofile: 65536
+  api-gw:
+    ulimits:
+      nofile: 65536
+  rest:
+    ulimits:
+      nofile: 65536
