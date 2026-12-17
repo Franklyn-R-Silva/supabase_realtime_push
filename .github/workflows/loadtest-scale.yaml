@@ -36,7 +36,8 @@ jobs:
           persist-credentials: false
 
       # As the self-hosting guide's setup.sh does, without its prompts. Only the
-      # services on the devices' path, and auth for its tables.
+      # services on the devices' path, and auth for its tables; psql reaches
+      # Postgres on compose.yaml's port.
       - name: Start the self-hosted stack
         run: |
           git clone -q --filter=blob:none --no-checkout --depth 1 --branch "$SUPABASE_TAG" \
@@ -51,7 +52,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/tool/loadtest/compose.yaml" .
           # The gateway's circuit breakers, 10000 per service.
           sed -i 's/: 10000$/: 20000/' volumes/api/envoy/cds.yaml
-          docker compose up -d --wait db supavisor auth rest realtime api-gw
+          docker compose up -d --wait db auth rest realtime api-gw
 
       - name: Install k6
         run: |
@@ -68,7 +69,7 @@ jobs:
           ulimit -n 65536
           sb=$RUNNER_TEMP/supabase/docker
           env_of() { grep "^$1=" "$sb/.env" | cut -d= -f2-; }
-          DB_URL="postgresql://postgres.$(env_of POOLER_TENANT_ID):$(env_of POSTGRES_PASSWORD)@localhost:5432/postgres"
+          DB_URL="postgresql://postgres:$(env_of POSTGRES_PASSWORD)@localhost:54322/postgres"
           KEY=$(env_of ANON_KEY)
           export DB_URL KEY API_URL=http://localhost:8000
           psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f supabase/realtime_push.sql

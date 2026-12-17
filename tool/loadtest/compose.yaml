@@ -26,3 +26,7 @@ services:
   rest:
     ulimits:
       nofile: 65536
+  # For run.sh's psql, past the pooler: the devices never use it.
+  db:
+    ports:
+      - 127.0.0.1:54322:5432
