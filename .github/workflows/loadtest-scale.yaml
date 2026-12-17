@@ -1,0 +1,124 @@
+name: loadtest-scale
+
+# The self-hosted steps of the load test, for doc/scale.md (#175): the
+# self-hosted docker-compose with tool/loadtest/compose.yaml's limits, 1,000 to
+# 10,000 devices, every scenario, with an inbox of 1 and of 50. One job per
+# step, on a free runner (4 CPUs, 16 GB) with k6 on the same host. Each job runs
+# about an hour, so this runs only from Actions > loadtest-scale > Run workflow,
+# before a release that changes the socket, the signal or the SQL.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  step:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        devices: [1000, 2500, 5000, 10000]
+        inbox: [1, 50]
+    env:
+      DEVICES: ${{ matrix.devices }}
+      INBOX: ${{ matrix.inbox }}
+      # The tag self-hosted/v0.8.6: Realtime v2.177.1, PostgREST v14.18, Postgres 17.6.
+      SUPABASE_TAG: self-hosted/v0.8.6
+      SUPABASE_SHA: d65dacdb74d173f73839c98c09d74ddcc88a6502
+      COMPOSE_FILE: docker-compose.yml:compose.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # As the self-hosting guide's setup.sh does, without its prompts. Only the
+      # services on the devices' path, and auth for its tables; psql reaches
+      # Postgres on compose.yaml's port.
+      - name: Start the self-hosted stack
+        run: |
+          git clone -q --filter=blob:none --no-checkout --depth 1 --branch "$SUPABASE_TAG" \
+            https://github.com/supabase/supabase "$RUNNER_TEMP/supabase"
+          cd "$RUNNER_TEMP/supabase"
+          test "$(git rev-parse HEAD)" = "$SUPABASE_SHA"
+          git sparse-checkout set docker
+          git checkout -q
+          cd docker
+          cp .env.example .env
+          sh utils/generate-keys.sh --update-env >/dev/null
+          cp "$GITHUB_WORKSPACE/tool/loadtest/compose.yaml" .
+          # The gateway's circuit breakers, 10000 per service.
+          sed -i 's/: 10000$/: 20000/' volumes/api/envoy/cds.yaml
+          docker compose up -d --wait db auth rest realtime api-gw
+
+      - name: Install k6
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/k6.tar.gz" https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz
+          echo "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87  $RUNNER_TEMP/k6.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/k6.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 k6-v2.4.0-linux-amd64/k6
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      # a to d, then b again under Realtime's default 100 joins a second (inbox 1
+      # only: a restart does not read). What README "What to write down" asks
+      # for goes to host.txt, stats.csv, pg.csv and vmstat.txt.
+      - name: Run the scenarios
+        run: |
+          ulimit -n 65536
+          sb=$RUNNER_TEMP/supabase/docker
+          env_of() { grep "^$1=" "$sb/.env" | cut -d= -f2-; }
+          DB_URL="postgresql://postgres:$(env_of POSTGRES_PASSWORD)@localhost:54322/postgres"
+          KEY=$(env_of ANON_KEY)
+          export DB_URL KEY API_URL=http://localhost:8000
+          psql "$DB_URL" -X -q -v ON_ERROR_STOP=1 -f supabase/realtime_push.sql
+
+          out=tool/loadtest/out
+          mkdir -p "$out"
+          {
+            date -u
+            git rev-parse HEAD
+            k6 version
+            lscpu
+            free -h
+            docker version --format 'docker {{.Server.Version}}'
+            (cd "$sb" && docker compose images)
+            psql "$DB_URL" -X -At -c 'select version()'
+          } >"$out/host.txt" 2>&1
+          vmstat -t 5 >"$out/vmstat.txt" &
+          samplers=($!)
+          while sleep 5; do
+            docker stats --no-stream --format "$(date +%s),{{.Name}},{{.CPUPerc}},{{.MemUsage}}"
+          done >"$out/stats.csv" &
+          samplers+=($!)
+          psql "$DB_URL" -X -At <<<"select now(), count(*) filter (where state = 'active'), count(*) from pg_stat_activity \watch 1" >"$out/pg.csv" &
+          samplers+=($!)
+
+          failed=
+          for scenario in a b c d; do
+            tool/loadtest/run.sh $scenario || failed+=" $scenario"
+          done
+          if [ "$INBOX" = 1 ]; then
+            (cd "$sb" && JOINS_PER_SECOND=100 docker compose up -d --wait realtime)
+            tool/loadtest/run.sh b || failed+=" b100"
+            for last in "$out"/b-*; do :; done
+            mv "$last" "$out/b100-${last##*/b-}"
+          fi
+          kill "${samplers[@]}" 2>/dev/null || true
+
+          for report in "$out"/*/report.txt; do
+            printf '### %s\n```\n%s\n```\n' "${report%/report.txt}" "$(cat "$report")"
+          done >>"$GITHUB_STEP_SUMMARY"
+          test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }
+
+      # devices.csv holds the pairs, so it stays out.
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scale-${{ matrix.devices }}-inbox${{ matrix.inbox }}
+          retention-days: 90
+          path: |
+            tool/loadtest/out/*.txt
+            tool/loadtest/out/*.csv
+            tool/loadtest/out/*/events.csv
+            tool/loadtest/out/*/report.txt
+            tool/loadtest/out/*/k6.txt

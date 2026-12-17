@@ -5,9 +5,11 @@ measure what [#175](https://github.com/Franklyn-R-Silva/supabase_realtime_push/i
 asks: how many phones a plan or a self-hosted stack holds, and what Realtime,
 PostgREST and Postgres do when they all connect, rejoin or read their
 snapshot at once. It runs by hand, before a release that changes the socket,
-the signal or the SQL; CI only runs a 50-device smoke check
-([`loadtest.yaml`](../../.github/workflows/loadtest.yaml), from Actions >
-loadtest > Run workflow). The results go to `doc/scale.md`.
+the signal or the SQL, from Actions > Run workflow:
+[`loadtest.yaml`](../../.github/workflows/loadtest.yaml) is a 50-device smoke
+check, [`loadtest-scale.yaml`](../../.github/workflows/loadtest-scale.yaml) the
+self-hosted steps ([On a runner](#on-a-runner)). The results are in
+[`doc/scale.md`](../../doc/scale.md).
 
 ## How it works
 
@@ -18,6 +20,7 @@ loadtest > Run workflow). The results go to `doc/scale.md`.
 | `phoenix.js` | `Phoenix.kt`'s frames (join, heartbeat) and delays, and the timeouts and limits of `PhoenixSocket` and `RealtimePushService`. `PhoenixTest` and `phoenix_test.js` check both against `phoenix_cases.json`. Which frames count (`receive`) and `device.js`'s reconnect, watch and retry logic are copied by hand: change them with the Kotlin |
 | `run.sh` | Seeds, runs k6, drives one scenario (a restart, the sends) and prints its numbers |
 | `report.sql` | The numbers of one phase, from the events CSV |
+| `compose.yaml` | The self-hosted stack's limits, raised |
 
 Why k6 and not the service's own Kotlin: `Phoenix` builds the frames without
 Android, but `PhoenixSocket`, which joins, beats and filters the frames, runs on
@@ -90,29 +93,20 @@ cd supabase/docker
 cp .env.example .env   # then set its secrets as the guide says
 ```
 
-In `docker-compose.yml`, the `realtime` service's `environment`:
-
-```yaml
-      TENANT_MAX_CONCURRENT_USERS: "20000"
-      TENANT_MAX_JOINS_PER_SECOND: "20000"
-      TENANT_MAX_EVENTS_PER_SECOND: "100000"
-      TENANT_MAX_BYTES_PER_SECOND: "100000000"
-      # The web server's connection limit, 1000 in Realtime's config/runtime.exs.
-      MAX_CONNECTIONS: "20000"
-      # Replaces the compose file's "10000": each socket is a file.
-      RLIMIT_NOFILE: "65536"
-```
-
-`SEED_SELF_HOST: "true"` there recreates the tenant from these on every boot.
-In `volumes/api/envoy/cds.yaml`, raise `max_connections`, `max_pending_requests`
-and `max_requests` of the `realtime` and `rest` clusters from 10000 to 20000,
-or the gateway stops the 10,000 step. Leave PostgREST's and Postgres's own
-settings (`PGRST_DB_POOL`, `max_connections`) as they come: they are part of
-what is measured. Then:
+Copy [`compose.yaml`](compose.yaml) there and add it to `COMPOSE_FILE` in
+`.env` (`COMPOSE_FILE=docker-compose.yml:compose.yaml`). It raises Realtime's
+tenant limits (`TENANT_MAX_*`), its web server's `MAX_CONNECTIONS` and the
+open files of Realtime, the gateway and PostgREST, and gives `psql` Postgres
+on `localhost:54322`. `SEED_SELF_HOST: "true"` in `docker-compose.yml`
+recreates the tenant from these on every boot. Then raise the gateway's
+circuit breakers, 10000 per service, or it stops the 10,000 step. Leave
+PostgREST's and Postgres's own settings (`PGRST_DB_POOL`, `max_connections`)
+as they come: they are part of what is measured.
 
 ```sh
+sed -i 's/: 10000$/: 20000/' volumes/api/envoy/cds.yaml
 docker compose up -d
-export DB_URL="postgresql://postgres.your-tenant-id:$POSTGRES_PASSWORD@localhost:5432/postgres"
+export DB_URL="postgresql://postgres:$POSTGRES_PASSWORD@localhost:54322/postgres"
 export API_URL=http://localhost:8000 KEY="$ANON_KEY"   # from .env
 psql "$DB_URL" -f <this repository>/supabase/realtime_push.sql
 ```
@@ -135,11 +129,11 @@ done
 | | Scenario | `run.sh` does | `report.txt` gives |
 |---|---|---|---|
 | a | Connect storm | starts every device within `RAMP_S` seconds, runs 2 minutes | `ms_99pct_joined`, `ms_all_joined` after the start; refusals by reason |
-| b | Realtime restart | waits until all have joined, `docker restart realtime-dev.supabase-realtime`, waits until all have joined again | the same after the restart command: the measured time behind README's "a fleet of a few thousand catches up within a minute" |
+| b | Realtime restart | waits until all have joined, `docker restart realtime-dev.supabase-realtime`, waits until all have joined again | the same after the restart command. Run it once more with Realtime's default of 100 joins a second, `JOINS_PER_SECOND=100 docker compose up -d realtime` first: the time README "Self-hosted Supabase" gives |
 | c | Fleet-wide send | waits until all have joined, then `realtime_push_send_many` to every load test user; 60 s later one `realtime_push_send` per user in one transaction | per send, in ms after the call: the last signal received, the last device to finish its read after its signal, snapshot p50/p95/p99 by status (`500 57014`, `0 1050`, 5xx), drops (whether Realtime closed sockets) |
 | d | Steady state | 35 minutes connected, the watch reading every 5 minutes at a random offset | from minute 5: reads per second and p95 |
 
-d takes 35 minutes, so the 32 runs take about 6 hours. While c and d run,
+d takes 35 minutes, so the 32 runs take about 6 hours on one machine. While c and d run,
 sample the containers and Postgres into the run's folder, in two more
 terminals:
 
@@ -147,6 +141,18 @@ terminals:
 while sleep 5; do docker stats --no-stream --format "$(date +%s),{{.Name}},{{.CPUPerc}},{{.MemUsage}}"; done > stats.csv
 psql "$DB_URL" -At <<<"select now(), count(*) filter (where state = 'active'), count(*) from pg_stat_activity \watch 1" > pg.csv
 ```
+
+## On a runner
+
+[`loadtest-scale.yaml`](../../.github/workflows/loadtest-scale.yaml) does all
+of the above on GitHub's free runners (4 CPUs, 16 GB), from Actions >
+loadtest-scale > Run workflow: one job per step and inbox, in parallel, each
+with its own stack from the `self-hosted/v*` tag it names, and b once more
+under 100 joins a second. It takes about an hour. Each job's artifact holds
+its runs (without `devices.csv`) and `host.txt`, `stats.csv`, `pg.csv` and
+`vmstat.txt`, which cover [What to write down](#what-to-write-down). k6 runs
+on the same 4 CPUs as the stack, so check `vmstat.txt`'s idle column before
+reading a step's numbers as the stack's limit.
 
 ## Supabase Cloud Free
 
@@ -181,8 +187,7 @@ For each run, next to its `report.txt`:
 
 ## The results
 
-`doc/scale.md`, written after the runs: the setup, the date, one table per
-scenario and step, and a sizing rule a reader can apply. README "Limits" links
-to it, and README "Self-hosted Supabase" gets the measured time of b instead of
-"a fleet of a few thousand catches up within a minute". Attach each run's
-folder, without `devices.csv`, to #175.
+[`doc/scale.md`](../../doc/scale.md): the setup, the date, one table per
+scenario and step, and the sizing rule. When a run changes them, update it
+and README "Self-hosted Supabase", which quotes b under 100 joins a second,
+and add the run's link or folder (without `devices.csv`) to #175.
