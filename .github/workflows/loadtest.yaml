@@ -2,7 +2,7 @@ name: loadtest
 
 # A smoke run of tool/loadtest, not a load test: 50 simulated devices against a
 # local Supabase, scenarios a and c, to check that the harness still works. The
-# real runs are too heavy for a free runner and are done by hand
+# real runs are loadtest-scale.yaml's, about an hour on eight runners
 # (tool/loadtest/README.md, #175), so this runs only from Actions > loadtest >
 # Run workflow, before such a run.
 on:

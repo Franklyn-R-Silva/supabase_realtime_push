@@ -8,8 +8,6 @@ name: loadtest-scale
 # before a release that changes the socket, the signal or the SQL.
 on:
   workflow_dispatch:
-  push:
-    branches: [175-capacity-numbers]
 
 permissions:
   contents: read
