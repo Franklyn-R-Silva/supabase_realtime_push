@@ -14,14 +14,14 @@ const offsets = '1000000000 2000000\n1002000000 1000000\n';
 const commits = '1700000000000 timing\n1700000020000 timing\n1700000040000 timing\n';
 const log = `--------- beginning of main
   1700000001.301  4321  4400 D SupabaseRealtimePush: bytes changed=312
-  1700000001.501  4321  4400 D SupabaseRealtimePush: bytes snapshot entries=1 connection=new request=420+120 response=380+250 uid rx=+5200 tx=+1900 total rx=100000 tx=50000
   1700000001.521  4321  4400 D SupabaseRealtimePush: shade: 1 posted, 0 removed
   1700000001.522  4321  4400 D SupabaseRealtimePush: timing signal→response=200ms response→posted=21ms
+  1700000002.322  4321  4400 D SupabaseRealtimePush: bytes snapshot entries=1 connection=new request=420+120 response=380+250 uid rx=+5200 tx=+1900 total rx=100000 tx=50000
   1700000001.600  4321  4400 D OtherTag: shade: 9 posted, 0 removed
   1700000021.801  4321  4400 D SupabaseRealtimePush: shade: 1 posted, 0 removed
   1700000401.301  4321  4400 D SupabaseRealtimePush: bytes changed=312
-  1700000401.501  4321  4400 D SupabaseRealtimePush: bytes snapshot entries=2 connection=reused request=420+120 response=380+300 uid rx=+3000 tx=+1000 total rx=110000 tx=52000
   1700000401.521  4321  4400 D SupabaseRealtimePush: shade: 0 posted, 0 removed
+  1700000402.322  4321  4400 D SupabaseRealtimePush: bytes snapshot entries=2 connection=reused request=420+120 response=380+300 uid rx=+3000 tx=+1000 total rx=110000 tx=52000
 `;
 
 Deno.test('the clock offset is the mean of the measures, its error the worst round trip plus half the drift', () => {

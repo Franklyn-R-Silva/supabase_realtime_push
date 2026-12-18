@@ -471,21 +471,16 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
  * reports the phone's settings if they changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
  * `rejected` and the shade empty. `null` when the pair changed meanwhile. Blocking: off the main thread.
  * [signalAt], the elapsedRealtime of the signal this read answers (0 for a join or the watch), adds a timing line.
- * In a debuggable app, a `bytes snapshot` line too: what the read moved, and the app's traffic so far (doc/measurements.md).
+ * In a debuggable app, a `bytes snapshot` line last: what the read moved, and the app's traffic over that second and so far.
  */
 internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store, signalAt: Long = 0): SnapshotResult? {
     val bytes = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) ReadBytes() else null
     val uid = Process.myUid()
+    val sampledAt = SystemClock.elapsedRealtime()
     val rx = if (bytes == null) 0L else TrafficStats.getUidRxBytes(uid)
     val tx = if (bytes == null) 0L else TrafficStats.getUidTxBytes(uid)
     val result = fetchSnapshot(http, config, credentials, bytes)
     val answeredAt = SystemClock.elapsedRealtime()
-    if (bytes != null) {
-        val rxNow = TrafficStats.getUidRxBytes(uid)
-        val txNow = TrafficStats.getUidTxBytes(uid)
-        val entries = (result as? SnapshotResult.Ok)?.snapshot?.notifications?.size ?: "-"
-        Log.d(TAG, "bytes snapshot entries=$entries $bytes uid rx=+${rxNow - rx} tx=+${txNow - tx} total rx=$rxNow tx=$txNow")
-    }
     // Signed out, maybe in as someone else, while this was in flight: the answer is about a pair that is gone.
     if (store.credentials() != credentials) return null
     when (result) {
@@ -524,6 +519,14 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             Log.w(TAG, reason)
             store.saveError(reason)
         }
+    }
+    if (bytes != null) {
+        // TrafficStats caches a uid's counts (950 ms on Android 17): count again a second after, the legs already logged.
+        SystemClock.sleep(maxOf(0L, sampledAt + 1_000 - SystemClock.elapsedRealtime()))
+        val rxNow = TrafficStats.getUidRxBytes(uid)
+        val txNow = TrafficStats.getUidTxBytes(uid)
+        val entries = (result as? SnapshotResult.Ok)?.snapshot?.notifications?.size ?: "-"
+        Log.d(TAG, "bytes snapshot entries=$entries $bytes uid rx=+${rxNow - rx} tx=+${txNow - tx} total rx=$rxNow tx=$txNow")
     }
     return result
 }

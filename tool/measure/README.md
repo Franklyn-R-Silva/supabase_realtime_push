@@ -31,9 +31,9 @@ The lines it reads never carry a key, a title or a text. They look like this
 
 ```text
 D SupabaseRealtimePush: bytes changed=312
-D SupabaseRealtimePush: bytes snapshot entries=1 connection=reused request=402+102 response=541+237 uid rx=+1210 tx=+760 total rx=1830211 tx=412977
 D SupabaseRealtimePush: shade: 1 posted, 0 removed
 D SupabaseRealtimePush: timing signal→response=184ms response→posted=12ms
+D SupabaseRealtimePush: bytes snapshot entries=1 connection=reused request=402+102 response=541+237 uid rx=+1210 tx=+760 total rx=1830211 tx=412977
 ```
 
 - `bytes changed`: the signal's frame as decoded, in every build. On the wire
@@ -41,7 +41,10 @@ D SupabaseRealtimePush: timing signal→response=184ms response→posted=12ms
 - `bytes snapshot`, in a debuggable build only: how many entries the
   snapshot held, whether the read opened a new connection, the request's and
   the response's headers and body, and what `TrafficStats` counted for the
-  app's uid during the read (`uid`) and since boot (`total`). Headers are
+  app's uid from just before the read to a second later (`uid`) and since boot
+  (`total`). Recent Android caches those counts (950 ms on Android 17), so the
+  service counts again a second after, once the legs are logged; a second
+  read within that second would make the next delta too high. Headers are
   counted as HTTP/1.1 writes them; HTTP/2 compresses them, so the `uid` delta,
   with TCP, TLS and the handshake of a new connection, is what the read cost.
   The body is counted as it came, gzip and all. `-1`: the phone does not count

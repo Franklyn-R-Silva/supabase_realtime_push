@@ -56,26 +56,21 @@ export function commitTimes(text) {
     });
 }
 
-/** Each snapshot the shade applied, with the `bytes snapshot` line before it and the `timing` line after it. */
+/** Each snapshot the shade applied, with the `timing` line after it: when the response came, or the `shade:` line's time without one. */
 export function reads(lines) {
   const out = [];
-  let bytes = null;
   for (const { t, msg } of lines) {
     let m;
-    if ((m = SNAPSHOT.exec(msg))) {
-      bytes = { t };
-    } else if ((m = SHADE.exec(msg))) {
-      out.push({ t, posted: Number(m[1]), respondedAt: bytes?.t ?? null, timing: null });
-      bytes = null;
+    if ((m = SHADE.exec(msg))) {
+      out.push({ t, posted: Number(m[1]), respondedAt: t, timing: null });
     } else if ((m = TIMING.exec(msg))) {
       const last = out.at(-1);
       if (last && !last.timing) {
         last.timing = { response: Number(m[1]), posted: Number(m[2]) };
-        last.respondedAt ??= t - last.timing.posted;
+        last.respondedAt = t - last.timing.posted;
       }
     }
   }
-  for (const read of out) read.respondedAt ??= read.t;
   return out;
 }
 
