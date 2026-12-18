@@ -5,8 +5,8 @@ shade, where that time goes, and how many bytes it moves:
 [#176](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues/176).
 Run it on a real phone, and on the emulator if you want, before a release that
 changes the socket, the snapshot or the shade. Label the two apart: emulator
-numbers are not a phone's. The results go in
-[`doc/measurements.md`](../../doc/measurements.md) and in README "Battery".
+numbers are not a phone's. The results go in `doc/measurements.md`, created
+with the first run, and in README "Battery".
 
 ## What it measures
 
@@ -143,7 +143,7 @@ The parser's tests run in CI (`sql.yaml`): `deno test tool/measure/`.
 
 ## Publishing the numbers
 
-Put each run's report in [`doc/measurements.md`](../../doc/measurements.md),
+Put each run's report in `doc/measurements.md` (create it with the first report),
 with the phone, its Android version and the date from `meta.txt`. Update README
 "Battery"'s delivery times to the p50 and p95 of `total`, and attach the
 `out/` folders (`device.log` and `commits.txt` hold no key, title or text) to

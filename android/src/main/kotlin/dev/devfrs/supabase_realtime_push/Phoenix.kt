@@ -262,7 +262,7 @@ internal class PhoenixSocket(
             }
             // Any event name counts, so the server can rename the signal without silencing old clients.
             "broadcast" -> if (ours) {
-                // The frame's size as decoded, for doc/measurements.md: one line per signal, like the timing line.
+                // The frame's size as decoded, for tool/measure: one line per signal, like the timing line.
                 Log.d(TAG, "bytes changed=${text.utf8Size()}")
                 listener.onChanged()
             }

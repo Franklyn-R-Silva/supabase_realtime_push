@@ -206,7 +206,7 @@ internal fun failureReason(response: Response): String {
 }
 
 /**
- * What one snapshot read moved, for the debug `bytes snapshot` line (doc/measurements.md). Headers are counted as
+ * What one snapshot read moved, for the debug `bytes snapshot` line (tool/measure). Headers are counted as
  * HTTP/1.1 writes them, so HTTP/2 (HPACK) sends fewer; the response body as it came, before gzip is undone.
  */
 internal class ReadBytes : EventListener() {

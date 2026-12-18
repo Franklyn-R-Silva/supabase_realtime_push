@@ -176,12 +176,13 @@ the example app, against a real project, before tagging:
 
 ## Measuring delivery time
 
-README "Battery"'s delivery times and [`doc/measurements.md`](doc/measurements.md)
-come from [`tool/measure`](tool/measure/README.md): it sends from `psql`, reads
-the service's `timing` and `bytes` lines from `adb logcat`, and gives p50, p95
-and max of each leg of a delivery, and the bytes of each snapshot read. Run it
-again, on a real phone, when a change touches the socket, the snapshot or the
-shade.
+README "Battery"'s delivery times are estimates until
+[`tool/measure`](tool/measure/README.md) replaces them
+([#176](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues/176)):
+it sends from `psql`, reads the service's `timing` and `bytes` lines from
+`adb logcat`, and gives p50, p95 and max of each leg of a delivery, and the
+bytes of each snapshot read. Run it again, on a real phone, when a change
+touches the socket, the snapshot or the shade.
 
 ## Releasing
 
