@@ -1,0 +1,4 @@
+# run.sh writes each run here.
+/out/
+# DB_URL and USER_ID: the database password.
+/.env

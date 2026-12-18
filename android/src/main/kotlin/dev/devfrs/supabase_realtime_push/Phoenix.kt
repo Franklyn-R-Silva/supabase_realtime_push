@@ -7,6 +7,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.utf8Size
 import org.json.JSONObject
 import java.net.URLEncoder
 import kotlin.random.Random
@@ -260,7 +261,11 @@ internal class PhoenixSocket(
                 }
             }
             // Any event name counts, so the server can rename the signal without silencing old clients.
-            "broadcast" -> if (ours) listener.onChanged()
+            "broadcast" -> if (ours) {
+                // The frame's size as decoded, for tool/measure: one line per signal, like the timing line.
+                Log.d(TAG, "bytes changed=${text.utf8Size()}")
+                listener.onChanged()
+            }
             "phx_error", "phx_close" -> if (ours) fail("channel ended (${frame.event})")
         }
     }

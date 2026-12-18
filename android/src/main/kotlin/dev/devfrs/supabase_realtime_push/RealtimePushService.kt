@@ -7,15 +7,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.TrafficStats
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.VisibleForTesting
@@ -468,9 +471,15 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
  * reports the phone's settings if they changed. [SnapshotResult.Rejected] when the server does not know the pair: the status is then
  * `rejected` and the shade empty. `null` when the pair changed meanwhile. Blocking: off the main thread.
  * [signalAt], the elapsedRealtime of the signal this read answers (0 for a join or the watch), adds a timing line.
+ * In a debuggable app, a `bytes snapshot` line last: what the read moved, and the app's traffic over that second and so far.
  */
 internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, credentials: Credentials, shade: Shade, store: Store, signalAt: Long = 0): SnapshotResult? {
-    val result = fetchSnapshot(http, config, credentials)
+    val bytes = if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) ReadBytes() else null
+    val uid = Process.myUid()
+    val sampledAt = SystemClock.elapsedRealtime()
+    val rx = if (bytes == null) 0L else TrafficStats.getUidRxBytes(uid)
+    val tx = if (bytes == null) 0L else TrafficStats.getUidTxBytes(uid)
+    val result = fetchSnapshot(http, config, credentials, bytes)
     val answeredAt = SystemClock.elapsedRealtime()
     // Signed out, maybe in as someone else, while this was in flight: the answer is about a pair that is gone.
     if (store.credentials() != credentials) return null
@@ -480,7 +489,7 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             LargeIcons.prefetch(http, result.snapshot.notifications, iconSize, shade.shownImages(), shade.shownIcons())
             // A sign-out and another user's start during the download: the shade and Dart get nothing of this pair's.
             val (delivered, silenced) = shade.apply(result.snapshot, config, credentials)
-            // Legs 2 and 3 of a delivery's time (CONTRIBUTING "Measuring delivery time"), pictures' download included.
+            // Legs 2 and 3 of a delivery's time (tool/measure/README.md), pictures' download included.
             if (signalAt != 0L) {
                 Log.d(TAG, "timing signal→response=${answeredAt - signalAt}ms response→posted=${SystemClock.elapsedRealtime() - answeredAt}ms")
             }
@@ -510,6 +519,14 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             Log.w(TAG, reason)
             store.saveError(reason)
         }
+    }
+    if (bytes != null) {
+        // TrafficStats caches a uid's counts (950 ms on Android 17): count again a second after, the legs already logged.
+        SystemClock.sleep(maxOf(0L, sampledAt + 1_000 - SystemClock.elapsedRealtime()))
+        val rxNow = TrafficStats.getUidRxBytes(uid)
+        val txNow = TrafficStats.getUidTxBytes(uid)
+        val entries = (result as? SnapshotResult.Ok)?.snapshot?.notifications?.size ?: "-"
+        Log.d(TAG, "bytes snapshot entries=$entries $bytes uid rx=+${rxNow - rx} tx=+${txNow - tx} total rx=$rxNow tx=$txNow")
     }
     return result
 }

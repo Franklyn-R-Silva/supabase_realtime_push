@@ -1,6 +1,8 @@
 package dev.devfrs.supabase_realtime_push
 
 import android.util.Log
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -9,6 +11,8 @@ import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
 
 /** One entry of the snapshot (contract §3). [data] stays a JSON string: Dart decodes it. */
 internal data class SnapshotNotification(
@@ -201,8 +205,44 @@ internal fun failureReason(response: Response): String {
     return if (code == null) "HTTP ${response.code}" else "HTTP ${response.code} ($code)"
 }
 
-/** Blocking: call it off the main thread. Never put the response body in a log. */
-internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Credentials): SnapshotResult {
+/**
+ * What one snapshot read moved, for the debug `bytes snapshot` line (tool/measure). Headers are counted as
+ * HTTP/1.1 writes them, so HTTP/2 (HPACK) sends fewer; the response body as it came, before gzip is undone.
+ */
+internal class ReadBytes : EventListener() {
+    /** A connection was opened for this read: DNS, TCP and the TLS handshake are in its traffic. */
+    var newConnection = false
+    var requestHeaders = 0L
+    var requestBody = 0L
+    var responseHeaders = 0L
+    var responseBody = 0L
+
+    override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) {
+        newConnection = true
+    }
+
+    override fun requestHeadersEnd(call: Call, request: Request) {
+        requestHeaders = request.headers.byteCount()
+    }
+
+    override fun requestBodyEnd(call: Call, byteCount: Long) {
+        requestBody = byteCount
+    }
+
+    override fun responseHeadersEnd(call: Call, response: Response) {
+        responseHeaders = response.headers.byteCount()
+    }
+
+    override fun responseBodyEnd(call: Call, byteCount: Long) {
+        responseBody = byteCount
+    }
+
+    override fun toString() =
+        "connection=${if (newConnection) "new" else "reused"} request=$requestHeaders+$requestBody response=$responseHeaders+$responseBody"
+}
+
+/** Blocking: call it off the main thread. Never put the response body in a log. [bytes] counts what the read moved. */
+internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Credentials, bytes: ReadBytes? = null): SnapshotResult {
     val body = JSONObject().put("p_topic", credentials.topic).put("p_secret", credentials.secret)
     // A URL or key OkHttp refuses, saved by 0.1.0 before start checked them (port 70000, a BOM before the key):
     // rejected, so the app starts again with the right ones. A retry would fail the same way.
@@ -213,7 +253,9 @@ internal fun fetchSnapshot(client: OkHttpClient, config: Config, credentials: Cr
         return SnapshotResult.Rejected
     }
     return try {
-        client.newCall(request).execute().use { response ->
+        // A client of its own shares the connection pool, so a reused connection stays reused.
+        val http = if (bytes == null) client else client.newBuilder().eventListener(bytes).build()
+        http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return SnapshotResult.Failed(failureReason(response), Phoenix.snapshotRetryable(response.code))
             val source = response.body?.source()
             // request() is true only when more than the limit is there; otherwise the whole body is buffered.
