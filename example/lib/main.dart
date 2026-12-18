@@ -7,6 +7,12 @@ import 'package:supabase_realtime_push/supabase_realtime_push.dart';
 // Run with: flutter run --dart-define-from-file=.env (see .env.example).
 const _supabaseUrl = String.fromEnvironment('SUPABASE_URL');
 const _publishableKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+// tool/measure: --dart-define=FOREGROUND_SERVICE=false for the mode without
+// the "connected" notification.
+const _foregroundService = bool.fromEnvironment(
+  'FOREGROUND_SERVICE',
+  defaultValue: true,
+);
 const _configured = _supabaseUrl != '' && _publishableKey != '';
 
 Future<void> main() async {
@@ -143,6 +149,7 @@ class _PushDemoState extends State<PushDemo> {
     await SupabaseRealtimePush.start(
       supabaseUrl: Uri.parse(_supabaseUrl),
       publishableKey: _publishableKey,
+      foregroundService: _foregroundService,
     );
   }
 

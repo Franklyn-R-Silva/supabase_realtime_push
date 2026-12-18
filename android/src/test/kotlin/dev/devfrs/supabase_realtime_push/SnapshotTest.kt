@@ -8,9 +8,13 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Date
+import java.util.zip.GZIPOutputStream
+import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -458,5 +462,46 @@ internal class SnapshotTest {
 
         assertTrue(offset in 3_598_000L..3_600_000L, "$offset")
         assertEquals(0L, (fetch("""{"notifications":[]}""") as SnapshotResult.Ok).snapshot.clockOffset)
+    }
+
+    @Test
+    fun readBytesCountsTheBodyStillGzippedAndTellsANewConnectionFromAReusedOne() {
+        val json = """{"badge":0,"notifications":[]}""" + " ".repeat(2000)
+        val gzipped = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(json.toByteArray()) } }.toByteArray()
+        ServerSocket(0).use { server ->
+            // Two requests on one kept-alive connection, each answered with the gzipped body.
+            thread(isDaemon = true) {
+                server.accept().use { socket ->
+                    val input = socket.getInputStream().bufferedReader()
+                    repeat(2) {
+                        var length = 0
+                        while (true) {
+                            val line = input.readLine()
+                            if (line.isEmpty()) break
+                            if (line.startsWith("Content-Length:", ignoreCase = true)) length = line.substringAfter(':').trim().toInt()
+                        }
+                        repeat(length) { input.read() }
+                        socket.getOutputStream().apply {
+                            write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: ${gzipped.size}\r\n\r\n".toByteArray())
+                            write(gzipped)
+                            flush()
+                        }
+                    }
+                }
+            }
+            val client = OkHttpClient()
+            val config = Config("http://127.0.0.1:${server.localPort}", "key", "snap", "Messages", "Connected", "Waiting", null)
+            val first = ReadBytes()
+            val second = ReadBytes()
+
+            assertEquals(SnapshotResult.Ok(Snapshot(0, emptyList())), fetchSnapshot(client, config, Credentials("topic", "secret"), first))
+            assertEquals(SnapshotResult.Ok(Snapshot(0, emptyList())), fetchSnapshot(client, config, Credentials("topic", "secret"), second))
+            assertTrue(first.newConnection)
+            assertFalse(second.newConnection)
+            assertEquals(gzipped.size.toLong(), first.responseBody)
+            assertEquals("""{"p_topic":"topic","p_secret":"secret"}""".length.toLong(), first.requestBody)
+            assertTrue(first.requestHeaders > 0 && first.responseHeaders > 0)
+            assertTrue(second.toString().startsWith("connection=reused request="), second.toString())
+        }
     }
 }
