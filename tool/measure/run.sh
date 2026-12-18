@@ -7,6 +7,14 @@
 # Writes tool/measure/out/<label>-<time>/: commits.txt, offsets.txt, device.log, meta.txt and report.txt.
 set -euo pipefail
 
+here=$(cd "$(dirname "$0")" && pwd)
+# DB_URL and USER_ID can live in tool/measure/.env (git-ignored), out of the shell's history.
+if [[ -f $here/.env ]]; then
+  set -a
+  # shellcheck source=/dev/null
+  . "$here/.env"
+  set +a
+fi
 : "${DB_URL:?set DB_URL, the database psql connects to}"
 : "${USER_ID:?set USER_ID, the id of the user signed in on the phone}"
 label=${1:?usage: run.sh <label>, such as pixel7-closed-exempt}
@@ -21,7 +29,6 @@ done
 # One phone: with more, set ANDROID_SERIAL.
 adb get-state > /dev/null
 
-here=$(cd "$(dirname "$0")" && pwd)
 out="$here/out/$label-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 

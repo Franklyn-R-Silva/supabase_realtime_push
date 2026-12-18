@@ -56,7 +56,9 @@ D SupabaseRealtimePush: timing signal→response=184ms response→posted=12ms
   and a user, as in [the example's README](../../example/README.md).
 - `DB_URL`, a connection string psql can use (Supabase: Connect > Session
   pooler), and `USER_ID`, that user's id:
-  `select id from auth.users where email = '…'`.
+  `select id from auth.users where email = '…'`. Pass them to `run.sh`, or
+  put `DB_URL=…` and `USER_ID=…` lines in `tool/measure/.env` (git-ignored),
+  which it reads.
 - The example app as a debug build, signed in as that user, notifications
   turned on:
 
