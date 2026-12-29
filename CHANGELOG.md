@@ -1,6 +1,17 @@
 # Changelog
 
-## 0.6.0 - Unreleased
+## 0.6.0 - 2026-12-29
+
+### Breaking changes
+
+- iOS: `isSupported` is now `true` there, so an app that checks
+  it registers and starts on iPhones too. Without the setup in README "iOS",
+  `realtime_push_register` fails (an older script) or `start` throws
+  `start_failed`. To keep iOS out, also check
+  `defaultTargetPlatform != TargetPlatform.iOS`. After a `start` there, `stop`
+  turns off remote pushes for the whole app, another provider's too.
+
+### New features
 
 - iOS, through Apple's push service (APNs): `device()` and `start` register an
   iPhone, and the `realtime_push_send` that reaches Android and the web reaches
@@ -12,14 +23,9 @@
   notification read elsewhere is best effort. Needs a paid Apple Developer
   account and the setup in README "iOS". Not yet checked on an iPhone. Run the
   script again to get it.
-- **Breaking on iOS:** `isSupported` is now `true` there, so an app that checks
-  it registers and starts on iPhones too. Without the setup in README "iOS",
-  `realtime_push_register` fails (an older script) or `start` throws
-  `start_failed`. To keep iOS out, also check
-  `defaultTargetPlatform != TargetPlatform.iOS`. After a `start` there, `stop`
-  turns off remote pushes for the whole app, another provider's too.
-- `realtime_push_check` no longer reports a `publicTitle` with `lockScreen`
-  `"hidden"`, which iOS shows.
+
+### Fixes
+
 - Android: after a connection to Supabase died without closing (a mobile
   network that forgot it while the phone slept, a Wi-Fi without internet), every
   snapshot read could reuse it and time out for minutes, with nothing shown
@@ -38,6 +44,8 @@
 - Android: a snapshot on its way to Dart when `stop` runs is dropped, and a
   reply or button answered after a sign-out no longer dismisses the next user's
   notification with the same id.
+- `realtime_push_check` no longer reports a `publicTitle` with `lockScreen`
+  `"hidden"`, which iOS shows.
 
 ## 0.5.0 - 2026-12-10
 
