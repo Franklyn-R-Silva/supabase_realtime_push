@@ -63,7 +63,7 @@ jobs:
           path: |
             ~/.gradle/caches/modules-2
             ~/.m2/repository
-          key: android-deps-${{ hashFiles('android/*.gradle.kts', 'android/src/test/resources/robolectric.properties', 'example/android/**/*.gradle.kts') }}
+          key: android-deps-${{ hashFiles('android/*.gradle.kts', 'android/src/test/resources/robolectric.properties', 'example/android/**/*.gradle.kts', 'example/pubspec.yaml') }}
           restore-keys: android-deps-
 
       # The booted emulator that e2e.yaml saves; without it, a cold boot.
