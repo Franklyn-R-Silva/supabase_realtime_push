@@ -7,6 +7,9 @@ app its Supabase URL and key, so nobody types or taps anything.
 **This page comes from the documentation linked on each point, as read on
 2026-12-04. None of it has been checked on a real MDM yet**
 ([#80][issue]). If you run one, a report of what worked is welcome there.
+[fleet.yaml](../.github/workflows/fleet.yaml) is an emulator test of the
+notification permission, the URL and key, and the "not exempt" row, with a test
+app as the device owner; the Samsung and Zebra settings need a real device.
 
 ## Battery exemption
 
