@@ -53,4 +53,5 @@ jobs:
         working-directory: example/ios
         run: |
           udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
-          xcodebuild test -workspace Runner.xcworkspace -scheme Runner -destination "id=$udid"
+          # On a parallel clone, xcodebuild leaves out why a test failed.
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner -destination "id=$udid" -parallel-testing-enabled NO

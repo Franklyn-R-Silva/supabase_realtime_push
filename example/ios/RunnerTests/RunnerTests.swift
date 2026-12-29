@@ -11,6 +11,8 @@ final class FakeDatabase: URLProtocol {
   static var answers: [String: (Int, String)] = [:]
   static var failOnce = Set<String>()
   static var sent: [(name: String, body: [String: Any])] = []
+  /// The device under test: a request an earlier test left on its way does not count.
+  static var topic: String?
 
   static var session: URLSession {
     let configuration = URLSessionConfiguration.ephemeral
@@ -27,8 +29,9 @@ final class FakeDatabase: URLProtocol {
     let body = request.httpBody ?? request.httpBodyStream.map(Self.read) ?? Data()
     let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
     DispatchQueue.main.async {
-      Self.sent.append((name, json))
-      let fails = Self.failOnce.remove(name) != nil
+      let current = json["p_topic"] as? String == Self.topic
+      if current { Self.sent.append((name, json)) }
+      let fails = current && Self.failOnce.remove(name) != nil
       let (status, text) = fails ? (503, "") : Self.answers[name] ?? (404, "{}")
       let response = HTTPURLResponse(url: self.request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
       self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
@@ -59,6 +62,7 @@ final class RunnerTests: XCTestCase {
     FakeDatabase.answers = [:]
     FakeDatabase.failOnce = []
     FakeDatabase.sent = []
+    FakeDatabase.topic = nil
   }
 
   override func tearDown() { store.forget() }
@@ -68,7 +72,9 @@ final class RunnerTests: XCTestCase {
       supabaseUrl: "https://ref.supabase.co", publishableKey: "sb_publishable_x",
       snapshotFunction: "realtime_push_snapshot", replyTimeout: 5)
     store.status = "running"
-    return try store.pairOrCreate()
+    let pair = try store.pairOrCreate()
+    FakeDatabase.topic = pair.topic
+    return pair
   }
 
   private func call(_ method: String, _ arguments: Any? = nil) -> Any? {
