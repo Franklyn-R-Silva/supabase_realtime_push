@@ -1,4 +1,7 @@
-# Delivery time and bytes per notification
+# Delivery time, bytes, battery and data
+
+Two tools: `run.sh`, for one notification, and `battery.sh`, for what the app
+costs in a day ([Battery and data](#battery-and-data)).
 
 How long one notification takes from `realtime_push_send` to the phone's
 shade, where that time goes, and how many bytes it moves:
@@ -139,7 +142,7 @@ ways).
   later read, minus that read and the `changed` frames in between, minus the
   totals at the earlier read.
 
-The parser's tests run in CI (`sql.yaml`): `deno test tool/measure/`.
+The parsers' tests run in CI (`sql.yaml`): `deno test tool/measure/`.
 
 ## Publishing the numbers
 
@@ -148,3 +151,104 @@ with the phone, its Android version and the date from `meta.txt`. Update README
 "Battery"'s delivery times to the p50 and p95 of `total`, and attach the
 `out/` folders (`device.log` and `commits.txt` hold no key, title or text) to
 the issue.
+
+## Battery and data
+
+What the app costs in each mode of README "Battery":
+[#83](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues/83).
+`batterystats` counts only while the phone runs on battery, so the phone is
+off USB during the run, and starting and ending it are two commands. They
+need `adb` and Node.js, not `psql`; `battery.sh` is not for the emulator.
+
+Build the example app in release, sign in and turn notifications on:
+
+```sh
+cd example
+flutter build apk --release --dart-define-from-file=.env
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
+
+### One run
+
+1. Set the mode up, as in the table below, and charge the phone to 100%.
+   After the screen-off rows above, first undo them: `adb shell dumpsys
+   deviceidle unforce` and `adb shell dumpsys battery reset`.
+2. Swipe the app away from Recents, then:
+
+   ```sh
+   tool/measure/battery.sh start <label> <mode>
+   ```
+
+   It checks that the phone's battery exemption is the mode's, and that the
+   service is in the foreground only in `not-exempt` and, in `exempt`, that
+   it runs. Then it saves the app's data counters, the phone, its Android version, the date and the battery
+   level, and resets `batterystats`.
+3. Unplug the phone at once and leave it for 24 hours with the screen mostly
+   off and the app closed. Use the same Wi-Fi or mobile network in every
+   run. Send the same few notifications in each, such as 5 spread over the
+   day, from the SQL editor:
+   `select realtime_push_send('<USER_ID>', 'battery', 'Measure');`
+4. Plug it in and, **before unplugging it again** (above 90% that resets
+   the stats), run the command `start` printed:
+
+   ```sh
+   tool/measure/battery.sh end tool/measure/out/<label>-<time>
+   ```
+
+| Run | `<mode>` | Before the run |
+|---|---|---|
+| Exempt | `exempt` | `adb shell dumpsys deviceidle whitelist +pkg` |
+| Not exempt | `not-exempt` | `adb shell dumpsys deviceidle whitelist -pkg`: the "connected" notification shows |
+| `foregroundService: false` | `no-foreground` | Not exempt, and the build with `--dart-define=FOREGROUND_SERVICE=false` added |
+| One hour, screen on | each of them | The phone turns its screen off by itself on battery: note `adb shell settings get system screen_off_timeout`, then `adb shell settings put system screen_off_timeout 7200000`. Turn the screen on, unplug, leave it on the home screen for an hour, and put the old value back afterwards |
+
+After changing only the exemption, open the app once, so the service starts
+again in that mode. After changing the build, either way, that is not enough:
+the app saves `foregroundService` when notifications are turned on. Open it,
+tap "Sign out", sign in again, tap "Turn on notifications", and, unless the run
+is `exempt`, refuse the exemption when Android asks. For another app than the
+example, set `PKG`.
+
+### Its report
+
+`end` prints `report.txt`; `node tool/measure/battery.mjs report <run
+directory>` prints it again. All but the battery level is for the app's uid
+only.
+
+- `run`: from `start` to `end`, and how much of it `batterystats` counted.
+  The mAh, wakeups and wakelocks are for that time on battery. If it is under
+  90% of the run, the report says to run it again.
+- `estimated use`: Android's estimate, from the maker's power profile or the
+  phone's own meters. Compare modes on one phone, not two phones.
+- `wakeups`: alarms that woke the phone (the watch, every 5 minutes or more)
+  and the times a packet of the app did.
+- `wakelocks`: how long the app kept the CPU awake with a partial wake lock.
+- `bytes`: `netstats`' counters at `end` minus those at `start`, so also the
+  minutes on USB; below them, what `batterystats` counted on battery.
+
+### The timeline
+
+[Battery Historian](https://github.com/google/battery-historian) draws the
+run from a full bug report. Take it after `end`, before unplugging the phone,
+outside the run's directory:
+
+```sh
+adb bugreport ~/bugreport.zip
+```
+
+Open it in a Battery Historian on your own computer. The repository is
+archived, and in December 2026 the Docker image its README names was not
+public, so build it from source as that README says. Do not upload the bug
+report to someone else's copy.
+
+### What is safe to attach
+
+The run's directory: `meta.txt`, the two `netstats` files, `batterystats.txt`
+and `report.txt`. `battery.mjs` keeps only the app's own lines, plus the
+phone's time on battery, and drops the Wi-Fi network's name before anything
+is saved. They still show when the app used the network, and `PKG`'s name.
+
+Never attach the bug report, or a `batterystats` or `netstats` dump taken by
+hand: they list the phone's other apps, its accounts and its networks. The
+table goes in README "Battery" with the phone, its Android version, the date
+and the method.
