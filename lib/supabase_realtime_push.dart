@@ -311,8 +311,9 @@ enum PushStatus {
   /// device again and call [SupabaseRealtimePush.start].
   rejected,
 
-  /// This install has no device pair: never started, restored from a backup
-  /// on a reinstall or a new phone, or stopped with `forgetDevice: true`.
+  /// This install was never started ([SupabaseRealtimePush.device] alone, say
+  /// when registering then failed, changes nothing), was restored from a backup
+  /// on a reinstall or a new phone, or was stopped with `forgetDevice: true`.
   /// Register the device and call [SupabaseRealtimePush.start].
   unregistered,
 }

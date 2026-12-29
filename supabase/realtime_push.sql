@@ -246,12 +246,19 @@ begin
         using errcode = '22023';
     end if;
 
-    select d.subscription into v_old
-      from public.realtime_push_devices d
-     where d.topic = p_topic
-       and d.secret_hash = sha256(convert_to(p_secret, 'UTF8'))
-       and d.platform = 'ios'
-       for update;
+    if not exists (select from public.realtime_push_devices d
+                    where d.topic = p_topic
+                      and d.secret_hash = sha256(convert_to(p_secret, 'UTF8'))
+                      and d.platform = 'ios') then
+      return null;
+    end if;
+    -- Every row changed below, in realtime_push_apns_take's order: in another, the two could deadlock.
+    perform from public.realtime_push_devices d
+      where d.platform = 'ios'
+        and (d.topic = p_topic or d.subscription ->> 'token' = p_subscription ->> 'token')
+      order by d.topic
+        for no key update;
+    select d.subscription into v_old from public.realtime_push_devices d where d.topic = p_topic;
     if not found then
       return null;
     end if;
@@ -1155,7 +1162,8 @@ begin
        and d.platform = 'ios'
        and d.subscription is not null
      order by d.topic
-       for update
+       -- Not "for update", which would hold up every send with p_device: its foreign key locks the device's row.
+       for no key update
   loop
     -- Its own block: one user your realtime_push_snapshot_for fails for must not hold the others' alerts.
     begin
@@ -1215,6 +1223,13 @@ volatile
 security definer
 set search_path = ''
 as $$
+  -- In realtime_push_apns_take's order: in the updates' own, the two could deadlock.
+  select from public.realtime_push_devices d
+   where d.platform = 'ios'
+     and (d.subscription ->> 'token' = any (p_gone)
+          or d.topic in (select f ->> 'topic' from jsonb_array_elements(p_failed) f))
+   order by d.topic
+     for no key update;
   update public.realtime_push_devices
      set subscription = null
    where platform = 'ios'

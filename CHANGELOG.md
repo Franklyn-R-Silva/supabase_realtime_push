@@ -20,6 +20,24 @@
   turns off remote pushes for the whole app, another provider's too.
 - `realtime_push_check` no longer reports a `publicTitle` with `lockScreen`
   `"hidden"`, which iOS shows.
+- Android: after a connection to Supabase died without closing (a mobile
+  network that forgot it while the phone slept, a Wi-Fi without internet), every
+  snapshot read could reuse it and time out for minutes, with nothing shown
+  although the signals arrived. A failed read, reply or button now drops it, so
+  the retry a few seconds later opens a new one.
+- `status()` is `unregistered`, no longer `stopped`, from `device()` until the
+  first `start`, on every platform. When registering failed in between, offline
+  say, an app that follows the README took `stopped` for the user's choice and
+  never registered that phone again. After a restored backup, `device()` alone
+  no longer makes it `running` either.
+- Android, `start(foregroundService: false)`: coming back to an app still in
+  memory starts the service again at once. Until now nothing arrived on screen
+  until the next check, about 5 minutes later.
+- Android: a notification that timed out at its `expiresAt` no longer counts as
+  swiped away, so a later `expiresAt` at the same revision brings it back.
+- Android: a snapshot on its way to Dart when `stop` runs is dropped, and a
+  reply or button answered after a sign-out no longer dismisses the next user's
+  notification with the same id.
 
 ## 0.5.0 - 2026-12-10
 

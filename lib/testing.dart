@@ -58,9 +58,8 @@ class FakeSupabaseRealtimePush {
   PushDevice device = const PushDevice(topic: 'topic', secret: 'secret');
 
   /// What [SupabaseRealtimePush.status] returns. As on Android, it starts
-  /// `unregistered`, [SupabaseRealtimePush.device] makes it `stopped`,
-  /// [SupabaseRealtimePush.start] `running`, and [SupabaseRealtimePush.stop]
-  /// `stopped`, or `unregistered` with `forgetDevice` or before any device.
+  /// `unregistered`, [SupabaseRealtimePush.start] makes it `running`, and
+  /// [SupabaseRealtimePush.stop] `stopped`, or `unregistered` with `forgetDevice` or before any device.
   PushStatus status = PushStatus.unregistered;
 
   /// What [SupabaseRealtimePush.lastError] returns, `null` again after
@@ -189,7 +188,6 @@ class FakeSupabaseRealtimePush {
     calls.add(call);
     switch (call.method) {
       case 'device':
-        if (status == PushStatus.unregistered) status = PushStatus.stopped;
         return {'topic': device.topic, 'secret': device.secret};
       case 'start':
         status = PushStatus.running;

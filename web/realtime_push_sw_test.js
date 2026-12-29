@@ -85,6 +85,14 @@ function info(notifications) {
   return { notifications, locale: navigator.language, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
 
+Deno.test("a device never started is unregistered, so the app registers it again after a failure; a stopped one is not", async () => {
+  db.clear();
+  await call({ method: "device" });
+  check(db.get("state").status === "unregistered", "no start yet");
+  await call({ method: "stop" });
+  check(db.get("state").status === "stopped", "turned off");
+});
+
 Deno.test("a push read before stop(forgetDevice: true) shows and keeps nothing after it", async () => {
   for (const snapshot of [{ notifications: [{ id: "a", revision: 1, title: "the previous user's" }] }, null]) {
     running();

@@ -55,7 +55,8 @@ final class RealtimePush: NSObject, FlutterApplicationLifeCycleDelegate {
   /// Whether the app called `attach` in its AppDelegate.
   private var attached = false
 
-  // shortcut: the latest engine only; keep a list once an app runs two that both use the package.
+  /// Of the engine whose Dart called last.
+  // shortcut: that engine only; keep a list once an app runs two that both use the package.
   weak var channel: FlutterMethodChannel?
   /// Dart made its first call. Before it Flutter would hold a message, maybe a previous user's.
   private var dartReady = false
@@ -579,6 +580,8 @@ final class RealtimePush: NSObject, FlutterApplicationLifeCycleDelegate {
       content.body = [body, text].filter { !$0.isEmpty }.joined(separator: "\n")
     }
     content.sound = .default
+    // The icon's number may have changed since this one was pushed.
+    content.badge = nil
     return UNNotificationRequest(identifier: request.identifier, content: content, trigger: nil)
   }
 }

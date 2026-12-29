@@ -19,10 +19,11 @@ public class SupabaseRealtimePushPlugin: NSObject, FlutterPlugin {
     let channel = FlutterMethodChannel(name: "supabase_realtime_push", binaryMessenger: registrar.messenger())
     // The registrar keeps the instance, and it the channel, until the engine goes.
     registrar.addMethodCallDelegate(SupabaseRealtimePushPlugin(channel: channel), channel: channel)
-    RealtimePush.shared.channel = channel
   }
 
   public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    // Not in register: another package's background engine registers every plugin and never calls this one.
+    RealtimePush.shared.channel = channel
     RealtimePush.shared.handle(call, result: result)
   }
 }

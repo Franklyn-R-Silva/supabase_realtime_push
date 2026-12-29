@@ -281,7 +281,7 @@ async function command(message, source) {
   switch (message.method) {
     case 'device':
       if (state) return { topic: state.topic, secret: state.secret };
-      await idb('put', { topic: token(), secret: token(), status: 'stopped' }, 'state');
+      await idb('put', { topic: token(), secret: token(), status: 'unregistered' }, 'state');
       return command(message);
     case 'status':
       return state ? state.status : 'unregistered';

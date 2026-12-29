@@ -621,6 +621,41 @@ internal class ShadeTest {
     }
 
     @Test
+    fun aTimeoutIsNoDismissalSoALaterExpiryBringsItBack() {
+        fun swipedOrTimedOut(expiresIn: Long): Boolean {
+            val entry = n("a").copy(expiresAt = System.currentTimeMillis() + expiresIn)
+            Shade(context).apply(entry)
+            val swipe = shown().getValue("a").deleteIntent
+            if (expiresIn < 60_000) Thread.sleep(expiresIn + 10)
+            manager.cancelAll()
+            swipe.send()
+            shadowOf(Looper.getMainLooper()).idle()
+            // The receiver works on a thread of its own.
+            val until = System.nanoTime() + 2_000_000_000
+            while (store.memory().dismissed.isEmpty() && System.nanoTime() < until) Thread.sleep(20)
+            // The same revision, with more time.
+            Shade(context).apply(n("a").copy(expiresAt = System.currentTimeMillis() + 3_600_000))
+            return "a" in shown()
+        }
+        assertTrue(swipedOrTimedOut(expiresIn = 200))
+        manager.cancelAll()
+        assertFalse(swipedOrTimedOut(expiresIn = 600_000))
+    }
+
+    @Test
+    fun aReplySentBeforeASignOutDismissesNothingOfTheNextUser() {
+        val previous = store.credentials()!!
+        store.forgetDevice()
+        store.credentialsOrCreate()
+        store.status = Store.RUNNING
+        Shade(context).apply(n("a"))
+
+        Shade(context).dismissed("a", 1, previous)
+        assertEquals(setOf("a"), shown().keys)
+        assertTrue(store.memory().dismissed.isEmpty())
+    }
+
+    @Test
     fun aSummaryGoesWhenTheLastEntryOfItsGroupLeavesBetweenSnapshots() {
         val shade = Shade(context)
         shade.apply(Snapshot(null, listOf(n("a").copy(group = "chats"), n("b").copy(group = "chats"))), config)

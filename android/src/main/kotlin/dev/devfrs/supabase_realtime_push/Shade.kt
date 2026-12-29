@@ -280,8 +280,15 @@ internal open class Shade(private val context: Context) {
         leftAlone(id)
     }
 
-    /** The user swiped [id] away, or tapped it, while it showed [revision]. */
-    fun dismissed(id: String, revision: Long) = synchronized(LOCK) {
+    /** [id] timed out: no dismissal, so a later `expiresAt` at the same revision brings it back. */
+    fun expired(id: String) = synchronized(LOCK) { leftAlone(id) }
+
+    /**
+     * The user swiped [id] away, or tapped it, while it showed [revision]. [credentials]: the pair a call sent before
+     * this went out with; the next user's memory, after a sign-out during it, is left alone.
+     */
+    fun dismissed(id: String, revision: Long, credentials: Credentials? = null): Unit = synchronized(LOCK) {
+        if (credentials != null && store.credentials() != credentials) return
         val memory = store.memory()
         // Never backwards: a late swipe of an old revision must not undo a newer one.
         store.saveMemory(memory.copy(dismissed = memory.dismissed + (id to maxOf(revision, memory.dismissed[id] ?: Long.MIN_VALUE))))
@@ -472,7 +479,7 @@ internal open class Shade(private val context: Context) {
             .setShowWhen(n.time != null)
             .setAutoCancel(true)
             .setContentIntent(openApp(n))
-            .setDeleteIntent(onDismiss(n))
+            .setDeleteIntent(onDismiss(n, clockOffset))
             .setGroup(n.group?.let(::groupKey))
             .setOngoing(n.ongoing)
             // A late dismissal of an older revision reads it to leave this one shown.
@@ -619,7 +626,7 @@ internal open class Shade(private val context: Context) {
         )
     }
 
-    private fun onDismiss(n: SnapshotNotification): PendingIntent = PendingIntent.getBroadcast(
+    private fun onDismiss(n: SnapshotNotification, clockOffset: Long): PendingIntent = PendingIntent.getBroadcast(
         context,
         0,
         Intent(context, DismissReceiver::class.java)
@@ -629,7 +636,9 @@ internal open class Shade(private val context: Context) {
             // A swipe of the previous pair's notification is not the next user's dismissal.
             .putExtra(EXTRA_KEY, store.tapKey())
             .putExtra(EXTRA_ID, n.id)
-            .putExtra(EXTRA_REVISION, n.revision),
+            .putExtra(EXTRA_REVISION, n.revision)
+            // On the phone's clock.
+            .apply { n.expiresAt?.let { putExtra(EXTRA_EXPIRES_AT, it - clockOffset) } },
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
