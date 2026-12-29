@@ -203,6 +203,10 @@ it sends from `psql`, reads the service's `timing` and `bytes` lines from
 bytes of each snapshot read. Run it again, on a real phone, when a change
 touches the socket, the snapshot or the shade.
 
+Its `battery.sh` measures the app's battery and data use over a day in each
+mode ([#83](https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues/83)).
+Run it again when a change touches the watch, the wake locks or the heartbeat.
+
 ## Releasing
 
 1. In one PR, titled `chore: release x.y.z`, set `version:` in `pubspec.yaml`,
