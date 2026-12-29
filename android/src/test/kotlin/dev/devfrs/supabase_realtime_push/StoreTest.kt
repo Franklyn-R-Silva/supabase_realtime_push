@@ -61,8 +61,9 @@ internal class StoreTest {
         store.status = Store.RUNNING
         assertEquals(Store.UNREGISTERED, store.status)
 
+        // A new pair nobody started: "stopped" would tell the app never to register it on its own.
         store.credentialsOrCreate()
-        assertEquals(Store.RUNNING, store.status)
+        assertEquals(Store.UNREGISTERED, store.status)
 
         // Turned off with the pair kept is not the same as having no pair.
         store.status = Store.STOPPED

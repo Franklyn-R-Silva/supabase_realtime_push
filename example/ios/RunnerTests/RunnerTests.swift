@@ -51,6 +51,9 @@ final class FakeDatabase: URLProtocol {
 }
 
 final class RunnerTests: XCTestCase {
+  /// CI's simulator can take over 5 s to answer the first request.
+  private static let patience: TimeInterval = 30
+
   private var suite = ""
   private var store: Store!
   private var push: RealtimePush!
@@ -71,8 +74,8 @@ final class RunnerTests: XCTestCase {
     store.config = Config(
       supabaseUrl: "https://ref.supabase.co", publishableKey: "sb_publishable_x",
       snapshotFunction: "realtime_push_snapshot", replyTimeout: 5)
-    store.status = "running"
     let pair = try store.pairOrCreate()
+    store.status = "running"
     FakeDatabase.topic = pair.topic
     return pair
   }
@@ -84,18 +87,18 @@ final class RunnerTests: XCTestCase {
       answer = $0
       answered.fulfill()
     }
-    wait(for: [answered], timeout: 5)
+    wait(for: [answered], timeout: Self.patience)
     return answer
   }
 
   private func wait(until condition: @escaping () -> Bool) {
-    wait(for: [expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)], timeout: 5)
+    wait(for: [expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)], timeout: Self.patience)
   }
 
   private func finish(_ action: (@escaping () -> Void) -> Void) {
     let done = expectation(description: "done")
     action { done.fulfill() }
-    wait(for: [done], timeout: 5)
+    wait(for: [done], timeout: Self.patience)
   }
 
   func testThePairIsMadeOnceAndForgotten() throws {
@@ -106,11 +109,30 @@ final class RunnerTests: XCTestCase {
       XCTAssertNotNil(value?.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression))
     }
     XCTAssertNotEqual(device?["topic"], device?["secret"])
+    // Its registration may have failed: only a stop is "stopped", which apps never start again on their own.
+    XCTAssertEqual(call("status") as? String, "unregistered")
+    _ = call("stop")
     XCTAssertEqual(call("status") as? String, "stopped")
 
     _ = call("stop", ["forgetDevice": true])
     XCTAssertEqual(call("status") as? String, "unregistered")
     XCTAssertNotEqual(call("device") as? [String: String], device)
+  }
+
+  func testARestoredStatusEndsWithTheNewPair() throws {
+    store.status = "running"
+    _ = try store.pairOrCreate()
+    XCTAssertEqual(store.status, "unregistered")
+  }
+
+  func testAnEngineThatOnlyRegistersThePluginDoesNotTakeTheChannel() {
+    let before = RealtimePush.shared.channel
+    let engine = FlutterEngine(name: "background")
+    defer { engine.destroyContext() }
+    // It must have run to take a plugin; no such entrypoint, so none of its Dart does.
+    engine.run(withEntrypoint: "none")
+    SupabaseRealtimePushPlugin.register(with: engine.registrar(forPlugin: "SupabaseRealtimePushPlugin")!)
+    XCTAssertTrue(RealtimePush.shared.channel === before)
   }
 
   func testAPairLeftByAnUninstalledAppIsNotUsed() throws {
@@ -272,7 +294,7 @@ final class RunnerTests: XCTestCase {
     _ = try turnOn()
     push.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data([0xab, 0x01]))
     let sent = expectation(for: NSPredicate { _, _ in !FakeDatabase.sent.isEmpty }, evaluatedWith: nil)
-    wait(for: [sent], timeout: 5)
+    wait(for: [sent], timeout: Self.patience)
     XCTAssertEqual(FakeDatabase.sent.first?.name, "realtime_push_subscribe")
     let subscription = FakeDatabase.sent.first?.body["p_subscription"] as? [String: String]
     XCTAssertEqual(subscription?["token"], "ab01")
@@ -304,6 +326,7 @@ final class RunnerTests: XCTestCase {
     let content = UNMutableNotificationContent()
     content.title = "Ana"
     content.body = "See you at 3?"
+    content.badge = 1
     content.userInfo = [RealtimePush.key: ["id": "chat:42"]]
     let request = UNNotificationRequest(identifier: "x", content: content, trigger: nil)
     FakeDatabase.answers["realtime_push_reply"] = (400, #"{"code": "RP001", "message": " Chat closed "}"#)
@@ -314,6 +337,7 @@ final class RunnerTests: XCTestCase {
 
     let again = RealtimePush.notSent(request, "Yes", "Chat closed")
     XCTAssertEqual(again.identifier, "x")
+    XCTAssertNil(again.content.badge, "the number of when it was pushed")
     XCTAssertTrue(again.content.subtitle.hasSuffix("Chat closed"))
     XCTAssertEqual(again.content.body, "See you at 3?\nYes")
     XCTAssertEqual(RealtimePush.notSent(again, "Ok", nil).content.body, "See you at 3?\nOk")

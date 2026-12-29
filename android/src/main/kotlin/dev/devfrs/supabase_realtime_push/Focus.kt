@@ -39,7 +39,11 @@ internal object Focus {
         counted.clear()
         application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityStarted(activity: Activity) {
-                if (counted.add(activity)) started++
+                if (!counted.add(activity)) return
+                started++
+                // Android stopped the service about a minute after the app left the screen, and coming back is no new
+                // launch: without this, nothing arrives until the watch.
+                if (started == 1 && Store(application).config?.foregroundService == false) RealtimePushService.restartIfRunning(application)
             }
 
             override fun onActivityStopped(activity: Activity) {

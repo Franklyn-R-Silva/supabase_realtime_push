@@ -90,7 +90,11 @@ internal class Store(context: Context) {
     fun credentials(): Credentials? = synchronized(LOCK) { device.read() }
 
     fun credentialsOrCreate(): Credentials = synchronized(LOCK) {
-        device.read() ?: Credentials(randomToken(), randomToken()).also { device.write(it) }
+        device.read() ?: Credentials(randomToken(), randomToken()).also {
+            device.write(it)
+            // Restored from a backup, it is about another phone's pair.
+            prefs.edit().remove(STATUS).commit()
+        }
     }
 
     /** The tap key too: an intent of the previous pair that outlived its notification (a Wear OS copy, say) then fails its check. */
@@ -158,9 +162,10 @@ internal class Store(context: Context) {
         }
 
     // Auto Backup restores these prefs on a reinstall or a new phone, but not the device
-    // file: without a pair nothing can run, whatever the restored status says.
+    // file: without a pair nothing can run, whatever the restored status says. Nor before its first
+    // start: STOPPED is only a stop()'s, since apps never start that again on their own.
     var status: String
-        get() = if (credentials() == null) UNREGISTERED else prefs.getString(STATUS, null) ?: STOPPED
+        get() = if (credentials() == null) UNREGISTERED else prefs.getString(STATUS, null) ?: UNREGISTERED
         set(value) {
             synchronized(LOCK) { prefs.edit().putString(STATUS, value).commit() }
         }

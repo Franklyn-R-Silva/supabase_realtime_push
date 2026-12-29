@@ -13,6 +13,12 @@ internal const val REPLY_FUNCTION = "realtime_push_reply"
 /** A button or Mark as read is sent from a receiver, where the service's client may not exist: the snapshot's timeout. */
 internal val actionHttp = OkHttpClient.Builder().callTimeout(10, TimeUnit.SECONDS).build()
 
+/**
+ * After a call that failed: a connection that died without a word (a NAT that forgot it, a Wi-Fi without internet) stays
+ * in OkHttp's pool, since a call timeout ends only the call over HTTP/2, and every later call would time out on it too.
+ */
+internal fun OkHttpClient.dropIdleConnections() = connectionPool.evictAll()
+
 /** A reply's timeout unless `start` sets another (contract §9). */
 internal const val REPLY_TIMEOUT_MS = 5_000L
 
@@ -57,6 +63,7 @@ internal fun sendReply(request: Request, http: OkHttpClient, what: String = "rep
     }
 } catch (e: Exception) {
     Log.w(TAG, "$what not sent: ${e.javaClass.simpleName}")
+    http.dropIdleConnections()
     ReplyAnswer(false)
 }
 
@@ -86,5 +93,6 @@ internal fun sendRead(request: Request) {
         }
     } catch (e: Exception) {
         Log.w(TAG, "read not sent: ${e.javaClass.simpleName}")
+        actionHttp.dropIdleConnections()
     }
 }

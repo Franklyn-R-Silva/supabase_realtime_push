@@ -2397,6 +2397,67 @@ begin
 end
 $$;
 
+\echo '== two sessions at once: the iOS locks are taken in topic order, and hold up no send'
+create extension dblink;
+do $$
+declare
+  v_db   text := 'host=127.0.0.1 password=postgres user=postgres dbname=' || current_database();
+  v_dual jsonb := '{"token": "ee02", "env": "production", "bundle": "a.b"}';
+begin
+  perform dblink_connect(c, v_db) from unnest(array['one', 'two', 'three']) c;
+  -- lock-z first in the table: without an order it is locked first.
+  perform dblink_exec('one', format(
+    $q$insert into public.realtime_push_devices (topic, user_id, secret_hash, platform, subscription)
+       values (%L, md5('frank')::uuid, sha256('lock'), 'ios', '{"token": "ee01", "env": "production", "bundle": "a.b"}'),
+              (%L, md5('frank')::uuid, sha256('lock'), 'ios', %L)$q$, test.pad43('lock-z'), test.pad43('lock-a'), v_dual));
+  perform dblink_exec('three', 'set lock_timeout = ''1s''');
+
+  -- A take, still running, holds the devices it alerts.
+  perform dblink_exec('one', 'begin');
+  perform * from dblink('one', format('select public.realtime_push_apns_take(array[%L])::text', test.pad43('lock-z'))) as t (r text);
+  begin
+    perform * from dblink('three', format(
+      $q$select public.realtime_push_send(md5('frank')::uuid, 'lock', 'Lock', p_device => %L)::text$q$, test.pad43('lock-z'))) as t (r text);
+  exception when lock_not_available then
+    raise exception 'a send to one iPhone must not wait for a take';
+  end;
+  perform dblink_exec('one', 'rollback');
+
+  -- Another one got as far as lock-a: whoever wants both must wait there, not hold lock-z.
+  for i in 1..2 loop
+    perform dblink_exec('one', 'begin');
+    perform * from dblink('one', format('select topic from public.realtime_push_devices where topic = %L for no key update',
+                                        test.pad43('lock-a'))) as t (topic text);
+    perform dblink_send_query('two', case i
+      -- A start of lock-z with the token that lock-a holds takes it from there.
+      when 1 then format('select public.realtime_push_subscribe(%L, ''lock'', %L)::text', test.pad43('lock-z'), v_dual)
+      else $q$select public.realtime_push_apns_result(array['ee01', 'ee02'], '[]')::text$q$ end);
+    for n in 1..100 loop
+      exit when exists (select from pg_locks where not granted);
+      perform pg_sleep(0.05);
+    end loop;
+    assert exists (select from pg_locks where not granted), format('case %s waits for lock-a', i);
+    begin
+      perform * from dblink('three', format('select topic from public.realtime_push_devices where topic = %L for no key update nowait',
+                                            test.pad43('lock-z'))) as t (topic text);
+    exception when lock_not_available then
+      raise exception 'case % holds lock-z while it waits for lock-a: a deadlock with a take', i;
+    end;
+    perform dblink_exec('one', 'rollback');
+    -- Until null, or the connection stays busy.
+    perform * from dblink_get_result('two') as t (r text);
+    perform * from dblink_get_result('two') as t (r text);
+    -- As before case 1, which gave both the same token.
+    perform dblink_exec('one', format($q$update public.realtime_push_devices set subscription = %L where topic = %L$q$,
+                                      v_dual, test.pad43('lock-a')));
+  end loop;
+
+  perform dblink_exec('one', format('delete from public.realtime_push_devices where topic in (%L, %L)', test.pad43('lock-a'), test.pad43('lock-z')));
+  perform dblink_disconnect(c) from unnest(array['one', 'two', 'three']) c;
+end
+$$;
+drop extension dblink;
+
 \echo '== registering keeps an iPhone with a token unseen for 60 days, and drops one without'
 do $$
 begin

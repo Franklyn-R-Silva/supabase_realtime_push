@@ -69,6 +69,8 @@ final class Store {
     ]) { $1 }
     let status = SecItemAdd(new as CFDictionary, nil)
     guard status == errSecSuccess else { throw KeychainError(status: status) }
+    // Restored from a backup, it is about another phone's pair.
+    defaults.removeObject(forKey: "status")
     defaults.set(true, forKey: "paired")
     return pair
   }
@@ -90,7 +92,7 @@ final class Store {
       .replacingOccurrences(of: "=", with: "")
   }
 
-  /// `stopped`, `running`, `rejected` or, without a pair, `unregistered`.
+  /// `stopped`, `running`, `rejected` or, without a pair or before its first start, `unregistered`.
   var status: String {
     get {
       do {
@@ -98,7 +100,7 @@ final class Store {
       } catch {
         // Locked: what was saved still holds.
       }
-      return defaults.string(forKey: "status") ?? "stopped"
+      return defaults.string(forKey: "status") ?? "unregistered"
     }
     set { defaults.set(newValue, forKey: "status") }
   }

@@ -47,7 +47,8 @@ internal object LastSnapshot {
         value = build(emptySet())
         val map = build(silenced)
         val main = Handler(Looper.getMainLooper())
-        for (listener in listeners) main.post { listener(map) }
+        // A stop() may come before the post: what it cleared must not reach Dart after it.
+        for (listener in listeners) main.post { if (get() != null) listener(map) }
         return map
     }
 

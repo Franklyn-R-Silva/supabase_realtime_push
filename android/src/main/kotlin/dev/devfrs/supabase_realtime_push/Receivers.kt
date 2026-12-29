@@ -79,7 +79,12 @@ internal class DismissReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             try {
-                Shade(context).dismissed(id, revision)
+                // Android sends this for a timeout too.
+                if (intent.getLongExtra(Shade.EXTRA_EXPIRES_AT, Long.MAX_VALUE) <= System.currentTimeMillis()) {
+                    Shade(context).expired(id)
+                } else {
+                    Shade(context).dismissed(id, revision)
+                }
             } finally {
                 pending.finish()
             }
@@ -125,7 +130,7 @@ internal class ReplyReceiver : BroadcastReceiver() {
                     sendReply(replyRequest(config, credentials, n.id, text.toString()), replyHttp(config.replyTimeout))
                 }
                 if (answer.sent) {
-                    shade.dismissed(n.id, n.revision)
+                    shade.dismissed(n.id, n.revision, credentials)
                 } else {
                     shade.replyFailed(n, text, config, intent.getStringExtra(Shade.EXTRA_SIGNATURE), credentials, answer.reason)
                 }

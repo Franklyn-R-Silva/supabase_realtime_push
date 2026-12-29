@@ -89,7 +89,7 @@ class SupabaseRealtimePushPlugin :
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         attach(binding)
         tapFromIntent = readTap(binding.activity.intent)?.also { launchTap = it }
-        restartIfRunning()
+        RealtimePushService.restartIfRunning(context)
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = attach(binding)
@@ -251,20 +251,6 @@ class SupabaseRealtimePushPlugin :
             return result.error("start_failed", "Android refused to start the service: ${e.javaClass.simpleName}", null)
         }
         result.success(null)
-    }
-
-    /**
-     * Without the battery exemption, Android 12+ lets neither the START_STICKY restart nor the
-     * inexact watch alarm start a foreground service from the background: once the system kills
-     * the process, the service stays down. The app on screen may start it, so every launch does.
-     */
-    private fun restartIfRunning() {
-        if (Store(context).status != Store.RUNNING) return
-        try {
-            RealtimePushService.start(context)
-        } catch (e: Exception) {
-            Log.w(TAG, "service not restarted on launch: ${e.javaClass.simpleName}")
-        }
     }
 
     private fun stop(forgetDevice: Boolean) {

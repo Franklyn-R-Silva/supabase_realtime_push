@@ -130,6 +130,20 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
             }
         }
 
+        /**
+         * Without the battery exemption, Android 12+ lets neither the START_STICKY restart nor the
+         * inexact watch alarm start a foreground service from the background: once the system kills
+         * the process, the service stays down. The app on screen may start it, so every launch does.
+         */
+        fun restartIfRunning(context: Context) {
+            if (Store(context).status != Store.RUNNING) return
+            try {
+                start(context)
+            } catch (e: Exception) {
+                Log.w(TAG, "service not restarted: ${e.javaClass.simpleName}")
+            }
+        }
+
         fun isIgnoringBatteryOptimizations(context: Context): Boolean =
             (context.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(context.packageName)
     }
@@ -518,9 +532,11 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
             val reason = "snapshot failed: ${result.reason}"
             Log.w(TAG, reason)
             store.saveError(reason)
+            http.dropIdleConnections()
         }
     }
-    if (bytes != null) {
+    // Not for a rejected pair: the app may start a new one within that second, and the caller would then stop it.
+    if (bytes != null && result !is SnapshotResult.Rejected) {
         // TrafficStats caches a uid's counts (950 ms on Android 17): count again a second after, the legs already logged.
         SystemClock.sleep(maxOf(0L, sampledAt + 1_000 - SystemClock.elapsedRealtime()))
         val rxNow = TrafficStats.getUidRxBytes(uid)

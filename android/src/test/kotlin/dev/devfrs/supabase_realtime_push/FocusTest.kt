@@ -74,6 +74,27 @@ internal class FocusTest {
         assertFalse(readsOnLeavingTheScreen(config))
     }
 
+    @Test
+    fun withForegroundServiceOffComingBackToTheScreenStartsTheService() {
+        val app = RuntimeEnvironment.getApplication()
+        fun starts(foregroundService: Boolean, status: String): Boolean {
+            Store(app).run {
+                credentialsOrCreate()
+                config = Config("https://x.supabase.co", "key", "snap", null, null, null, null, foregroundService = foregroundService)
+                this.status = status
+            }
+            Focus.follow(app)
+            // The engine, attached at the launch, is not attached again.
+            Robolectric.buildActivity(Activity::class.java).create().start().stop()
+            return shadowOf(app).nextStartedService?.component?.className == RealtimePushService::class.java.name
+        }
+
+        assertTrue(starts(foregroundService = false, Store.RUNNING))
+        assertFalse(starts(foregroundService = false, Store.STOPPED))
+        // It never stopped.
+        assertFalse(starts(foregroundService = true, Store.RUNNING))
+    }
+
     private fun plugin() = SupabaseRealtimePushPlugin().also { it.context = RuntimeEnvironment.getApplication() }
 
     private fun SupabaseRealtimePushPlugin.call(method: String, arguments: Any?) = onMethodCall(

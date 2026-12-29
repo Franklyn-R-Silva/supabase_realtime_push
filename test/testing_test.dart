@@ -44,7 +44,7 @@ void main() {
     },
     'device': () async {
       expect(await SupabaseRealtimePush.device(), push.device);
-      expect(push.status, PushStatus.stopped);
+      expect(push.status, PushStatus.unregistered);
     },
     'start': () async {
       await SupabaseRealtimePush.start(

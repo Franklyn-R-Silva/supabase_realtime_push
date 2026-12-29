@@ -201,6 +201,7 @@ internal class ServiceTest {
         val switching = OkHttpClient.Builder().addInterceptor { chain ->
             store.forgetDevice()
             store.credentialsOrCreate()
+            store.status = Store.RUNNING
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
                 .body("null".toResponseBody()).build()
         }.build()
@@ -266,6 +267,43 @@ internal class ServiceTest {
         )
         assertEquals(listOf<Map<String, Any?>>(applied), handed)
         assertEquals(applied, SupabaseRealtimePushPlugin().also { it.context = context }.call("lastSnapshot"))
+    }
+
+    @Test
+    fun aSnapshotStillOnItsWayToDartWhenTheAppStopsIsDropped() {
+        running(foregroundService = false)
+        val handed = mutableListOf<Map<String, Any?>>()
+        val listener: (Map<String, Any?>) -> Unit = { handed += it }
+        LastSnapshot.listen(listener)
+        try {
+            // Off the main thread, as the service does: its post waits behind the stop().
+            val reader = Thread { LastSnapshot.applied(Snapshot(null, emptyList()), store, store.credentials()!!) }
+            reader.start()
+            reader.join()
+            SupabaseRealtimePushPlugin().also { it.context = context }.call("stop", mapOf("forgetDevice" to true))
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            LastSnapshot.unlisten(listener)
+        }
+        assertTrue(handed.isEmpty())
+    }
+
+    @Test
+    fun aFailedReadLeavesNoConnectionToReuse() {
+        running(foregroundService = false)
+        // A server that keeps the connection open after its answer, as one that died in the pool looks.
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            store.config = store.config!!.copy(supabaseUrl = "http://127.0.0.1:${server.localPort}")
+            Thread {
+                val client = server.accept()
+                client.getInputStream().read(ByteArray(8192))
+                client.getOutputStream().write("HTTP/1.1 503 Down\r\nContent-Length: 0\r\n\r\n".toByteArray())
+            }.start()
+            val http = OkHttpClient()
+            RealtimePushService.readWithoutService(context, http)
+            assertEquals("snapshot failed: HTTP 503", store.lastError()?.reason)
+            assertEquals(0, http.connectionPool.connectionCount())
+        }
     }
 
     @Test
