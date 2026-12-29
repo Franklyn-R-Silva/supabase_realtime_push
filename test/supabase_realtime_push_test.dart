@@ -84,6 +84,16 @@ void main() {
       expect(device.unregisterParams, {'p_topic': 't' * 43});
     });
 
+    test('registers an iPhone as ios', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+      expect(SupabaseRealtimePush.isSupported, isTrue);
+      expect(
+        const PushDevice(topic: 't', secret: 's').registerParams['p_platform'],
+        'ios',
+      );
+    });
+
     test('never prints the secret', () {
       const device = PushDevice(topic: 'topic', secret: 'do-not-log-me');
 
@@ -96,8 +106,8 @@ void main() {
       await expectLater(SupabaseRealtimePush.device(), throwsStateError);
     });
 
-    test('throws off Android instead of handing out a dead device', () async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    test('throws where unsupported, with no dead device', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
 
       await expectLater(
         SupabaseRealtimePush.device(),
@@ -543,8 +553,8 @@ void main() {
       },
     );
 
-    test('still validates off Android, then does nothing', () async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    test('still validates where unsupported, then does nothing', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
 
       await expectLater(
         SupabaseRealtimePush.start(supabaseUrl: Uri(), publishableKey: 'k'),
@@ -867,8 +877,8 @@ void main() {
     });
   });
 
-  test('off Android everything but device is a quiet no-op', () async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+  test('where unsupported everything but device is a quiet no-op', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
 
     expect(SupabaseRealtimePush.isSupported, isFalse);
     await SupabaseRealtimePush.stop();

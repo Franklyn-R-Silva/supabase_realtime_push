@@ -13,13 +13,13 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/Franklyn-R-Silva/supabase_realtime_push"><img src="https://api.scorecard.dev/projects/github.com/Franklyn-R-Silva/supabase_realtime_push/badge" alt="OpenSSF Scorecard" /></a>
   <a href="https://www.bestpractices.dev/projects/17222"><img src="https://www.bestpractices.dev/projects/17222/badge" alt="OpenSSF Best Practices" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <img src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20Web-3DDC84?logo=android&amp;logoColor=white" alt="Platform: Android 7.0+ and web" />
+  <img src="https://img.shields.io/badge/platform-Android%207.0%2B%20%7C%20iOS%20%7C%20Web-3DDC84?logo=android&amp;logoColor=white" alt="Platform: Android 7.0+, iOS and web" />
   <a href="https://supabase.com/docs/guides/realtime"><img src="https://img.shields.io/badge/Supabase-Realtime-3FCF8E?logo=supabase&amp;logoColor=white" alt="Supabase Realtime" /></a>
   <a href="https://flutter.dev"><img src="https://img.shields.io/badge/Flutter-%E2%89%A5%203.44-02569B?logo=flutter&amp;logoColor=white" alt="Flutter 3.44 or later" /></a>
 </p>
 
 <p align="center">
-  <strong>Push notifications for Flutter + Supabase apps on Android and the web, without Firebase Cloud Messaging (FCM).</strong><br />
+  <strong>Push notifications for Flutter + Supabase apps on Android, iOS and the web, without Firebase Cloud Messaging (FCM).</strong><br />
   One Supabase Realtime connection, an empty signal, and a notification shade
   that always matches your database.
 </p>
@@ -65,14 +65,14 @@ when the phone has been still for a long time. If the
 connection drops, in an elevator or on weak Wi-Fi, the phone asks again once
 it is back, so nothing is lost. A message read on another phone disappears
 from this one. On the web, browsers get the same notifications through Web
-Push ([Web](#web)).
+Push ([Web](#web)), and iPhones through Apple's push service ([iOS](#ios)).
 
 ## Who it is for
 
 It is for company phones without Google, fleets that install the app from a
 file instead of the Play Store, and teams that run their own Supabase server.
-It is not for iPhones, which do not let an app keep a connection open in the
-background. If your app is on the Play Store and every user has Google, use
+iPhones do not let an app keep a connection open in the background, so there
+it goes through Apple and needs a paid Apple Developer account. If your app is on the Play Store and every user has Google, use
 Firebase: it shares one connection among all the apps on a phone. The cost is
 real: each phone holds a connection to your server while its screen is on.
 Android also shows a small "connected" notification unless the app is exempt
@@ -99,6 +99,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
   [sign out](#4-sign-out) · [send](#5-send-a-notification) ·
   [taps](#6-handle-taps)
 - [Web](#web)
+- [iOS](#ios)
 - [Your own data instead of the inbox](#your-own-data-instead-of-the-inbox)
 - [Reply from the notification](#reply-from-the-notification)
 - [Mark as read from the notification](#mark-as-read-from-the-notification)
@@ -144,7 +145,7 @@ on the rest, without sending twice, in [doc/with-fcm.md](doc/with-fcm.md).
 
 | Android | iOS | Web | Desktop |
 |---|---|---|---|
-| ✅ 7.0+ | ❌ iOS does not allow a background socket; use APNs | ✅ from 0.2.0, through Web Push, in browsers with the Push API ([Web](#web)) | ❌ |
+| ✅ 7.0+ | ✅ 13+ from 0.6.0, through APNs, with a paid Apple Developer account ([iOS](#ios)); not yet checked on an iPhone | ✅ from 0.2.0, through Web Push, in browsers with the Push API ([Web](#web)) | ❌ |
 
 On other platforms every call is a no-op once `start` has checked its
 arguments, except `device()`, which throws, so
@@ -355,7 +356,9 @@ await supabase.auth.signOut();
 
 `forgetDevice` deletes the pair, so the next person to sign in on this phone
 gets a new one. Unregistering is best effort: without a network the row stays
-on the server, but no phone holds its secret any more.
+on the server, but no phone holds its secret any more. An iPhone also stops
+taking pushes, which the server still sends to that row, and the next user's
+`start` takes the phone's token from it.
 
 Sessions also end without your sign-out button: a password change, a revoked
 session, a refresh that fails. Stop the service on every sign-out, or the next
@@ -774,6 +777,121 @@ Limits on the web:
 - One signal posts all its users' browser endpoints in one request: an
   announcement to thousands of browsers at once is one call to the function,
   which sends them all in parallel.
+
+## iOS
+
+> iOS support needs 0.6.0 or later, and `realtime_push.sql` run again. It is
+> built from Apple's documentation and **not yet checked on an iPhone**.
+
+iOS lets no app keep a connection open in the background, so an iPhone gets
+its notifications through Apple's push service, APNs. `realtime_push_signal`
+hands the user's iPhones to an Edge Function, which reads what is new for each
+one, builds the alert and sends it signed with your team's key. One
+`realtime_push_send` reaches Android, the web and iOS.
+
+**What a notification says goes through Apple**, unlike on Android and the
+web, where the signal is empty: iOS shows a push without running the app, so
+its text has to be in it. For an entry with `lockScreen`, `'hidden'` or
+`'redacted'`, only its `id` and `publicTitle` go; without a `publicTitle`, the
+alert says "New notification", in English.
+
+You need a paid Apple Developer account: a free one cannot turn on push.
+
+1. In your [Apple Developer account](https://developer.apple.com/account/resources/authkeys/list),
+   create a key with Apple Push Notifications service (APNs), for both the
+   sandbox and production. Download its `.p8` file (Apple gives it once) and
+   note the key id and your team id.
+
+2. Deploy the function, from your Supabase project's folder:
+
+   ```sh
+   mkdir -p supabase/functions/realtime-push-apns
+   curl -o supabase/functions/realtime-push-apns/index.ts \
+     https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.0/supabase/functions/realtime-push-apns/index.ts
+   secret=$(openssl rand -hex 32); echo "$secret"
+   supabase secrets set REALTIME_PUSH_SECRET="$secret" \
+     APNS_KEY_ID=<key id> APNS_TEAM_ID=<team id> \
+     APNS_PRIVATE_KEY="$(cat AuthKey_<key id>.p8)"
+   supabase functions deploy realtime-push-apns --no-verify-jwt
+   ```
+
+   With the [web](#web) function deployed too, keep its `REALTIME_PUSH_SECRET`:
+   the two share it.
+
+3. Turn on `pg_net` (Database → Extensions) and tell the database where the
+   function is:
+
+   ```sql
+   insert into public.realtime_push_apns_config (url, secret)
+   values ('https://<ref>.supabase.co/functions/v1/realtime-push-apns', '<the secret from step 2>')
+   on conflict (id) do update set url = excluded.url, secret = excluded.secret;
+   ```
+
+   Without that row, or without `pg_net`, iOS devices are skipped with a
+   warning; the others are signalled either way.
+
+4. In Xcode, open `ios/Runner.xcworkspace` and, under Runner → Signing &
+   Capabilities, add **Push Notifications**, and **Background Modes** with
+   Remote notifications checked. Then hand the app's pushes to the package in
+   `ios/Runner/AppDelegate.swift`:
+
+   ```swift
+   import supabase_realtime_push
+
+   // in application(_:didFinishLaunchingWithOptions:), before the return
+   SupabaseRealtimePushPlugin.attach(to: self)
+   ```
+
+   It is there, and not in the plugin's own registration, because iOS can
+   start the app in the background, for a reply say, with no screen and no
+   Flutter engine. It makes `AppDelegate` the notification center's delegate,
+   which Flutter shares among the plugins, and adds the package's button
+   categories to yours: an app that sets its own does it before this line.
+
+5. In the app, the code of [step 3](#3-register-and-start-after-sign-in), as
+   on Android. `device()` registers the phone as `ios`, `start` gets its token
+   from Apple and sends it to the database, and the battery calls do nothing.
+
+The alert has the entry's `title`, `body`, `badge` and `group`, a sound unless
+it is `silent`, and Reply and "Mark as read" where the entry has `reply` and
+`markRead`, both answered without opening the app, as on Android. A tap
+reaches `taps` or `launchTap()` with the same `id` and `data`. Each `revision`
+alerts once, and one the user swiped away stays away until it grows.
+`snapshots`, `lastSnapshot()`, `lastError()` and `setFocus()` work; the
+snapshot is read when the app starts or comes back to the screen, and when a
+push reaches it.
+
+Not on iOS: `actions` buttons (iOS wants them declared when the app starts),
+pictures, channels and their sounds, `progress`, `ongoing`, `time`, the "+N
+more" summary, `onScreen`, `onBackgroundSnapshot` and delivery receipts.
+
+Limits on iOS:
+
+- **Removing a notification read on another device is best effort.** Only the
+  app can remove one, and iOS decides when to wake it: a few times an hour
+  according to Apple, and never after the user swiped the app away from the app
+  switcher. What is left goes when the app opens. The same holds for one that
+  expired, and for the badge, until the next alert brings it.
+- `stop`, and a device the database rejects, turn off remote pushes for the
+  whole app, another provider's too, until that one registers again. Where
+  `start` never ran, `stop` touches neither them nor the badge.
+- What arrives while the user has the app's notifications turned off counts as
+  sent: turned on again, it does not show until its `revision` grows. The app
+  lists it.
+- A changed entry with the same `revision` (a quiet update) does not reach the
+  phone.
+- While the phone is offline, Apple keeps only the newest notification of the
+  app. The app lists the rest when it opens.
+- A notification Apple did not take (its service down, a wrong key) goes with
+  that phone's next signal, not before.
+- A push holds 4 KB: past it, `data` is left out first, then the end of the
+  text is cut. A tap then has the `id` and no `data`, as it has on an entry
+  with `lockScreen`.
+- Apple says when a token is gone (the app was uninstalled): the device stays
+  without one, `no push subscription` in [device health](#device-health),
+  until the app's next `start`.
+- A build from Xcode gets a sandbox token, TestFlight and the App Store a
+  production one. The app says which, so one key and one function serve both.
 
 ## Your own data instead of the inbox
 
@@ -1464,8 +1582,8 @@ testWidgets('shows the unread count', (tester) async {
   `taps` becomes the next `launchTap`. Sent before the app's first call to the
   package, Flutter holds the latest one until that call has reached Android,
   as on a phone: a held tap is never that call's `launchTap`.
-- The package calls it on Android only, the platform `flutter test` runs as
-  unless a test sets `debugDefaultTargetPlatformOverride`.
+- The package calls it on Android, the platform `flutter test` runs as unless
+  a test sets `debugDefaultTargetPlatformOverride`, and on iOS only.
 
 ## Battery and the "connected" notification
 
@@ -1600,14 +1718,17 @@ select user_id, seen_at, problem, info ->> 'appVersion' as app_version
   not grant the permission on Android 13+.
 - `channel off`: the user turned off one of the package's message channels.
 - `no push subscription`: a browser whose push service dropped its
-  subscription ([Web](#web)), until the app's next `start`.
+  subscription ([Web](#web)), or an iPhone without a token ([iOS](#ios)),
+  until the app's next `start`.
 
 A browser reports `notifications` (the permission is granted), `locale` and
 `timeZone` only: at `start`, also when the user refused the permission there,
 and after a push whose snapshot it applies, when one of them changed. A
 browser that blocked notifications later gets no push to report it with:
 it shows `no push subscription` once its push service drops the
-subscription, and `notifications off` at the app's next `start`.
+subscription, and `notifications off` at the app's next `start`. An iPhone
+reports the same three and `appVersion`, after each snapshot it reads, when one
+of them changed. Neither is ever `unseen for 2 days`.
 
 `info` is the phone's latest report (`exempt`, `notifications`,
 `mutedChannels`, `foregroundService`, `sdk`, `appVersion`, `locale`, its
@@ -1727,6 +1848,8 @@ minutes or more. So, for an app already in use:
   ([Private channels](#private-channels)).
 - Content needs the secret, which is 256 random bits; the database stores only
   its sha256.
+- On iOS what a notification says passes through Apple, except on an entry
+  with `lockScreen`, which sends its `id` and `publicTitle` only ([iOS](#ios)).
 - The service never uses the user's session. Sharing the app's refresh token
   with a second owner would trip GoTrue's refresh-token reuse detection and
   sign the user out.
@@ -1757,7 +1880,8 @@ minutes or more. So, for an app already in use:
   health](#device-health)). That is all: no notification content, and nothing
   that identifies the phone or its user beyond the row it already has. Only
   `service_role` can read it. A browser reports only whether its notifications
-  are on, its language and its time zone. The database keeps only the keys it
+  are on, its language and its time zone, and an iPhone those and the app's
+  version. The database keeps only the keys it
   knows, refuses a report over 4 KB, and a report signals nothing.
 
 Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
@@ -1773,7 +1897,9 @@ Report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
   have this limit, because Google holds that connection for every app. A
   phone that is plugged in can keep the connection with
   [`keepAliveWhileCharging`](#plugged-in).
-- Android, and the web through Web Push ([Web](#web)); no iOS app or desktop.
+- Android, the web through Web Push ([Web](#web)) and iOS through APNs, where
+  removing a notification read elsewhere is best effort ([iOS](#ios)); no
+  desktop.
 - One Realtime connection per Android device while its screen is on, or
   while it is plugged in with `keepAliveWhileCharging` (see the self-hosted
   limit above).
@@ -1850,6 +1976,10 @@ there is one; never the error's message.
 | `foreground not allowed from the background` | Android 12+ killed the service and the app is not exempt; it comes back when the app opens, and until then the watchdog reads the snapshot every few minutes |
 | `UnknownServiceException` | Android blocks cleartext `http` to the Supabase URL; use `https`, or allow that host (see [Flutter](#2-flutter)) |
 | `snapshot failed: TypeError` or `TimeoutError` | Web: the browser could not reach Supabase, or the read took over 10 s |
+| `start_failed` naming `AppDelegate.swift`, on an iPhone | The line of [iOS](#ios) step 4 is missing |
+| `APNs registration failed: NSCocoaErrorDomain 3000` | The app is signed without the Push Notifications capability ([iOS](#ios) step 4) |
+| `realtime_push_register: unsupported platform`, on an iPhone | The database runs a `realtime_push.sql` from before iOS: run it again |
+| `push failed: HTTP 403 InvalidProviderToken`, in the Edge Function's log | `APNS_KEY_ID`, `APNS_TEAM_ID` and `APNS_PRIVATE_KEY` are not of the same key ([iOS](#ios) step 2) |
 | `notification not posted: no permission`, or nothing arrives while `status()` is `running` | The user turned off the app's notifications or its messages channel: `areNotificationsEnabled()` is false; offer `openNotificationSettings()` |
 | `small icon '<name>' not found, using the app icon` or `sound '<name>' not found in res/raw, using the default sound` | No such resource, or a release build that shrinks resources removed it: [keep it](#keep-what-start-names-by-name) |
 | Nothing at all | `start` was never called on this install (`status()` is `unregistered`), or `stop` turned it off (`stopped`) |

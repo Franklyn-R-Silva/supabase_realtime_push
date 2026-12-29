@@ -88,8 +88,12 @@
 --   - Web: a browser holds no socket, so its signal is an empty Web Push sent
 --     by the realtime-push-web Edge Function. Deploy it, then insert its URL
 --     and secret into realtime_push_web_config (README "Web").
+--   - iOS: an iPhone holds no socket either, and a push there shows without
+--     running the app: the realtime-push-apns Edge Function builds the alert
+--     from the snapshot and sends it through Apple. Deploy it, then insert its
+--     URL and secret into realtime_push_apns_config (README "iOS").
 --
--- Contract: doc/contract.md, sections 1, 2, 3, 7, 9, 10 and 11.
+-- Contract: doc/contract.md, sections 1, 2, 3, 7, 9, 10, 11 and 12.
 
 -- =============================================================================
 -- Devices
@@ -126,10 +130,16 @@ alter table public.realtime_push_devices
   add column if not exists reported_at timestamptz;
 
 -- A web device's push subscription, as the browser gives it: {"endpoint",
--- "keys": {"p256dh", "auth"}}. Null on Android, and on the web until start
--- sends one or once its push service says it is gone.
+-- "keys": {"p256dh", "auth"}}, or an iOS device's {"token", "env", "bundle"}.
+-- Null on Android, and elsewhere until start sends one or once its push
+-- service says it is gone.
 alter table public.realtime_push_devices
   add column if not exists subscription jsonb;
+
+-- iOS only: the last revision pushed of each notification id, so that each
+-- alerts once per revision. The phone keeps this on Android and the web.
+alter table public.realtime_push_devices
+  add column if not exists pushed jsonb not null default '{}';
 
 -- No policies on purpose: only the functions below touch this table.
 alter table public.realtime_push_devices enable row level security;
@@ -161,7 +171,7 @@ begin
   if p_secret is null or p_secret !~ '^[A-Za-z0-9_-]{43}$' then
     raise exception 'realtime_push_register: invalid secret' using errcode = '22023';
   end if;
-  if p_platform is null or p_platform not in ('android', 'web') then
+  if p_platform is null or p_platform not in ('android', 'web', 'ios') then
     raise exception 'realtime_push_register: unsupported platform' using errcode = '22023';
   end if;
 
@@ -183,13 +193,14 @@ begin
 
   -- Reinstalling the app makes a new pair and orphans the old one. Devices of
   -- this user that have not fetched a snapshot for 60 days go away here. A
-  -- browser reads only when woken, so a subscribed one stays until its push
-  -- service says it is gone (realtime_push_web_gone).
+  -- browser reads only when woken and an iPhone when its app opens, so a
+  -- subscribed one stays until its push service says it is gone
+  -- (realtime_push_web_gone, realtime_push_apns_result).
   delete from public.realtime_push_devices d
    where d.user_id = v_user
      and d.topic <> p_topic
      and d.seen_at < now() - interval '60 days'
-     and (d.platform <> 'web' or d.subscription is null);
+     and (d.platform = 'android' or d.subscription is null);
 
   -- Every signal fans out to each device, so a script registering thousands
   -- of pairs on one account would make every notification cost thousands of
@@ -202,12 +213,16 @@ begin
 end;
 $$;
 
--- Called by a web device without a session, like the snapshot, once its start
--- has subscribed to push: true once stored, null for a wrong pair or a device
--- that is not 'web'. Anything but an object with an endpoint on a browser's
--- push service and its two keys, at most 4 KB, is error 22023: the Edge
--- Function posts to that URL, so any other host would let any signed-in user
--- aim the project's requests at it.
+-- Called by a web or iOS device without a session, like the snapshot, once its
+-- start has subscribed to push: true once stored, null for a wrong pair or a
+-- device of another platform. From a browser, anything but an object with an
+-- endpoint on a browser's push service and its two keys, at most 4 KB, is error
+-- 22023: the Edge Function posts to that URL, so any other host would let any
+-- signed-in user aim the project's requests at it. From an iPhone (an object
+-- with a token), so is a token that is not hex, which goes in Apple's URL, an
+-- env other than sandbox or production, or a bundle that is not a bundle id.
+-- Its "restart": true, after a stop cleared the phone, is not stored: it forgets
+-- what was pushed, so what is unread is sent again.
 create or replace function public.realtime_push_subscribe(p_topic text, p_secret text, p_subscription jsonb)
 returns boolean
 language plpgsql
@@ -215,7 +230,50 @@ volatile
 security definer
 set search_path = ''
 as $$
+declare
+  v_old     jsonb;
+  v_restart boolean;
 begin
+  if jsonb_typeof(p_subscription) = 'object' and p_subscription ? 'token' then
+    v_restart := coalesce(p_subscription -> 'restart' = 'true', false);
+    p_subscription := p_subscription - 'restart';
+    -- No fixed token length: Apple says not to assume one.
+    if octet_length(p_subscription::text) > 4096
+       or not coalesce(p_subscription ->> 'token' ~ '^[0-9a-f]+$'
+                       and p_subscription ->> 'env' in ('sandbox', 'production')
+                       and p_subscription ->> 'bundle' ~ '^[A-Za-z0-9.-]+$', false) then
+      raise exception 'realtime_push_subscribe: not an APNs token with its env and bundle, at most 4 KB'
+        using errcode = '22023';
+    end if;
+
+    select d.subscription into v_old
+      from public.realtime_push_devices d
+     where d.topic = p_topic
+       and d.secret_hash = sha256(convert_to(p_secret, 'UTF8'))
+       and d.platform = 'ios'
+       for update;
+    if not found then
+      return null;
+    end if;
+    -- Every start sends the token. A new one gets what is unread now, as a join does.
+    if v_restart or v_old is distinct from p_subscription then
+      -- A phone has one token for the app: the pair of a user who signed out
+      -- offline is still registered with it, and their alerts, content included,
+      -- would show to whoever signed in after them.
+      update public.realtime_push_devices
+         set subscription = null
+       where platform = 'ios'
+         and topic <> p_topic
+         and subscription ->> 'token' = p_subscription ->> 'token';
+      update public.realtime_push_devices
+         set subscription = p_subscription,
+             pushed = case when v_restart then '{}' else pushed end
+       where topic = p_topic;
+      perform public.realtime_push_wake_apns(array[p_topic]);
+    end if;
+    return true;
+  end if;
+
   if jsonb_typeof(p_subscription) is distinct from 'object'
      or octet_length(p_subscription::text) > 4096
      or jsonb_typeof(p_subscription -> 'endpoint') is distinct from 'string'
@@ -862,9 +920,9 @@ select d.user_id,
        d.info,
        d.reported_at,
        nullif(concat_ws(', ',
-         -- A browser reads the snapshot only when woken or started: quiet days are normal there.
-         case when d.platform <> 'web' and d.seen_at < now() - interval '2 days' then 'unseen for 2 days' end,
-         case when d.platform = 'web' and d.subscription is null then 'no push subscription' end,
+         -- A browser or an iPhone reads the snapshot only when woken or started: quiet days are normal there.
+         case when d.platform = 'android' and d.seen_at < now() - interval '2 days' then 'unseen for 2 days' end,
+         case when d.platform <> 'android' and d.subscription is null then 'no push subscription' end,
          case when d.info -> 'exempt' = 'false' then 'not exempt' end,
          case when d.info -> 'notifications' = 'false' then 'notifications off' end,
          -- A message channel: the "connected" one is the user's to hide.
@@ -967,6 +1025,17 @@ create table if not exists public.realtime_push_web_config (
 alter table public.realtime_push_web_config enable row level security;
 revoke all on table public.realtime_push_web_config from public, anon, authenticated;
 
+-- The same for iOS: the realtime-push-apns Edge Function (README "iOS").
+create table if not exists public.realtime_push_apns_config (
+  id     boolean primary key default true check (id),
+  url    text not null,
+  secret text not null
+);
+
+-- No policies on purpose: it holds a secret, read only by the function below.
+alter table public.realtime_push_apns_config enable row level security;
+revoke all on table public.realtime_push_apns_config from public, anon, authenticated;
+
 -- Project-wide settings, one row, kept when this file runs again.
 -- private_channels: signal Android devices on private Realtime channels, for
 -- an app that starts with privateChannel: true (README "Private channels"):
@@ -1024,12 +1093,148 @@ exception when others then
 end;
 $$;
 
+-- Wakes iOS devices, like realtime_push_wake_web: the Edge Function then takes
+-- what is new for each topic (realtime_push_apns_take) and sends it. No content
+-- goes through pg_net. p_deleted: the subscriptions of deleted devices, whose
+-- rows it can no longer read.
+create or replace function public.realtime_push_wake_apns(p_topics text[], p_deleted jsonb default '[]')
+returns void
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_config public.realtime_push_apns_config;
+  v_count  int := coalesce(cardinality(p_topics), 0) + jsonb_array_length(p_deleted);
+begin
+  if v_count = 0 then
+    return;
+  end if;
+  select * into v_config from public.realtime_push_apns_config;
+  if not found then
+    raise warning 'realtime_push_wake_apns: % iOS device(s) skipped, realtime_push_apns_config is empty', v_count;
+    return;
+  end if;
+  -- shortcut: one request with every device of the signal; chunk it once one signal wakes thousands of iPhones.
+  perform net.http_post(
+    url     := v_config.url,
+    body    := jsonb_build_object('topics', coalesce(p_topics, '{}'), 'deleted', p_deleted),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'X-Realtime-Push-Secret', v_config.secret)
+  );
+exception when others then
+  raise warning 'realtime_push_wake_apns: % (%)', sqlerrm, sqlstate;
+end;
+$$;
+
+-- Called by the realtime-push-apns Edge Function: for each of these iOS devices
+-- with a token, its topic, subscription, the snapshot's badge and the entries
+-- to alert for, those at a revision above the one last pushed. It remembers
+-- them as pushed before they are sent, under a lock, so that two signals at
+-- once never ring twice; realtime_push_apns_result gives back what failed. An
+-- id that left the snapshot is remembered too, as on Android (at most 200):
+-- pushed out by newer ones, it may come back at the same revision.
+create or replace function public.realtime_push_apns_take(p_topics text[])
+returns jsonb
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  v_device   record;
+  v_snapshot jsonb;
+  v_new      jsonb;
+  v_pushed   jsonb;
+  v_result   jsonb := '[]';
+begin
+  for v_device in
+    select d.topic, d.user_id, d.subscription, d.pushed
+      from public.realtime_push_devices d
+     where d.topic = any (p_topics)
+       and d.platform = 'ios'
+       and d.subscription is not null
+     order by d.topic
+       for update
+  loop
+    -- Its own block: one user your realtime_push_snapshot_for fails for must not hold the others' alerts.
+    begin
+      perform set_config('realtime_push.device', v_device.topic, true);
+      v_snapshot := public.realtime_push_snapshot_for(v_device.user_id);
+      -- The entries a phone keeps (doc/contract.md section 3): valid, the first of each id, of the first 50.
+      with listed as (
+        select distinct on (t.e ->> 'id') t.e, t.pos, t.e ->> 'id' as id, (t.e ->> 'revision')::numeric as revision
+          from jsonb_array_elements(case when jsonb_typeof(v_snapshot -> 'notifications') = 'array'
+                                         then v_snapshot -> 'notifications' end) with ordinality as t (e, pos)
+         where t.pos <= 50
+           and jsonb_typeof(t.e -> 'id') = 'string'
+           and t.e ->> 'id' <> ''
+           and jsonb_typeof(t.e -> 'revision') = 'number'
+           and jsonb_typeof(t.e -> 'title') = 'string'
+           and case when jsonb_typeof(t.e -> 'expiresAt') = 'number'
+                    then (t.e ->> 'expiresAt')::numeric > extract(epoch from now()) * 1000
+                    else true end
+         order by t.e ->> 'id', t.pos
+      ),
+      remembered as (
+        select coalesce(l.id, p.id) as id, greatest(l.revision, p.revision::numeric) as revision
+          from listed l
+          full join jsonb_each_text(v_device.pushed) as p (id, revision) on p.id = l.id
+         order by l.id is null, 2 desc
+         limit 250
+      )
+      select (select jsonb_agg(l.e order by l.pos)
+                from listed l
+               where l.revision > coalesce((v_device.pushed ->> l.id)::numeric, l.revision - 1)),
+             (select jsonb_object_agg(r.id, r.revision) from remembered r)
+        into v_new, v_pushed;
+
+      update public.realtime_push_devices set pushed = coalesce(v_pushed, '{}') where topic = v_device.topic;
+      v_result := v_result || jsonb_build_object(
+        'topic', v_device.topic,
+        'subscription', v_device.subscription,
+        'badge', v_snapshot -> 'badge',
+        'notifications', coalesce(v_new, '[]'));
+    exception when others then
+      raise warning 'realtime_push_apns_take: % (%)', sqlerrm, sqlstate;
+    end;
+  end loop;
+  return v_result;
+end;
+$$;
+
+-- Called by the realtime-push-apns Edge Function after sending. p_gone: the
+-- tokens Apple says are gone; the device stays, without one, until its next
+-- start. p_failed: [{"topic", "id", "revision"}] of what Apple did not take,
+-- forgotten as pushed, so the device's next signal sends it, unless a newer
+-- revision went out meanwhile.
+create or replace function public.realtime_push_apns_result(p_gone text[], p_failed jsonb)
+returns void
+language sql
+volatile
+security definer
+set search_path = ''
+as $$
+  update public.realtime_push_devices
+     set subscription = null
+   where platform = 'ios'
+     and subscription ->> 'token' = any (p_gone);
+  update public.realtime_push_devices d
+     set pushed = d.pushed - array(select f ->> 'id'
+                                     from jsonb_array_elements(p_failed) f
+                                    where f ->> 'topic' = d.topic
+                                      and d.pushed -> (f ->> 'id') = f -> 'revision')
+   where d.platform = 'ios'
+     and d.topic in (select f ->> 'topic' from jsonb_array_elements(p_failed) f);
+$$;
+
 -- Never raises: a push must not fail the write that caused it.
 -- Skips Android devices unseen for 60 days (an uninstalled app never comes
 -- back to be cleaned up): every live device stamps seen_at on each join and
 -- watch, and one that returns reads the snapshot when it joins, so nothing is
 -- lost. A web device is seen only when woken, so none is skipped: its push
--- service answers 410 once the browser is gone, and the subscription goes.
+-- service answers 410 once the browser is gone, and the subscription goes. So
+-- for an iOS device, seen when its app opens.
 -- p_devices adds single devices by topic (rows sent with p_device).
 drop function if exists public.realtime_push_signal(uuid[]);
 create or replace function public.realtime_push_signal(p_users uuid[], p_devices text[] default null)
@@ -1046,13 +1251,19 @@ begin
      where (d.user_id = any (p_users) or d.topic = any (p_devices))
        and d.platform = 'web'
        and d.subscription is not null));
-  -- Its own block: a failure must not undo the web push pg_net queued above.
+  perform public.realtime_push_wake_apns(array(
+    select d.topic
+      from public.realtime_push_devices d
+     where (d.user_id = any (p_users) or d.topic = any (p_devices))
+       and d.platform = 'ios'
+       and d.subscription is not null));
+  -- Its own block: a failure must not undo the pushes pg_net queued above.
   begin
     perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic,
                           coalesce((select c.private_channels from public.realtime_push_config c), false))
        from public.realtime_push_devices d
       where (d.user_id = any (p_users) or d.topic = any (p_devices))
-        and d.platform <> 'web'
+        and d.platform = 'android'
         and d.seen_at > now() - interval '60 days';
   exception when others then
     raise warning 'realtime_push_signal: % (%)', sqlerrm, sqlstate;
@@ -1201,7 +1412,8 @@ $$;
 -- notifications and stops. Nothing else would ever signal that topic again.
 -- Skips Android devices unseen for 60 days, like realtime_push_signal: a bulk
 -- cleanup of dead devices must not spend the tenant's events per second. A
--- web device is pushed, reads null the same way and unsubscribes. Never raises.
+-- web or iOS device is pushed, reads null the same way and unsubscribes.
+-- Never raises.
 create or replace function public.realtime_push_devices_deleted()
 returns trigger
 language plpgsql
@@ -1211,12 +1423,14 @@ as $$
 begin
   perform public.realtime_push_wake_web(array(
     select d.subscription ->> 'endpoint' from deleted d where d.platform = 'web' and d.subscription is not null));
-  -- Its own block: a failure must not undo the web push pg_net queued above.
+  perform public.realtime_push_wake_apns('{}', (
+    select coalesce(jsonb_agg(d.subscription), '[]') from deleted d where d.platform = 'ios' and d.subscription is not null));
+  -- Its own block: a failure must not undo the pushes pg_net queued above.
   begin
     perform realtime.send('{}'::jsonb, 'changed', 'push:' || d.topic,
                           coalesce((select c.private_channels from public.realtime_push_config c), false))
        from deleted d
-      where d.platform <> 'web'
+      where d.platform = 'android'
         and d.seen_at > now() - interval '60 days';
   exception when others then
     raise warning 'realtime_push_devices_deleted: % (%)', sqlerrm, sqlstate;
@@ -1296,7 +1510,7 @@ as $$
      where jsonb_typeof(e -> k) = 'string' and e ->> k not like 'https://%'
     union all
     -- Close to the phone's count, not exact: jsonb's text has a space after each : and ,.
-    select pos, 'data is over 4 KB: entry skipped', true
+    select pos, 'data is over 4 KB: entry skipped, on iOS sent without data', true
       from entries
      where jsonb_typeof(e -> 'data') = 'object' and octet_length((e -> 'data')::text) > 4096
     union all
@@ -1304,9 +1518,10 @@ as $$
       from entries
      where jsonb_typeof(e -> 'lockScreen') <> 'null' and e -> 'lockScreen' not in ('"hidden"', '"redacted"')
     union all
+    -- With "hidden" only iOS shows it (section 12).
     select pos, 'publicTitle without lockScreen "redacted": ignored', false
       from entries
-     where jsonb_typeof(e -> 'publicTitle') = 'string' and e -> 'lockScreen' is distinct from '"redacted"'
+     where jsonb_typeof(e -> 'publicTitle') = 'string' and coalesce(e -> 'lockScreen', 'null') = 'null'
     union all
     -- The phone reads value and max as 32-bit integers: 3.0 is not one. The case keeps the casts off anything but numbers.
     select pos, 'progress is not {"value": n, "max": m} (whole numbers, 0 <= n <= m, 0 < m <= 2147483647) '
@@ -1407,6 +1622,9 @@ revoke all on function public.realtime_push_delivered(text, text, jsonb) from pu
 revoke all on function public.realtime_push_signal(uuid[], text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_wake_web(text[]) from public, anon, authenticated;
 revoke all on function public.realtime_push_web_gone(text[]) from public, anon, authenticated;
+revoke all on function public.realtime_push_wake_apns(text[], jsonb) from public, anon, authenticated;
+revoke all on function public.realtime_push_apns_take(text[]) from public, anon, authenticated;
+revoke all on function public.realtime_push_apns_result(text[], jsonb) from public, anon, authenticated;
 revoke all on function public.realtime_push_signal_due() from public, anon, authenticated;
 revoke all on function public.realtime_push_notifications_changed() from public, anon, authenticated;
 revoke all on function public.realtime_push_devices_deleted() from public, anon, authenticated;
@@ -1430,3 +1648,5 @@ grant execute on function public.realtime_push_signal(uuid[], text[]) to service
 grant execute on function public.realtime_push_signal_due() to service_role;
 grant execute on function public.realtime_push_check(uuid) to service_role;
 grant execute on function public.realtime_push_web_gone(text[]) to service_role;
+grant execute on function public.realtime_push_apns_take(text[]) to service_role;
+grant execute on function public.realtime_push_apns_result(text[], jsonb) to service_role;

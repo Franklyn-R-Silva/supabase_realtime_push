@@ -14,8 +14,9 @@ on the approach before you spend the time. Questions go to
 |---|---|
 | `lib/` | The Dart API apps call |
 | `android/` | The native service: Realtime client, snapshot fetch, notifications |
+| `ios/` | The Swift side: the APNs token, taps, Reply and clearing what was read elsewhere |
 | `web/realtime_push_sw.js` | The web side's service worker, a web-only package asset |
-| `supabase/` | The SQL your project runs (tables and functions the service talks to), and the Edge Function that wakes browsers |
+| `supabase/` | The SQL your project runs (tables and functions the service talks to), and the Edge Functions that wake browsers and push to iPhones |
 | `doc/contract.md` | How the three talk to each other. Change it in the same PR as the code |
 | `example/` | A small app that registers the device and starts the service |
 | `tool/loadtest/` | The load test: thousands of simulated devices in k6, run by hand before a release that changes the socket, the signal or the SQL ([its README](tool/loadtest/README.md)). Not in the package |
@@ -30,6 +31,8 @@ flutter test
 flutter test --platform chrome test/web_test.dart  # needs Chrome
 # Kotlin unit tests (from example/android, after `flutter build apk --config-only` in example/)
 ./gradlew :supabase_realtime_push:testDebugUnitTest
+# Swift unit tests (from example/ios on a Mac, after `flutter build ios --simulator --debug` in example/)
+xcodebuild test -workspace Runner.xcworkspace -scheme Runner -destination 'platform=iOS Simulator,name=<an iPhone>'
 # SQL tests on a throwaway Postgres (needs Docker)
 tool/test_sql.sh
 # Edge Function, service worker and load test frame tests (needs Deno, or Docker as below)
@@ -42,7 +45,8 @@ CI runs the same checks on every PR.
 ## Tests
 
 Every change in behaviour comes with a test that fails without it: Dart in
-`test/`, Kotlin in `android/src/test/`, SQL in `supabase/test/`. A bug fix
+`test/`, Kotlin in `android/src/test/`, Swift in
+`example/ios/RunnerTests/`, SQL in `supabase/test/`. A bug fix
 starts with the test that shows the bug.
 
 ## End-to-end test
@@ -174,6 +178,21 @@ the example app, against a real project, before tagging:
 | `realtime_push_unregister` from SQL: the shade clears, status `rejected` | | | | |
 | Sign out: the shade clears, status `stopped` | | | | |
 
+On an iPhone, with a paid Apple Developer account and the setup in README "iOS"
+(the simulator and CI cover none of this):
+
+| Check | iOS 16 | Latest iOS |
+|---|---|---|
+| Send arrives with the app open, in the background and swiped away | | |
+| A build from Xcode (sandbox) and one from TestFlight (production): both arrive | | |
+| Same key again: replaced in place, one notification, one more sound | | |
+| Read on another device: leaves the phone, at the latest when the app opens; the badge follows | | |
+| `stop()`, then `start`: what is unread comes back | | |
+| Reply and "Mark as read" with the app swiped away: reach the database; a reply refused says "Not sent" | | |
+| Tap with the app swiped away: `launchTap()` has `{id, data}` | | |
+| `lockScreen: 'redacted'`: only `publicTitle` shows, also unlocked | | |
+| Sign out offline, sign in as another user: nothing of the first one arrives | | |
+
 ## Measuring delivery time
 
 README "Battery"'s delivery times are estimates until
@@ -190,8 +209,8 @@ touches the socket, the snapshot or the shade.
    date the top `CHANGELOG.md` section (`## x.y.z - YYYY-MM-DD`), sort its
    bullets into the [categories](#changelog), and update the README's `supabase_realtime_push: ^x.y.z` and the tag in
    `https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/vx.y.z/supabase/realtime_push.sql`
-   (README "1. Database" and `example/README.md`) and in the Edge Function's
-   URL (README "Web").
+   (README "1. Database" and `example/README.md`) and in the Edge Functions'
+   URLs (README "Web" and "iOS").
    `flutter pub publish --dry-run` must report 0 warnings.
 2. Merge it, then tag the merge commit and push the tag:
 
@@ -202,7 +221,8 @@ touches the socket, the snapshot or the shade.
 
 3. The tag runs [`release.yaml`](.github/workflows/release.yaml): analyze and
    the Dart tests, the Kotlin tests and lint
-   ([`android.yaml`](.github/workflows/android.yaml)), the SQL tests
+   ([`android.yaml`](.github/workflows/android.yaml)), the Swift tests
+   ([`ios.yaml`](.github/workflows/ios.yaml)), the SQL tests
    ([`sql.yaml`](.github/workflows/sql.yaml)), and a check that the tag matches
    `pubspec.yaml` and that step 1's README line and dated CHANGELOG heading name
    that version. Only when all of them pass does it upload to pub.dev, then

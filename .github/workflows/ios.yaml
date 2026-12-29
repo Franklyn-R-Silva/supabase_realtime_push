@@ -1,0 +1,57 @@
+name: ios
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ios/**
+      - example/ios/**
+      - .github/workflows/ios.yaml
+  pull_request:
+    branches: [main]
+    paths:
+      - ios/**
+      - example/ios/**
+      - .github/workflows/ios.yaml
+  # release.yaml runs it on every version tag, path filter or not.
+  workflow_call:
+
+permissions:
+  contents: read
+
+# Called from release.yaml, github.workflow is the caller's name: the prefix
+# keeps this group apart from the other workflow it calls.
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The Swift side builds only inside an app. A real push token and delivery need
+# an Apple Developer account and a phone: CONTRIBUTING "Before a release".
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # Also writes the generated Swift package the tests below build with.
+      - name: Build the example for the simulator
+        working-directory: example
+        run: flutter build ios --simulator --debug --no-codesign
+
+      - name: Swift unit tests
+        working-directory: example/ios
+        run: |
+          udid=$(xcrun simctl list devices available -j | jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid')
+          # On a parallel clone, xcodebuild leaves out why a test failed.
+          xcodebuild test -workspace Runner.xcworkspace -scheme Runner -destination "id=$udid" -parallel-testing-enabled NO

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.6.0 - Unreleased
+
+- iOS, through Apple's push service (APNs): `device()` and `start` register an
+  iPhone, and the `realtime_push_send` that reaches Android and the web reaches
+  it too. The new `realtime-push-apns` Edge Function builds each alert from
+  the snapshot, so on iOS **what a notification says goes through Apple**; an
+  entry with `lockScreen` sends its `id` and `publicTitle` only. Reply, "Mark
+  as read", taps, `badge`, `group`, `silent`, `snapshots`, `lastError()` and
+  `setFocus` work; buttons, pictures and channels do not, and removing a
+  notification read elsewhere is best effort. Needs a paid Apple Developer
+  account and the setup in README "iOS". Not yet checked on an iPhone. Run the
+  script again to get it.
+- **Breaking on iOS:** `isSupported` is now `true` there, so an app that checks
+  it registers and starts on iPhones too. Without the setup in README "iOS",
+  `realtime_push_register` fails (an older script) or `start` throws
+  `start_failed`. To keep iOS out, also check
+  `defaultTargetPlatform != TargetPlatform.iOS`. After a `start` there, `stop`
+  turns off remote pushes for the whole app, another provider's too.
+- `realtime_push_check` no longer reports a `publicTitle` with `lockScreen`
+  `"hidden"`, which iOS shows.
+
 ## 0.5.0 - 2026-12-10
 
 ### New features

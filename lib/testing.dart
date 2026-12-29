@@ -26,7 +26,8 @@ import 'supabase_realtime_push.dart';
 ///
 /// It answers the package's own platform channel, so the code under test calls
 /// [SupabaseRealtimePush] as usual. The calls reach it on Android, which is
-/// `flutter test`'s default target platform: elsewhere the package does nothing.
+/// `flutter test`'s default target platform, and iOS: elsewhere the package
+/// does nothing.
 class FakeSupabaseRealtimePush {
   /// Installs a fake for the current test and removes it when the test ends.
   /// Call it in a test or in `setUp`.

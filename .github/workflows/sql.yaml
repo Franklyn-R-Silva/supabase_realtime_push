@@ -43,8 +43,8 @@ jobs:
       - name: Run the SQL tests on Postgres 17
         run: tool/test_sql.sh
 
-      # The function that wakes browsers lives next to the SQL that calls it,
-      # and the service worker it wakes runs on what both answer. The load
+      # The functions that push to browsers and iPhones live next to the SQL that
+      # calls them, and the service worker one wakes runs on what both answer. The load
       # test's copy of the socket's frames and tool/measure's log parser ride along.
-      - name: Test the Edge Function, the service worker, the load test's frames and the measure parser
+      - name: Test the Edge Functions, the service worker, the load test's frames and the measure parser
         run: docker run --rm -v "$PWD:/w:ro" -w /w denoland/deno:2.5.6 test --allow-env supabase/functions/ web/ tool/loadtest/ tool/measure/
