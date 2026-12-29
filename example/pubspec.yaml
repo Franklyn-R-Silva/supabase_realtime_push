@@ -34,6 +34,9 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  # integration_test/fleet_test.dart reads the managed configuration with it, as
+  # doc/fleets.md says.
+  managed_configurations: ^1.2.0
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

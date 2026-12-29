@@ -5,5 +5,10 @@
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Debug builds only: lets the app reach a local `supabase start` over http. -->
-    <application android:usesCleartextTraffic="true"/>
+    <application android:usesCleartextTraffic="true">
+        <!-- Debug builds only: integration_test/fleet_test.dart reads these, main.dart does not. -->
+        <meta-data
+            android:name="android.content.APP_RESTRICTIONS"
+            android:resource="@xml/app_restrictions" />
+    </application>
 </manifest>

@@ -142,6 +142,37 @@ Google Chrome, from the repository root, after `supabase start`:
 example/integration_test/web_e2e.sh
 ```
 
+## Managed device test
+
+[`fleet.yaml`](.github/workflows/fleet.yaml) checks what
+[doc/fleets.md](doc/fleets.md) says a device owner can do, on an Android 14
+emulator with Google's
+[Test DPC](https://github.com/googlesamples/android-testdpc) as the device
+owner. It runs from Actions > fleet > Run workflow, and on PRs that change the
+test.
+
+[`example/integration_test/fleet.sh`](example/integration_test/fleet.sh) sends
+the device owner's commands through `adb` while `fleet_test.dart` runs in the
+example app. It checks that:
+
+- `POST_NOTIFICATIONS`, not granted at install, is granted by the device owner
+  and fixed by policy, so the user cannot change it;
+- the app reads `supabaseUrl` and `publishableKey` from its managed
+  configuration, as doc/fleets.md's Dart code does;
+- `requestNotificationPermission()` then returns `true` with no dialog;
+- `isIgnoringBatteryOptimizations()` is still `false`.
+
+It does not cover a work profile, an MDM's own console, or the Knox and Zebra
+battery allowlists, which need a real device.
+
+To run it yourself, on a new Android 13+ emulator with no account:
+
+```bash
+example/integration_test/fleet.sh
+```
+
+Test DPC stays the device owner; wipe the emulator's data to run it again.
+
 ## Changelog
 
 A change an app or its database would notice adds a bullet to `CHANGELOG.md`,
