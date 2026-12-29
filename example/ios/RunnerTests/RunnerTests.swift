@@ -51,6 +51,9 @@ final class FakeDatabase: URLProtocol {
 }
 
 final class RunnerTests: XCTestCase {
+  /// CI's simulator can take over 5 s to answer the first request.
+  private static let patience: TimeInterval = 30
+
   private var suite = ""
   private var store: Store!
   private var push: RealtimePush!
@@ -84,18 +87,18 @@ final class RunnerTests: XCTestCase {
       answer = $0
       answered.fulfill()
     }
-    wait(for: [answered], timeout: 5)
+    wait(for: [answered], timeout: Self.patience)
     return answer
   }
 
   private func wait(until condition: @escaping () -> Bool) {
-    wait(for: [expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)], timeout: 5)
+    wait(for: [expectation(for: NSPredicate { _, _ in condition() }, evaluatedWith: nil)], timeout: Self.patience)
   }
 
   private func finish(_ action: (@escaping () -> Void) -> Void) {
     let done = expectation(description: "done")
     action { done.fulfill() }
-    wait(for: [done], timeout: 5)
+    wait(for: [done], timeout: Self.patience)
   }
 
   func testThePairIsMadeOnceAndForgotten() throws {
@@ -125,6 +128,9 @@ final class RunnerTests: XCTestCase {
   func testAnEngineThatOnlyRegistersThePluginDoesNotTakeTheChannel() {
     let before = RealtimePush.shared.channel
     let engine = FlutterEngine(name: "background")
+    defer { engine.destroyContext() }
+    // It must have run to take a plugin; no such entrypoint, so none of its Dart does.
+    engine.run(withEntrypoint: "none")
     SupabaseRealtimePushPlugin.register(with: engine.registrar(forPlugin: "SupabaseRealtimePushPlugin")!)
     XCTAssertTrue(RealtimePush.shared.channel === before)
   }
@@ -288,7 +294,7 @@ final class RunnerTests: XCTestCase {
     _ = try turnOn()
     push.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data([0xab, 0x01]))
     let sent = expectation(for: NSPredicate { _, _ in !FakeDatabase.sent.isEmpty }, evaluatedWith: nil)
-    wait(for: [sent], timeout: 5)
+    wait(for: [sent], timeout: Self.patience)
     XCTAssertEqual(FakeDatabase.sent.first?.name, "realtime_push_subscribe")
     let subscription = FakeDatabase.sent.first?.body["p_subscription"] as? [String: String]
     XCTAssertEqual(subscription?["token"], "ab01")
