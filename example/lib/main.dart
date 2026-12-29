@@ -175,6 +175,8 @@ class _PushDemoState extends State<PushDemo> {
 
   @override
   Widget build(BuildContext context) {
+    // The battery exemption and the "connected" notification are Android's.
+    final isAndroid = Theme.of(context).platform == TargetPlatform.android;
     return Scaffold(
       appBar: AppBar(title: const Text('supabase_realtime_push')),
       body: ListView(
@@ -182,7 +184,7 @@ class _PushDemoState extends State<PushDemo> {
         children: [
           if (!SupabaseRealtimePush.isSupported)
             const Text(
-              'This plugin runs on Android and in browsers with Web Push.',
+              'This plugin runs on Android, iOS and browsers with Web Push.',
             )
           else if (!_configured)
             const Text(
@@ -217,21 +219,22 @@ class _PushDemoState extends State<PushDemo> {
                 ].join('\n'),
               ),
             ),
-            ListTile(
-              title: const Text('Battery exemption'),
-              subtitle: Text(
-                _exempt
-                    ? 'Granted: no "connected" notification'
-                    : 'Not granted: Android shows a "connected" notification',
+            if (isAndroid)
+              ListTile(
+                title: const Text('Battery exemption'),
+                subtitle: Text(
+                  _exempt
+                      ? 'Granted: no "connected" notification'
+                      : 'Not granted: Android shows a "connected" notification',
+                ),
+                trailing: _exempt
+                    ? null
+                    : TextButton(
+                        onPressed: _askExemption,
+                        child: const Text('Ask'),
+                      ),
               ),
-              trailing: _exempt
-                  ? null
-                  : TextButton(
-                      onPressed: _askExemption,
-                      child: const Text('Ask'),
-                    ),
-            ),
-            if (!_exempt)
+            if (isAndroid && !_exempt)
               ListTile(
                 title: const Text('"Connected" notification'),
                 subtitle: const Text(

@@ -69,11 +69,17 @@ jobs:
           fi
           exit $status
 
-  # The Kotlin and SQL tests. Their own runs are path-filtered and cannot be
+  # The Kotlin, Swift and SQL tests. Their own runs are path-filtered and cannot be
   # required on main, so a red one there would not stop a tag.
   android:
     name: android
     uses: ./.github/workflows/android.yaml
+    permissions:
+      contents: read
+
+  ios:
+    name: ios
+    uses: ./.github/workflows/ios.yaml
     permissions:
       contents: read
 
@@ -85,7 +91,7 @@ jobs:
 
   publish:
     name: publish
-    needs: [verify, android, sql]
+    needs: [verify, android, ios, sql]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # pub.dev only accepts an OIDC token from this repo, for a v{{version}} tag,

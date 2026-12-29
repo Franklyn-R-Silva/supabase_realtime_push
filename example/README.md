@@ -1,6 +1,6 @@
 # supabase_realtime_push example
 
-A small Android app that goes through the whole flow: sign in, register the
+A small app for Android and iOS that goes through the whole flow: sign in, register the
 device, start the service, get a notification sent from SQL, tap it and sign
 out. Every step is explained in the
 [package README](https://github.com/Franklyn-R-Silva/supabase_realtime_push#readme).
@@ -32,6 +32,12 @@ in the local Studio and set `SUPABASE_URL=http://10.0.2.2:54321`, the
 emulator's address for your computer (from a phone, use the computer's LAN
 address). Debug builds of this example allow cleartext `http`
 (`android/app/src/debug/AndroidManifest.xml`); a release build refuses it.
+
+**On an iPhone:** do the setup of the package README's
+[iOS](https://github.com/Franklyn-R-Silva/supabase_realtime_push#ios) section
+first. Its step 4 is already done here: only pick your team and a bundle id of
+yours in Xcode (Runner > Signing & Capabilities). It needs a paid Apple
+Developer account, because a free one cannot sign an app for push.
 
 ## Try it
 

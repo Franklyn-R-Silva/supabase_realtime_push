@@ -184,8 +184,8 @@ select d.user_id, d.seen_at, d.info, d.reported_at, null::text as problem from p
 do $$
 begin
   assert (select count(*) from pg_proc
-           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 25,
-         'twenty-five functions, no duplicates';
+           where pronamespace = 'public'::regnamespace and proname like 'realtime\_push\_%') = 28,
+         'twenty-eight functions, no duplicates';
   assert (select count(*) from pg_trigger
            where tgrelid = 'public.realtime_push_notifications'::regclass and not tgisinternal) = 3,
          'three triggers';
@@ -288,7 +288,7 @@ begin
   perform test.expect_error($q$select public.realtime_push_register(test.pad43('alice-x'), 'short')$q$, '22023');
   perform test.expect_error($q$select public.realtime_push_register(test.pad43('alice-x'), null)$q$, '22023');
   perform test.expect_error(
-    $q$select public.realtime_push_register(test.pad43('alice-x'), test.pad43('s'), 'ios')$q$, '22023');
+    $q$select public.realtime_push_register(test.pad43('alice-x'), test.pad43('s'), 'macos')$q$, '22023');
   perform test.expect_error(
     $q$select public.realtime_push_register(test.pad43('alice-x'), test.pad43('s'), null)$q$, '22023');
   perform test.act_as('authenticated');
@@ -327,6 +327,9 @@ begin
         ('public.realtime_push_subscribe(text, text, jsonb)', array['anon', 'authenticated']),
         ('public.realtime_push_wake_web(text[])', array[]::text[]),
         ('public.realtime_push_web_gone(text[])', array[]::text[]),
+        ('public.realtime_push_wake_apns(text[], jsonb)', array[]::text[]),
+        ('public.realtime_push_apns_take(text[])', array[]::text[]),
+        ('public.realtime_push_apns_result(text[], jsonb)', array[]::text[]),
         ('public.realtime_push_send(uuid, text, text, text, jsonb, boolean, timestamptz, timestamptz, text)', array[]::text[]),
         ('public.realtime_push_send_many(uuid[], text, text, text, jsonb, boolean, timestamptz, timestamptz, text)',
          array[]::text[]),
@@ -360,11 +363,18 @@ begin
          'service_role execute on check';
   assert has_function_privilege('service_role', 'public.realtime_push_web_gone(text[])', 'execute'),
          'service_role execute on web_gone';
+  assert has_function_privilege('service_role', 'public.realtime_push_apns_take(text[])', 'execute'),
+         'service_role execute on apns_take';
+  assert has_function_privilege('service_role', 'public.realtime_push_apns_result(text[], jsonb)', 'execute'),
+         'service_role execute on apns_result';
 
   foreach priv in array array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger'] loop
     assert not has_table_privilege('anon', 'public.realtime_push_web_config', priv), 'anon ' || priv || ' on web config';
     assert not has_table_privilege('authenticated', 'public.realtime_push_web_config', priv),
            'authenticated ' || priv || ' on web config';
+    assert not has_table_privilege('anon', 'public.realtime_push_apns_config', priv), 'anon ' || priv || ' on apns config';
+    assert not has_table_privilege('authenticated', 'public.realtime_push_apns_config', priv),
+           'authenticated ' || priv || ' on apns config';
     assert not has_table_privilege('anon', 'public.realtime_push_config', priv), 'anon ' || priv || ' on config';
     assert not has_table_privilege('authenticated', 'public.realtime_push_config', priv),
            'authenticated ' || priv || ' on config';
@@ -2193,6 +2203,234 @@ end
 $$;
 
 -- =============================================================================
+-- iOS
+-- =============================================================================
+
+\echo '== an iOS device registers, then stores its APNs token with its pair (a WARNING below is expected)'
+do $$
+declare
+  v_sub jsonb := '{"token": "ab01", "env": "sandbox", "bundle": "dev.example.app"}';
+  v_bad jsonb;
+begin
+  insert into auth.users (id) values (md5('frank')::uuid), (md5('grace')::uuid);
+  perform test.act_as('authenticated', md5('frank')::uuid);
+  perform public.realtime_push_register(test.pad43('frank-iphone'), test.pad43('frank-secret-1'), 'ios');
+  perform public.realtime_push_register(test.pad43('frank-ipad'), test.pad43('frank-secret-2'), 'ios');
+  perform public.realtime_push_register(test.pad43('frank-pixel'), test.pad43('frank-secret-3'));
+  perform public.realtime_push_register(test.pad43('frank-browser'), test.pad43('frank-secret-4'), 'web');
+
+  perform test.act_as('anon');
+  assert public.realtime_push_subscribe(test.pad43('frank-iphone'), test.pad43('frank-secret-2'), v_sub) is null,
+         'a wrong pair gets null';
+  assert public.realtime_push_subscribe(test.pad43('frank-pixel'), test.pad43('frank-secret-3'), v_sub) is null,
+         'so does an Android device';
+  assert public.realtime_push_subscribe(test.pad43('frank-browser'), test.pad43('frank-secret-4'), v_sub) is null,
+         'and a browser';
+  assert public.realtime_push_subscribe(test.pad43('frank-iphone'), test.pad43('frank-secret-1'),
+           '{"endpoint": "https://web.push.apple.com/x", "keys": {"p256dh": "p", "auth": "a"}}') is null,
+         'an iPhone takes no browser subscription';
+  foreach v_bad in array array[
+    v_sub - 'env', v_sub - 'bundle', v_sub || '{"token": null}', v_sub || '{"token": ""}',
+    -- The token goes in Apple's URL and the bundle in a header.
+    v_sub || '{"token": "ab01/../x"}', v_sub || '{"bundle": "dev.example\r\nx: y"}',
+    v_sub || '{"env": "https://evil.example"}', v_sub || jsonb_build_object('token', repeat('ab', 2048))
+  ]::jsonb[] loop
+    perform test.expect_error(format('select public.realtime_push_subscribe(%L, %L, %L)',
+                                     test.pad43('frank-iphone'), test.pad43('frank-secret-1'), v_bad), '22023');
+  end loop;
+  assert public.realtime_push_subscribe(test.pad43('frank-iphone'), test.pad43('frank-secret-1'), v_sub),
+         'the right pair stores it';
+  perform test.act_as('postgres');
+  assert (select subscription from public.realtime_push_devices where topic = test.pad43('frank-iphone')) = v_sub, 'as sent';
+end
+$$;
+
+\echo '== a signal posts the topics of the iOS devices with a token, and no content; Realtime gets the Android one only'
+do $$
+begin
+  truncate realtime.sent;
+  truncate net.posted;
+  insert into public.realtime_push_apns_config (url, secret)
+  values ('https://ref.supabase.co/functions/v1/realtime-push-apns', 'apns-secret');
+  -- Seen when the app opens: a quiet iPhone must still get its alerts.
+  update public.realtime_push_devices set seen_at = now() - interval '61 days' where topic = test.pad43('frank-iphone');
+  perform test.act_as('service_role');
+  perform public.realtime_push_send(md5('frank')::uuid, 'chat:1', 'Ana', 'See you at 3');
+  perform test.act_as('postgres');
+
+  assert (select array_agg(topic) from realtime.sent) = array['push:' || test.pad43('frank-pixel')], 'Realtime signals Android only';
+  assert (select array_agg(url) from net.posted) = array['https://ref.supabase.co/functions/v1/realtime-push-apns'], 'one post';
+  assert (select body from net.posted) = jsonb_build_object('topics', array[test.pad43('frank-iphone')], 'deleted', '[]'::jsonb),
+         'the topic of the iPhone unseen for 61 days, not of the iPad without a token';
+  assert (select headers ->> 'X-Realtime-Push-Secret' from net.posted) = 'apns-secret', 'and the secret';
+end
+$$;
+
+\echo '== take gives each revision once, and an id that comes back at the same one is not new'
+do $$
+declare
+  v jsonb;
+  v_id bigint;
+begin
+  perform test.act_as('service_role');
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone'), test.pad43('frank-ipad'), test.pad43('frank-pixel')]);
+  assert jsonb_array_length(v) = 1, format('only the iOS device with a token, got %s', v);
+  assert v #>> '{0,topic}' = test.pad43('frank-iphone') and v #>> '{0,subscription,token}' = 'ab01'
+         and v #> '{0,badge}' = '1' and v #>> '{0,notifications,0,title}' = 'Ana', format('what it needs to alert, got %s', v);
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  assert v #> '{0,notifications}' = '[]', format('nothing new the second time, got %s', v);
+
+  v_id := public.realtime_push_send(md5('frank')::uuid, 'chat:1', 'Ana', 'Or at 4');
+  perform public.realtime_push_send(md5('frank')::uuid, 'chat:2', 'Bia', p_expires_at => now() - interval '1 second');
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  assert v #> '{0,notifications,0,revision}' = to_jsonb(v_id) and jsonb_array_length(v #> '{0,notifications}') = 1,
+         format('a new revision is new, an expired entry is not, got %s', v);
+
+  -- Past the inbox's 20, chat:1 leaves the snapshot, then comes back.
+  for i in 1..20 loop
+    perform public.realtime_push_send(md5('frank')::uuid, 'bulk:' || i, 'Bulk');
+  end loop;
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  assert jsonb_array_length(v #> '{0,notifications}') = 20, format('20 new ones, got %s', v);
+  perform test.act_as('postgres');
+  update public.realtime_push_notifications set read_at = now() where user_id = md5('frank')::uuid and key like 'bulk:%';
+  perform test.act_as('service_role');
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  perform test.act_as('postgres');
+  assert v #> '{0,badge}' = '2' and v #> '{0,notifications}' = '[]', format('back in the snapshot, but it must not ring again, got %s', v);
+end
+$$;
+
+\echo '== the default is replaced by one that fails for one user: the other devices still get theirs (a WARNING below is expected)'
+begin;
+create or replace function public.realtime_push_snapshot_for(p_user uuid) returns jsonb language plpgsql stable set search_path = '' as $$
+begin
+  if p_user = md5('grace')::uuid then
+    raise exception 'broken for grace';
+  end if;
+  -- Entries a phone skips, and one id twice.
+  return '{"badge": "x", "notifications": [7, {"id": "", "revision": 1, "title": "T"}, {"id": "a", "revision": "1", "title": "T"},
+           {"id": "b", "revision": 1}, {"id": "ok", "revision": 5, "title": "first"}, {"id": "ok", "revision": 9, "title": "second"}]}';
+end
+$$;
+do $$
+declare
+  v jsonb;
+begin
+  insert into public.realtime_push_devices (topic, user_id, secret_hash, platform, subscription)
+  values (test.pad43('a-grace-iphone'), md5('grace')::uuid, sha256('x'), 'ios', '{"token": "ff", "env": "production", "bundle": "a.b"}');
+  perform test.act_as('service_role');
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone'), test.pad43('a-grace-iphone')]);
+  assert jsonb_array_length(v) = 1 and jsonb_path_query_array(v, '$[0].notifications[*].title') = '["first"]',
+         format('only what a phone would show, got %s', v);
+end
+$$;
+rollback;
+
+\echo '== what Apple did not take is new again, unless a newer revision went out, and a gone token leaves the device without one'
+do $$
+declare
+  v     jsonb;
+  v_old bigint;
+begin
+  perform test.act_as('service_role');
+  v_old := public.realtime_push_send(md5('frank')::uuid, 'chat:3', 'Caio', 'one');
+  perform public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  perform public.realtime_push_apns_result('{}', jsonb_build_array(
+    jsonb_build_object('topic', test.pad43('frank-iphone'), 'id', 'chat:3', 'revision', v_old)));
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  assert v #>> '{0,notifications,0,id}' = 'chat:3' and jsonb_array_length(v #> '{0,notifications}') = 1,
+         format('the failed one only, got %s', v);
+
+  perform public.realtime_push_send(md5('frank')::uuid, 'chat:3', 'Caio', 'two');
+  perform public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  perform public.realtime_push_apns_result('{}', jsonb_build_array(
+    jsonb_build_object('topic', test.pad43('frank-iphone'), 'id', 'chat:3', 'revision', v_old)));
+  v := public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  assert v #> '{0,notifications}' = '[]', format('a late failure of the old revision must not ring the new one twice, got %s', v);
+
+  perform public.realtime_push_apns_result(array['ab01', 'nobody'], '[]');
+  assert (select array_agg(problem order by topic) from public.realtime_push_device_health
+           where topic in (test.pad43('frank-iphone'), test.pad43('frank-ipad')))
+         = array['no push subscription', 'no push subscription'], 'device health says so, and 61 days unseen is no problem there';
+  perform test.act_as('postgres');
+end
+$$;
+
+\echo '== a new token is woken for what is unread, the same one is not, and it leaves the previous user of the phone'
+do $$
+declare
+  v_sub jsonb := '{"token": "cd02", "env": "production", "bundle": "dev.example.app"}';
+begin
+  truncate net.posted;
+  perform test.act_as('anon');
+  perform public.realtime_push_subscribe(test.pad43('frank-iphone'), test.pad43('frank-secret-1'), v_sub);
+  perform public.realtime_push_subscribe(test.pad43('frank-iphone'), test.pad43('frank-secret-1'), v_sub);
+  perform test.act_as('postgres');
+  assert (select array_agg(body -> 'topics') from net.posted) = array[to_jsonb(array[test.pad43('frank-iphone')])], 'woken once';
+
+  -- A start after stop, which cleared the phone: what is unread is new again, with the same token.
+  perform test.act_as('service_role');
+  perform public.realtime_push_apns_take(array[test.pad43('frank-iphone')]);
+  assert public.realtime_push_apns_take(array[test.pad43('frank-iphone')]) #> '{0,notifications}' = '[]', 'all pushed';
+  perform test.act_as('postgres');
+  truncate net.posted;
+  perform test.act_as('anon');
+  perform public.realtime_push_subscribe(test.pad43('frank-iphone'), test.pad43('frank-secret-1'), v_sub || '{"restart": true}');
+  perform test.act_as('postgres');
+  assert (select count(*) from net.posted) = 1, 'woken';
+  assert (select subscription from public.realtime_push_devices where topic = test.pad43('frank-iphone')) = v_sub,
+         'restart is not stored, or the next plain start would look like a new token';
+  perform test.act_as('service_role');
+  assert jsonb_array_length(public.realtime_push_apns_take(array[test.pad43('frank-iphone')]) #> '{0,notifications}') > 0,
+         'what is unread is sent again';
+  perform test.act_as('postgres');
+
+  -- Frank signed out offline: his row is still there when Grace signs in on the same phone.
+  perform test.act_as('authenticated', md5('grace')::uuid);
+  perform public.realtime_push_register(test.pad43('grace-iphone'), test.pad43('grace-secret'), 'ios');
+  perform test.act_as('anon');
+  assert public.realtime_push_subscribe(test.pad43('grace-iphone'), test.pad43('grace-secret'), v_sub), 'stored';
+  perform test.act_as('postgres');
+  assert (select array_agg(topic) from public.realtime_push_devices where subscription ->> 'token' = 'cd02')
+         = array[test.pad43('grace-iphone')], 'his alerts must not reach her';
+end
+$$;
+
+\echo '== registering keeps an iPhone with a token unseen for 60 days, and drops one without'
+do $$
+begin
+  update public.realtime_push_devices
+     set seen_at = now() - interval '61 days',
+         subscription = case when topic = test.pad43('frank-iphone')
+                             then '{"token": "ef03", "env": "sandbox", "bundle": "dev.example.app"}'::jsonb end
+   where topic in (test.pad43('frank-iphone'), test.pad43('frank-ipad'));
+  perform test.act_as('authenticated', md5('frank')::uuid);
+  perform public.realtime_push_register(test.pad43('frank-pixel'), test.pad43('frank-secret-3'));
+  perform test.act_as('postgres');
+  assert exists (select 1 from public.realtime_push_devices where topic = test.pad43('frank-iphone')), 'Apple says when it is gone';
+  assert not exists (select 1 from public.realtime_push_devices where topic = test.pad43('frank-ipad')), 'no token, gone';
+end
+$$;
+
+\echo '== deleting an iOS device posts its subscription, so it reads null and clears'
+do $$
+begin
+  truncate realtime.sent;
+  truncate net.posted;
+  perform test.act_as('authenticated', md5('frank')::uuid);
+  perform public.realtime_push_unregister(test.pad43('frank-iphone'));
+  perform test.act_as('postgres');
+  assert (select body from net.posted)
+         = '{"topics": [], "deleted": [{"token": "ef03", "env": "sandbox", "bundle": "dev.example.app"}]}', 'its row can no longer be read';
+  assert not exists (select 1 from realtime.sent), 'and Realtime sends nothing';
+
+  delete from auth.users where id in (md5('frank')::uuid, md5('grace')::uuid);
+  delete from public.realtime_push_apns_config;
+end
+$$;
+
+-- =============================================================================
 -- Replaced realtime_push_snapshot_for, realtime_push_reply_for and
 -- realtime_push_read_for survive running the script again
 -- =============================================================================
@@ -2476,7 +2714,7 @@ begin
             "publicTitle": "New message", "group": "g", "progress": {"value": 3, "max": 5},
             "ongoing": true, "data": {"route": "/"},
             "actions": [{"id": "approve", "title": "Approve"}], "sender": "Ana", "conversationTitle": "Team"}',
-    '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden",
+    '{"id": "b", "revision": 2, "title": "t", "body": null, "lockScreen": "hidden", "publicTitle": "New message",
       "progress": {"indeterminate": true}, "data": null}'), '{}');
 
   -- One entry each.
@@ -2497,7 +2735,7 @@ begin
   perform test.expect_check(test.entries(ok || '{"image": "http://example.com/map.png"}'),
                             array['a: image is not https://: ignored']);
   perform test.expect_check(test.entries(ok || jsonb_build_object('data', jsonb_build_object('x', repeat('x', 4096)))),
-                            array['a: data is over 4 KB: entry skipped']);
+                            array['a: data is over 4 KB: entry skipped, on iOS sent without data']);
   perform test.expect_check(test.entries(ok || '{"lockScreen": "secret"}'),
                             array['a: lockScreen is not "hidden" or "redacted": read as "hidden"']);
   perform test.expect_check(test.entries(ok || '{"publicTitle": "New message"}'),

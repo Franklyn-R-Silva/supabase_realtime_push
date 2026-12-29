@@ -19,7 +19,7 @@ Future<bool> useFcm() async =>
 
 Any other answer (missing, disabled, updating, out of date) takes this package,
 which needs none of it. The check is for Android; in browsers and on iOS keep
-what you use there today.
+what you use there today, or this package.
 
 Run it on every app start with a session, where
 [step 3](../README.md#3-register-and-start-after-sign-in) runs: Play services
@@ -38,7 +38,7 @@ can be installed, turned off or updated after the app.
 
 ## 2. Two device lists, one inbox
 
-`realtime_push_register` takes `android` or `web` only, so an FCM phone never
+`realtime_push_register` takes `android`, `web` or `ios` only, so an FCM phone never
 registers with this package: its token stays in a table of yours. That keeps
 the paths apart. `realtime_push_signal` reaches only the rows of
 `realtime_push_devices`, so never an FCM phone, and your FCM sender reads only

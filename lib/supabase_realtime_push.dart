@@ -5,7 +5,8 @@
 /// fetches the snapshot of notifications the device should show and makes the
 /// notification shade match it. See `doc/contract.md` for the whole design.
 /// On the web a service worker, woken by Web Push instead of a socket, does
-/// the same (README "Web").
+/// the same (README "Web"). On iOS your project sends each notification through
+/// Apple's push service, APNs (README "iOS").
 ///
 /// ```dart
 /// final device = await SupabaseRealtimePush.device();
@@ -47,7 +48,11 @@ class PushDevice {
   Map<String, String> get registerParams => {
     'p_topic': topic,
     'p_secret': secret,
-    'p_platform': kIsWeb ? 'web' : 'android',
+    'p_platform': kIsWeb
+        ? 'web'
+        : defaultTargetPlatform == TargetPlatform.iOS
+        ? 'ios'
+        : 'android',
   };
 
   /// The parameters of `realtime_push_unregister`.
@@ -174,8 +179,8 @@ class PushNotification {
   /// app was on screen: the app alerts for it on its own. Each revision is
   /// told once, never for the id passed to [SupabaseRealtimePush.setFocus],
   /// nor for a `silent` one. Always `false` without [PushOnScreen.silent], on
-  /// the web, and from [SupabaseRealtimePush.lastSnapshot], which a relaunch
-  /// reads again.
+  /// the web and iOS, and from [SupabaseRealtimePush.lastSnapshot], which a
+  /// relaunch reads again.
   final bool silencedOnScreen;
 
   // Keeps what it says out of logs and error reports.
@@ -312,8 +317,8 @@ enum PushStatus {
   unregistered,
 }
 
-/// The package's entry point. Android, and the web through Web Push: see
-/// [isSupported].
+/// The package's entry point. Android, iOS through APNs, and the web through
+/// Web Push: see [isSupported].
 abstract final class SupabaseRealtimePush {
   static const MethodChannel _channel = MethodChannel('supabase_realtime_push');
 
@@ -339,12 +344,13 @@ abstract final class SupabaseRealtimePush {
     '10.0.2.2',
   };
 
-  /// Whether this platform can run the service: Android, or a browser with
-  /// the Push API (README "Web"). Everything else is a no-op where this is
-  /// false, except [device], which throws.
+  /// Whether this platform can run the service: Android, iOS (README "iOS"),
+  /// or a browser with the Push API (README "Web"). Everything else is a no-op
+  /// where this is false, except [device], which throws.
   static bool get isSupported => kIsWeb
       ? webPushSupported
-      : defaultTargetPlatform == TargetPlatform.android;
+      : defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS;
 
   /// This device's topic and secret, created on the first call.
   ///
@@ -356,8 +362,8 @@ abstract final class SupabaseRealtimePush {
   static Future<PushDevice> device() async {
     if (!isSupported) {
       throw UnsupportedError(
-        'supabase_realtime_push runs on Android, and on the web with the '
-        'Push API.',
+        'supabase_realtime_push runs on Android, on iOS, and on the web with '
+        'the Push API.',
       );
     }
     _listen();
@@ -388,6 +394,12 @@ abstract final class SupabaseRealtimePush {
   /// `android:usesCleartextTraffic="true"` on the `<application>` of
   /// `android/app/src/debug/AndroidManifest.xml`. Otherwise the call throws a
   /// [PlatformException] with code `bad_arguments` and starts nothing.
+  ///
+  /// On iOS it asks Apple for this phone's push token, and throws a
+  /// [PlatformException] with code `start_failed` when `AppDelegate.swift`
+  /// does not have the line of README "iOS". Of the options below, iOS uses
+  /// [supabaseUrl], [publishableKey], [snapshotFunction] and [replyTimeout];
+  /// the rest are Android's or the web's.
   ///
   /// - [supabaseUrl]: the project URL, `https://<ref>.supabase.co` or your
   ///   self-hosted gateway. One Android cannot parse, such as a port above
@@ -711,7 +723,8 @@ abstract final class SupabaseRealtimePush {
   /// when that screen closes. When the app goes to the background the focus
   /// stops counting by itself, and a notification the snapshot still lists
   /// comes back, quietly, with the next snapshot. On the web it counts while
-  /// the tab that set it is focused.
+  /// the tab that set it is focused. On iOS a notification that arrives for it
+  /// meanwhile is dropped, and does not come back later.
   static Future<void> setFocus(String? id) async {
     if (!isSupported) return;
     _listen();
@@ -766,7 +779,7 @@ abstract final class SupabaseRealtimePush {
     await _channel.invokeMethod<void>('openConnectedNotificationSettings');
   }
 
-  /// Asks for the notification permission (Android 13+). True when granted,
+  /// Asks for the notification permission (Android 13+, iOS). True when granted,
   /// and always true below Android 13. A call while the dialog shows, a double
   /// tap say, gets that dialog's answer. To check without prompting, use
   /// [areNotificationsEnabled].
@@ -839,7 +852,8 @@ abstract final class SupabaseRealtimePush {
   /// Each snapshot the service applies to the shade, a second or two after
   /// your database signals a change, while the app's Flutter engine runs. For
   /// an unread badge or a list to refresh, without a Realtime connection of
-  /// the app's own. A snapshot that fails to load sends nothing.
+  /// the app's own. A snapshot that fails to load sends nothing. On iOS, when
+  /// the app starts or comes back to the screen, and when a push reaches it.
   static Stream<PushSnapshot> get snapshots {
     _listen();
     return _snapshots.stream;
@@ -868,8 +882,8 @@ abstract final class SupabaseRealtimePush {
   /// next snapshot once it returns, or after 20 seconds, when it also stops
   /// keeping the phone awake for it. Call this in `main()`; Android keeps the
   /// latest handler across restarts, and `null` turns it off. README "With the
-  /// app closed" says what it costs. Ignored on the web: a service worker
-  /// cannot run Dart.
+  /// app closed" says what it costs. Ignored on iOS, and on the web, where a
+  /// service worker cannot run Dart.
   static Future<void> onBackgroundSnapshot(
     Future<void> Function(PushSnapshot snapshot)? handler,
   ) async {

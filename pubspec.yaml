@@ -1,8 +1,8 @@
 name: supabase_realtime_push
 description: >-
   Push notifications without Firebase: on Android a native service holds one
-  Supabase Realtime connection, on the web Web Push; both show what your
-  database lists.
+  Supabase Realtime connection, on iOS APNs, on the web Web Push; all show what
+  your database lists.
 version: 0.5.0
 repository: https://github.com/Franklyn-R-Silva/supabase_realtime_push
 issue_tracker: https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues
@@ -44,6 +44,8 @@ flutter:
     platforms:
       android:
         package: dev.devfrs.supabase_realtime_push
+        pluginClass: SupabaseRealtimePushPlugin
+      ios:
         pluginClass: SupabaseRealtimePushPlugin
       web:
         pluginClass: SupabaseRealtimePushWeb
