@@ -85,7 +85,7 @@ final class RealtimePush: NSObject, FlutterApplicationLifeCycleDelegate {
   func attach(to delegate: FlutterAppDelegate) {
     guard !attached else { return }
     attached = true
-    delegate.addApplicationLifeCycleDelegate(self)
+    delegate.add(self)
     // FlutterAppDelegate hands these on to every delegate added to it, but Flutter does not set it.
     center.delegate = delegate
     registerCategories()
