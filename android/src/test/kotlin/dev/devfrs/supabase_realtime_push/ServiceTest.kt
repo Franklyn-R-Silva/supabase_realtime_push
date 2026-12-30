@@ -154,6 +154,24 @@ internal class ServiceTest {
     }
 
     @Test
+    fun aSnapshotReadBeforeOneAlreadyAppliedIsDropped() {
+        running(foregroundService = false)
+        // The service reads and applies a newer snapshot while the watch's read is in flight.
+        val slow = OkHttpClient.Builder().addInterceptor { chain ->
+            RealtimePushService.readWithoutService(context, snapshot("""{"badge":2,"notifications":[{"id":"new","revision":1,"title":"Hi"}]}"""))
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("")
+                .body("""{"badge":1,"notifications":[{"id":"read","revision":1,"title":"Hi"}]}""".toResponseBody()).build()
+        }.build()
+
+        RealtimePushService.readWithoutService(context, slow)
+
+        assertEquals(listOf("new"), manager.activeNotifications.map { it.tag })
+        assertEquals(2, LastSnapshot.get()!!["badge"])
+        // Dropped, but tool/measure still counts what it moved.
+        assertEquals(2, ShadowLog.getLogsForTag(TAG).count { it.msg.startsWith("bytes snapshot") })
+    }
+
+    @Test
     fun theWatchWithoutTheServiceStopsForARejectedPair() {
         running(foregroundService = false)
 
@@ -888,6 +906,22 @@ internal class ServiceTest {
         context.sendBroadcast(Intent(action))
         shadowOf(Looper.getMainLooper()).idle()
         looper.idle()
+    }
+
+    @Test
+    fun turningTheScreenOnReconnectsASocketStillOpening() {
+        running(foregroundService = false)
+        // A server that accepts and never answers, as a connection that died in sleep looks.
+        ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 10_000
+            store.config = store.config!!.copy(supabaseUrl = "http://127.0.0.1:${server.localPort}")
+            screenOff { _, looper, _ ->
+                server.accept().use {
+                    power(Intent.ACTION_SCREEN_ON, looper)
+                    server.accept().close()
+                }
+            }
+        }
     }
 
     private fun lastDrop() = ShadowLog.getLogsForTag(TAG).last { it.msg.startsWith("reconnecting in ") || it.msg.startsWith("screen off") }.msg

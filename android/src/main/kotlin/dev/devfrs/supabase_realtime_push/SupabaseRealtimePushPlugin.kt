@@ -60,6 +60,8 @@ class SupabaseRealtimePushPlugin :
     private var binding: ActivityPluginBinding? = null
     private var launchTap: Map<String, String?>? = null
     private var tapFromIntent: Map<String, String?>? = null
+    /** This engine's Dart called the package, so it listens to the channel, and may have read [launchTap] already. */
+    private var dartCalled = false
     /** The focus this engine's Dart set last. */
     private var focus: String? = null
     /** Every call waiting for the permission dialog: one dialog answers them all. */
@@ -125,12 +127,21 @@ class SupabaseRealtimePushPlugin :
     override fun onSaveInstanceState(bundle: Bundle) = bundle.putBoolean(SAVED, true)
 
     override fun onRestoreInstanceState(bundle: Bundle?) {
-        // Recreated after the process died: Android hands back the original intent, key included, so its tap is old.
-        if (bundle?.getBoolean(SAVED) == true && launchTap === tapFromIntent) launchTap = null
+        val tap = tapFromIntent ?: return
         tapFromIntent = null
+        if (launchTap !== tap) return
+        // Recreated after the process died: Android hands back the original intent, key included, so its tap is old.
+        if (bundle?.getBoolean(SAVED) == true) {
+            launchTap = null
+        } else if (dartCalled) {
+            // An engine that outlived its last activity (a cached one).
+            launchTap = null
+            sendTap(tap)
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: Result) {
+        dartCalled = true
         try {
             when (call.method) {
                 "device" -> result.success(Store(context).credentialsOrCreate().let { mapOf("topic" to it.topic, "secret" to it.secret) })
@@ -366,11 +377,15 @@ class SupabaseRealtimePushPlugin :
     }
 
     override fun onNewIntent(intent: Intent): Boolean {
-        val tap = readTap(intent) ?: return false
+        sendTap(readTap(intent) ?: return false)
+        return true
+    }
+
+    private fun sendTap(tap: Map<String, String?>) {
         val channel = channel
         if (channel == null) {
             launchTap = tap
-            return true
+            return
         }
         // Dart refuses it while nothing listens to taps (an error). Until Dart sets its handler, on the app's first call
         // to the package, Flutter holds the latest message and drops an older one (notImplemented). Either way it waits for launchTap.
@@ -390,7 +405,6 @@ class SupabaseRealtimePushPlugin :
                 override fun notImplemented() = keep()
             },
         )
-        return true
     }
 
     /**

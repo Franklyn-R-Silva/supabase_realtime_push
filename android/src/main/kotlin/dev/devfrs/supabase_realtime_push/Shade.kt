@@ -31,6 +31,7 @@ import androidx.core.os.BundleCompat
 import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -106,7 +107,13 @@ internal open class Shade(private val context: Context) {
          * records a dismissal on the main thread. Without it, a swipe landing mid-apply was
          * reposted at once.
          */
-        private val LOCK = Any()
+        internal val LOCK = Any()
+
+        /** Numbers each snapshot read, before it starts: the service's and the watch's without it can overlap. */
+        internal val reads = AtomicLong()
+
+        /** The number of the last read applied. Guarded by [LOCK]. */
+        internal var lastRead = 0L
 
         /**
          * Android silently drops updates of a shown notification past 5 per second per app,

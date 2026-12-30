@@ -393,9 +393,13 @@ final class RealtimePush: NSObject, FlutterApplicationLifeCycleDelegate {
     if #available(iOS 16.0, *) {
       center.setBadgeCount(count)
     } else {
-      UIApplication.shared.applicationIconBadgeNumber = count
+      UIApplication.shared.applicationIconBadgeNumber = Self.oldBadge(count)
     }
   }
+
+  /// Before iOS 16, 0 would also empty Notification Center, other packages' notifications included;
+  /// -1 only takes the badge off.
+  static func oldBadge(_ count: Int) -> Int { count == 0 ? -1 : count }
 
   /// Removes the package's notifications that match, by id and time of arrival.
   private func remove(_ matches: @escaping (String, Date) -> Bool, _ done: @escaping () -> Void = {}) {
