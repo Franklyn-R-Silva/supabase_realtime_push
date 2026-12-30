@@ -142,6 +142,13 @@ internal class BackgroundSnapshotTest {
     }
 
     @Test
+    fun aNewerReadAppliedDuringTheReportIsTheLastTheHandlerGets() {
+        register()
+        read { if (it.endsWith(REPORT_FUNCTION)) read() }
+        assertEquals(1, sent.size)
+    }
+
+    @Test
     fun aHandlerThatDoesNotReturnIsLeftAfterTheLimit() {
         register()
         BackgroundSnapshot.send = { _, _, _, _, _ -> }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.1 - Unreleased
+
+- Android: a slow snapshot read by the watch while the app opens no longer
+  replaces the newer one the service showed meanwhile, which removed a
+  notification that had just appeared or brought back one already read.
+- Android: turning the screen on starts a connection that was still opening
+  over. One that died while the phone slept could hold up everything for about
+  a minute.
+- Android, with a Flutter engine that outlives the activity (a cached one, in
+  add-to-app say): a tap that opens the activity again reaches `taps`, or the
+  next `launchTap()`. Until now it was lost.
+- iOS 13 to 15: a `badge` of 0, and `stop`, no longer clear the app's other
+  notifications along with the badge. Not checked on a device.
+
 ## 0.6.0 - 2026-12-29
 
 ### Breaking changes

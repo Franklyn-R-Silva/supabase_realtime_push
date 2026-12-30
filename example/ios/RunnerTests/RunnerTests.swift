@@ -290,6 +290,11 @@ final class RunnerTests: XCTestCase {
     XCTAssertFalse(push.isFocused("chat:42"))
   }
 
+  func testBeforeIOS16ABadgeOfZeroOnlyTakesTheBadgeOff() {
+    XCTAssertEqual(RealtimePush.oldBadge(0), -1)
+    XCTAssertEqual(RealtimePush.oldBadge(3), 3)
+  }
+
   func testTheTokenIsSentWithItsEnvironment() throws {
     _ = try turnOn()
     push.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data([0xab, 0x01]))

@@ -372,7 +372,8 @@ notification shown.
   heartbeat stalls and the server closes the socket within a minute, so
   reconnecting would cost a handshake, a join and a snapshot every minute all
   night. The watchdog reads the snapshot instead, and turning the screen on
-  reconnects.
+  reconnects, also when a socket is still opening or joining: it may have died
+  in sleep, which stops its timeouts too.
 - Plugged in, with `keepAliveWhileCharging` and `foregroundService`: a partial
   wake lock keeps the CPU awake, so the service behaves as with the screen on
   (reconnects, follows network changes, the watch checks the socket). Plugged
@@ -417,7 +418,9 @@ dropped, which Android sees as `notImplemented`.
 
 Android → Dart on the same channel: `tap` with `{id, data}` when the user taps
 a notification while the app is running. Dart answers with an error while
-nothing listens to `taps`. For that error or `notImplemented`, Android keeps
+nothing listens to `taps`. A tap that opens an activity on an engine whose
+Dart already called the package (a cached engine) is sent this way too, not
+kept for `launchTap`. For that error or `notImplemented`, Android keeps
 the tap, and the next `launchTap` returns it. `stop` with `forgetDevice`
 forgets that tap, and one Dart refuses after it: the previous user's.
 
@@ -428,7 +431,9 @@ snapshot the service applies to the shade, on the main thread, to every
 attached Flutter engine. None while no engine is attached, for a snapshot that
 failed, or once `stop` set the status or a sign-out replaced the pair. One that reaches Dart while nothing
 listens to `snapshots` is dropped. The service runs in the app's process: no
-second Realtime connection.
+second Realtime connection. When two reads overlap, the service's and the
+watchdog's without it, a snapshot whose read began before that of one already
+applied is dropped, for the shade, Dart and the background handler below.
 
 Android → the app's background handler, on MethodChannel
 `supabase_realtime_push/background`: `snapshot` with `{handler, snapshot}`
@@ -974,7 +979,8 @@ no Flutter engine, is still handled. A push without the
 - A push that wakes the app, a launch, a return to the screen and `start` read
   the snapshot as in section 3. The phone posts nothing from it: it removes the package's
   notifications it no longer lists and those past `expiresAt`, by the phone's
-  clock, sets the app's badge when `badge` is a number, and sends `snapshot`
+  clock, sets the app's badge when `badge` is a number (before iOS 16, `-1` for
+  0, which would clear every notification of the app), and sends `snapshot`
   to Dart. One that arrived after the read began is left. `null` removes them
   all and sets `rejected`.
 - It sends the report of section 7 after each snapshot, when it changed:

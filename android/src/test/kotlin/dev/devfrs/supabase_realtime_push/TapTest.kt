@@ -18,6 +18,7 @@ import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /** Which notification tap `launchTap()` hands to Dart, across the activity lifecycle. */
@@ -187,6 +188,45 @@ internal class TapTest {
         dart.replies.single().reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("no_listener", null, null).apply { rewind() })
 
         assertEquals(tap, plugin.launchTap())
+    }
+
+    @Test
+    fun aTapThatOpensAnActivityOnACachedEngineGoesToDartNotToLaunchTap() {
+        Store(context).credentialsOrCreate()
+        val dart = PendingReplies()
+        val plugin = plugin().also { it.channel = MethodChannel(dart, "supabase_realtime_push") }
+        plugin.onAttachedToActivity(binding(Intent()))
+        plugin.onRestoreInstanceState(null)
+        assertNull(plugin.launchTap())
+        plugin.onDetachedFromActivity()
+
+        plugin.onAttachedToActivity(binding(tapIntent()))
+        plugin.onRestoreInstanceState(null)
+
+        assertEquals(1, dart.replies.size)
+        assertNull(plugin.launchTap())
+        // Nothing listens to taps: kept, as any other.
+        dart.replies.single().reply(StandardMethodCodec.INSTANCE.encodeErrorEnvelope("no_listener", null, null).apply { rewind() })
+        assertEquals(tap, plugin.launchTap())
+    }
+
+    @Test
+    fun anActivityRecreatedOnACachedEngineDoesNotSendTheOldTapAgain() {
+        Store(context).credentialsOrCreate()
+        val dart = PendingReplies()
+        val plugin = plugin().also { it.channel = MethodChannel(dart, "supabase_realtime_push") }
+        plugin.onAttachedToActivity(binding(tapIntent()))
+        plugin.onRestoreInstanceState(null)
+        assertEquals(tap, plugin.launchTap())
+        // Android destroyed the activity alone, to free memory.
+        val saved = Bundle().also(plugin::onSaveInstanceState)
+        plugin.onDetachedFromActivity()
+
+        plugin.onAttachedToActivity(binding(tapIntent()))
+        plugin.onRestoreInstanceState(saved)
+
+        assertTrue(dart.replies.isEmpty())
+        assertNull(plugin.launchTap())
     }
 
     @Test

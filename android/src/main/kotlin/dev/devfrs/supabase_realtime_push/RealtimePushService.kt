@@ -183,7 +183,8 @@ internal class RealtimePushService : Service(), PhoenixSocket.Listener {
         override fun onReceive(context: Context, intent: Intent) {
             handler.post {
                 if (config == null || stopped) return@post
-                if (socket.active) socket.check() else reconnectNow()
+                // One still opening or joining may have died while the CPU slept, and its timeouts stop in sleep.
+                if (socket.joined) socket.check() else reconnectNow()
             }
         }
     }
@@ -493,21 +494,28 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
     val sampledAt = SystemClock.elapsedRealtime()
     val rx = if (bytes == null) 0L else TrafficStats.getUidRxBytes(uid)
     val tx = if (bytes == null) 0L else TrafficStats.getUidTxBytes(uid)
+    val read = Shade.reads.incrementAndGet()
     val result = fetchSnapshot(http, config, credentials, bytes)
     val answeredAt = SystemClock.elapsedRealtime()
     // Signed out, maybe in as someone else, while this was in flight: the answer is about a pair that is gone.
     if (store.credentials() != credentials) return null
     when (result) {
-        is SnapshotResult.Ok -> {
+        is SnapshotResult.Ok -> run {
             val iconSize = context.resources.getDimensionPixelSize(android.R.dimen.notification_large_icon_width)
             LargeIcons.prefetch(http, result.snapshot.notifications, iconSize, shade.shownImages(), shade.shownIcons())
-            // A sign-out and another user's start during the download: the shade and Dart get nothing of this pair's.
-            val (delivered, silenced) = shade.apply(result.snapshot, config, credentials)
+            // The shade and Dart in one step: another read's snapshot comes whole before or after this one.
+            val (delivered, applied) = synchronized(Shade.LOCK) {
+                // A read that began later was applied already: this answer may be older.
+                if (read < Shade.lastRead) return@run
+                Shade.lastRead = read
+                // A sign-out and another user's start during the download: the shade and Dart get nothing of this pair's.
+                val (delivered, silenced) = shade.apply(result.snapshot, config, credentials)
+                delivered to LastSnapshot.applied(result.snapshot, store, credentials, silenced)
+            }
             // Legs 2 and 3 of a delivery's time (tool/measure/README.md), pictures' download included.
             if (signalAt != 0L) {
                 Log.d(TAG, "timing signal→response=${answeredAt - signalAt}ms response→posted=${SystemClock.elapsedRealtime() - answeredAt}ms")
             }
-            val applied = LastSnapshot.applied(result.snapshot, store, credentials, silenced)
             // After the shade, and only for a pair the server just accepted and still the one stored: a late report
             // would set `reported` for the next user's device, which then skips its own.
             if (store.status == Store.RUNNING && store.credentials() == credentials) {
@@ -515,8 +523,10 @@ internal fun readSnapshot(context: Context, http: OkHttpClient, config: Config, 
                 sendReceipts(http, config, credentials, delivered)
                 reportIfChanged(context, http, config, credentials, store)
             }
-            // Last: it may wait for the app's handler. Not for a pair a stop() or sign-out ended during the receipts and report.
-            if (applied != null && store.status == Store.RUNNING && store.credentials() == credentials) BackgroundSnapshot.run(context, applied)
+            // Last: it may wait for the app's handler. Not for a pair a stop() or sign-out ended during the receipts and
+            // report, nor once a newer read was applied meanwhile: the handler would end on the older snapshot.
+            val newest = synchronized(Shade.LOCK) { read == Shade.lastRead }
+            if (applied != null && newest && store.status == Store.RUNNING && store.credentials() == credentials) BackgroundSnapshot.run(context, applied)
         }
         is SnapshotResult.Rejected -> {
             // A stop() while this was in flight wins, and has cleared everything: rejected, the app would start it again.
