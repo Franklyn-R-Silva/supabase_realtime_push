@@ -3,7 +3,7 @@ description: >-
   Push notifications without Firebase: on Android a native service holds one
   Supabase Realtime connection, on iOS APNs, on the web Web Push; all show what
   your database lists.
-version: 0.6.0
+version: 0.6.1
 repository: https://github.com/Franklyn-R-Silva/supabase_realtime_push
 issue_tracker: https://github.com/Franklyn-R-Silva/supabase_realtime_push/issues
 screenshots:

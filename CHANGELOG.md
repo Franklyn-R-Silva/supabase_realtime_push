@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.6.1 - Unreleased
+## 0.6.1 - 2026-12-30
+
+### Fixes
 
 - Android: a slow snapshot read by the watch while the app opens no longer
   replaces the newer one the service showed meanwhile, which removed a

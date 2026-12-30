@@ -163,7 +163,7 @@ depend on, as a migration with the
 
 ```sh
 curl -o "supabase/migrations/$(date +%Y%m%d%H%M%S)_realtime_push.sql" \
-  https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.0/supabase/realtime_push.sql
+  https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.1/supabase/realtime_push.sql
 supabase db push
 ```
 
@@ -270,7 +270,7 @@ config:
 
 ```yaml
 dependencies:
-  supabase_realtime_push: ^0.6.0
+  supabase_realtime_push: ^0.6.1
 ```
 
 The plugin's manifest brings its permissions, service and receivers. One
@@ -677,7 +677,7 @@ whatever pages it controls.
    ```sh
    mkdir -p supabase/functions/realtime-push-web
    curl -o supabase/functions/realtime-push-web/index.ts \
-     https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.0/supabase/functions/realtime-push-web/index.ts
+     https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.1/supabase/functions/realtime-push-web/index.ts
    secret=$(openssl rand -hex 32); echo "$secret"
    supabase secrets set REALTIME_PUSH_SECRET="$secret" VAPID_SUBJECT=mailto:you@example.com \
      VAPID_PUBLIC_KEY=<public key> VAPID_PRIVATE_KEY=<private key>
@@ -807,7 +807,7 @@ You need a paid Apple Developer account: a free one cannot turn on push.
    ```sh
    mkdir -p supabase/functions/realtime-push-apns
    curl -o supabase/functions/realtime-push-apns/index.ts \
-     https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.0/supabase/functions/realtime-push-apns/index.ts
+     https://raw.githubusercontent.com/Franklyn-R-Silva/supabase_realtime_push/v0.6.1/supabase/functions/realtime-push-apns/index.ts
    secret=$(openssl rand -hex 32); echo "$secret"
    supabase secrets set REALTIME_PUSH_SECRET="$secret" \
      APNS_KEY_ID=<key id> APNS_TEAM_ID=<team id> \
