@@ -2,7 +2,7 @@ group = "dev.devfrs.supabase_realtime_push"
 version = "1.0-SNAPSHOT"
 
 buildscript {
-    val kotlinVersion = "2.4.21"
+    val kotlinVersion = "2.5.0"
     repositories {
         google()
         mavenCentral()
@@ -73,11 +73,11 @@ kotlin {
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
-    implementation("androidx.core:core:1.16.0")
+    implementation("androidx.core:core:1.20.0")
 
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     // The android.jar of JVM tests has only stubs of org.json.
-    testImplementation("org.json:json:20260814")
+    testImplementation("org.json:json:20261213")
     // Shade and Store need a real NotificationManager and SharedPreferences.
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("junit:junit:4.13.2")
