@@ -19,7 +19,7 @@ dependencies:
   flutter:
     sdk: flutter
 
-  supabase_flutter: ^2.18.3
+  supabase_flutter: ^2.18.6
   supabase_realtime_push:
     # When depending on this package from a real application you should use:
     #   supabase_realtime_push: ^x.y.z
